@@ -8,7 +8,7 @@ import type {
 } from '../../core/model';
 import { roundNum } from '../numbers';
 import { sha1Base64 } from '../sha1';
-import { curveToJson } from './curves';
+import { curveToJson, parseCurveJson } from './curves';
 import { encodeDrawOrder } from './draw-order';
 import { encodeMeshVertices } from './mesh';
 
@@ -25,6 +25,8 @@ const BONE_COLOR_HEX = formatColor(DEFAULT_BONE_COLOR);
 // is the default, so a value that rounds to the default is never written.
 // Objects keyed by user text (skin attachments, timelines by name, preserved sections) are built with
 // Object.fromEntries or spread, which keep a key such as "__proto__" as a property of the object itself.
+// Preserved data is written as it was read, with two changes for 3.6/3.7 input: curves are converted to the 3.8 form and the
+// path constraint section "paths" is renamed "path" (see upgradeCurves and writeAnimation).
 
 /** Sets `out[key]` to the rounded `value`, unless that is `fallback`. */
 function putNum(out: Json, key: string, value: number, fallback: number): void {
@@ -166,7 +168,11 @@ function writeAnimation(anim: Animation, doc: SkeletonDoc, ix: DocIndex): Json {
   const bones = namedTimelines(anim.bones, ix.boneIndex, 'bone', doc.bones, writeBoneTimelines);
   if (bones.length > 0) out.bones = Object.fromEntries(bones);
   if (anim.drawOrder !== undefined && anim.drawOrder.length > 0) out.drawOrder = writeDrawOrder(anim.drawOrder, doc, ix);
-  return { ...out, ...anim.preserved };
+  // 3.6 named the path constraint timelines "paths", 3.8 reads "path"; an animation that has both keeps both as they are.
+  const renamePaths = !Object.hasOwn(anim.preserved, 'path');
+  const preserved = Object.entries(anim.preserved).map(([section, value]): [string, unknown] =>
+    [section === 'paths' && renamePaths ? 'path' : section, upgradeCurves(value)]);
+  return { ...out, ...Object.fromEntries(preserved) };
 }
 
 /** `[name, json]` for each bone or slot that has timelines, in skeleton order, without the ones that write nothing. */
@@ -194,6 +200,27 @@ function curveJson(curve: Curve): Json {
   return curveToJson({
     type: 'bezier', cx1: roundNum(curve.cx1), cy1: roundNum(curve.cy1), cx2: roundNum(curve.cx2), cy2: roundNum(curve.cy2),
   });
+}
+
+/** Spine 3.6 and 3.7 write a bezier as `curve: [cx1, cy1, cx2, cy2]`, which 3.8 runtimes cannot read; 3.8 has no "linear" curve either. */
+function isOldCurve(v: unknown): boolean {
+  return v === 'linear' || (Array.isArray(v) && v.length === 4 && v.every(n => typeof n === 'number' && Number.isFinite(n)));
+}
+
+/**
+ * A copy of preserved timeline data (deform, twoColor, ik, ...) with the curve of every key in the 3.8 form, like the
+ * keys Bonework writes itself: `curve: [...]` becomes `curve`, `c2`, `c3`, `c4` (rounded), `curve: "linear"` is dropped.
+ * Everything else is copied as it is. Only a list of four numbers counts as a curve, because an attachment can be called
+ * "curve" and then holds a list of keys.
+ */
+function upgradeCurves(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(upgradeCurves);
+  if (typeof value !== 'object' || value === null) return value;
+  const o = value as Json;
+  return Object.fromEntries(Object.entries(o).flatMap(([key, v]): Array<[string, unknown]> =>
+    key === 'curve' && isOldCurve(v)
+      ? Object.entries(curveJson(parseCurveJson(o, 'preserved timeline')))
+      : [[key, upgradeCurves(v)]]));
 }
 
 function writeRotateKey(k: RotateKey): Json {
@@ -232,7 +259,7 @@ function writeSlotTimelines(t: SlotTimelines): Json {
   const out: Json = {};
   if (t.attachment !== undefined && t.attachment.length > 0) out.attachment = t.attachment.map(writeAttachmentKey);
   if (t.color !== undefined && t.color.length > 0) out.color = t.color.map(writeColorKey);
-  return { ...out, ...t.preserved };
+  return { ...out, ...(upgradeCurves(t.preserved) as Json | undefined) };
 }
 
 /** A key with `order: null`, or an order equal to the setup order, is just its time; otherwise it lists the offsets by slot name. */
