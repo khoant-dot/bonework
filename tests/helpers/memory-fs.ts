@@ -54,13 +54,20 @@ export class MemoryFs implements FileAccess {
   async exists(path: string): Promise<boolean> { return this.has(path) || this.isDir(joinPath(path)); }
   async isDirectory(path: string): Promise<boolean> { return this.isDir(joinPath(path)); }
 
-  async listFiles(dir: string): Promise<string[]> {
+  /** The files below `dir` as paths relative to it, sorted. */
+  private below(dir: string): string[] {
     const root = joinPath(dir);
     if (!this.isDir(root)) throw new Error(`Directory not found: ${root}`);
     const prefix = root.endsWith('/') ? root : `${root}/`;
     const out: string[] = [];
     for (const key of this.files.keys()) if (key.startsWith(prefix)) out.push(key.slice(prefix.length));
     return out.sort();
+  }
+
+  async listFiles(dir: string): Promise<string[]> { return this.below(dir); }
+
+  async listDir(dir: string): Promise<string[]> {
+    return this.below(dir).filter(file => !file.includes('/'));
   }
 
   async mkdirp(path: string): Promise<void> { this.addDirs(joinPath(path)); }

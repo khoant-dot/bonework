@@ -64,3 +64,14 @@ test('keeps a byte order mark in the text, as reading a file as utf8 does', asyn
   await fs.writeText('/p/b.txt', bom + 'ab');
   expect(fs.text('/p/b.txt')).toBe(bom + 'ab'); expect([...fs.bytes('/p/b.txt').subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
 });
+
+test('listDir lists the files of one folder only: bare names, sorted, no folders', async () => {
+  const fs = new MemoryFs({ '/p/b.atlas': 'x', '/p/a.atlas.txt': 'x', '/p/Z.png': 'x', '/p/sub/deep.atlas': 'x', '/pp/near.atlas': 'x' });
+  await fs.mkdirp('/p/empty'); await fs.mkdirp('/q');
+  expect(await fs.listDir('/p')).toEqual(['Z.png', 'a.atlas.txt', 'b.atlas']);
+  expect(await fs.listDir('/p/')).toEqual(['Z.png', 'a.atlas.txt', 'b.atlas']);
+  expect(await fs.listDir('/p/empty')).toEqual([]);
+  expect(await fs.listDir('/p/sub')).toEqual(['deep.atlas']);
+  await expect(fs.listDir('/p/nope')).rejects.toThrow('Directory not found: /p/nope');
+  await expect(fs.listDir('/p/Z.png')).rejects.toThrow('Directory not found: /p/Z.png');
+});

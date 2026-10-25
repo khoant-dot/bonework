@@ -58,7 +58,9 @@ const colorOf = (images: Map<string, Uint8Array>, name: string) => getPixel(deco
 
 class SpyFs extends MemoryFs {
   readonly listed: string[] = [];
+  readonly listedDirs: string[] = [];
   readonly texts: string[] = [];
+  override listDir(dir: string): Promise<string[]> { this.listedDirs.push(dir); return super.listDir(dir); }
   override listFiles(dir: string): Promise<string[]> { this.listed.push(dir); return super.listFiles(dir); }
   override readText(path: string): Promise<string> { this.texts.push(path); return super.readText(path); }
 }
@@ -119,7 +121,7 @@ test('images next to the json are found when skeleton.images is "./", and that f
 
   const partial = new SpyFs({ '/p/hero.json': json('./'), '/p/a.png': a, '/p/hero.atlas': atlasOf('hero.png', ['b']), '/p/hero.png': solidPng(2, 1, RED) });
   const r2 = await loadSpineSkeleton(partial, '/p/hero.json', opts);
-  expect(r2.missing).toEqual([]); expect(partial.listed).toEqual(['/p']);   // the atlas search reuses the listing
+  expect(r2.missing).toEqual([]); expect(partial.listed).toEqual(['/p']); expect(partial.listedDirs).toEqual(['/p']);   // the atlas search lists the folder itself, not the tree below
 });
 
 test('warnings of the JSON reader are passed on, and a file that is not Spine JSON throws', async () => {
@@ -168,6 +170,21 @@ test('only images still missing are taken from the atlas, and the next atlas fil
   const atlasOnly = new MemoryFs({ '/p/hero.json': json('./images/'), ...atlases });
   const r2 = await loadSpineSkeleton(atlasOnly, '/p/hero.json', opts);
   expect(colorOf(r2.images, 'a')).toEqual(RED); expect(colorOf(r2.images, 'b')).toEqual(GREEN);
+});
+
+test('the atlas search lists only the folder of the JSON, so an unreadable subfolder cannot stop it', async () => {
+  class NoWalkFs extends MemoryFs {
+    override async listFiles(dir: string): Promise<string[]> { throw new Error(`EPERM: operation not permitted, scandir '${dir}'`); }
+  }
+  const fs = new NoWalkFs({ '/p/hero.json': json('./images/'), '/p/hero.atlas': atlasOf('hero.png'), '/p/hero.png': solidPng(2, 1, RED), '/p/System Volume Information/x.atlas': 'x' });
+  const r = await loadSpineSkeleton(fs, '/p/hero.json', opts);
+  expect(r.missing).toEqual([]); expect(r.warnings).toEqual([]); expect(colorOf(r.images, 'a')).toEqual(RED);
+});
+
+test('an atlas in a subfolder of the JSON folder is a decoy that is never read', async () => {
+  const fs = new SpyFs({ '/p/hero.json': json('./images/'), '/p/sub/deep/other.atlas': atlasOf('p1.png'), '/p/sub/deep/p1.png': solidPng(2, 1, RED) });
+  const r = await loadSpineSkeleton(fs, '/p/hero.json', opts);
+  expect(r.missing).toEqual(['a', 'b']); expect(fs.texts).toEqual(['/p/hero.json']); expect(fs.listedDirs).toEqual(['/p']); expect(fs.listed).toEqual([]);
 });
 
 test('atlases in other folders are not used, and no atlas is read when every image was found', async () => {
@@ -242,6 +259,7 @@ test('images and the missing list come in sorted order, whatever the order of th
 test('the outcome does not depend on how an adapter sorts its listing', async () => {
   class ReversedFs extends MemoryFs {
     override async listFiles(dir: string): Promise<string[]> { return (await super.listFiles(dir)).reverse(); }
+    override async listDir(dir: string): Promise<string[]> { return (await super.listDir(dir)).reverse(); }
   }
   const files = { '/p/hero.json': json('./images/'), '/p/images/a.PNG': solidPng(1, 1, GREEN), '/p/images/A.png': solidPng(1, 1, RED), '/p/images/b.png': solidPng(1, 1, BLUE),
     '/p/bbb.atlas.txt': atlasOf('p2.png'), '/p/p2.png': solidPng(2, 1, GREEN), '/p/aaa.atlas': atlasOf('p1.png', ['zzz']), '/p/p1.png': solidPng(2, 1, RED) };

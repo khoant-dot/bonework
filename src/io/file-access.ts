@@ -13,6 +13,8 @@ export interface FileAccess {
   isDirectory(path: string): Promise<boolean>;
   /** Every file below `dir`, folders searched recursively; paths relative to `dir`, with '/', sorted. Folders are not listed. */
   listFiles(dir: string): Promise<string[]>;
+  /** The files directly in `dir`, not those in folders below: bare names, sorted. Folders are not listed. */
+  listDir(dir: string): Promise<string[]>;
   /** Creates the folder and its parents; nothing happens when it exists. */
   mkdirp(path: string): Promise<void>;
   /** Moves a file; a file already at `to` is replaced. */

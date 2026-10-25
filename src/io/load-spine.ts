@@ -37,12 +37,12 @@ function neededImages(doc: SkeletonDoc): string[] {
 }
 
 /** Lists a folder once per load, sorted here so that the outcome does not depend on how an adapter sorts. */
-function lister(fs: FileAccess): (folder: string) => Promise<string[]> {
+function lister(list: (folder: string) => Promise<string[]>): (folder: string) => Promise<string[]> {
   const cache = new Map<string, string[]>();
   return async folder => {
     let files = cache.get(folder);
     if (files === undefined) {
-      files = [...await fs.listFiles(folder)].sort();
+      files = [...await list(folder)].sort();
       cache.set(folder, files);
     }
     return files;
@@ -70,9 +70,9 @@ async function indexFolder(list: (folder: string) => Promise<string[]>, folder: 
   return { folder, exact, folded };
 }
 
-/** Atlas files next to the JSON: `<name>.atlas.txt`, `<name>.atlas`, then the other `.atlas.txt` and `.atlas` files. */
+/** Atlas files next to the JSON (`files` is the folder's own listing, not the tree below it): `<name>.atlas.txt`, `<name>.atlas`, then the other `.atlas.txt` and `.atlas` files. */
 function atlasCandidates(files: string[], name: string): string[] {
-  const atlases = files.filter(f => !f.includes('/') && (f.endsWith('.atlas') || f.endsWith('.atlas.txt')));
+  const atlases = files.filter(f => f.endsWith('.atlas') || f.endsWith('.atlas.txt'));
   const own = [`${name}.atlas.txt`, `${name}.atlas`].filter(f => atlases.includes(f));
   return [...own, ...atlases.filter(f => !own.includes(f))];
 }
@@ -154,12 +154,13 @@ export async function loadSpineSkeleton(fs: FileAccess, jsonPath: string, opts: 
   const warnings = [...read.warnings];
   const needed = neededImages(read.doc);
   const found = new Map<string, Uint8Array>();
-  const list = lister(fs);
+  const list = lister(folder => fs.listFiles(folder));   // images may sit in subfolders of an image folder
+  const listAtlasFolder = lister(folder => fs.listDir(folder));   // atlases are only looked for next to the JSON, and never in a tree that may hold unreadable folders
 
   const folders = await Promise.all((await imageFolders(fs, jsonDir, read.imagesPath)).map(folder => indexFolder(list, folder)));
   await findInFolders(fs, folders, needed, found, warnings);
   const missing = new Set(needed.filter(image => !found.has(image)));
-  if (missing.size > 0) await cutFromAtlases(fs, list, jsonDir, name, missing, found, warnings, opts.atlasPremultiplied);
+  if (missing.size > 0) await cutFromAtlases(fs, listAtlasFolder, jsonDir, name, missing, found, warnings, opts.atlasPremultiplied);
 
   const images = new Map<string, Uint8Array>();
   const notFound: string[] = [];

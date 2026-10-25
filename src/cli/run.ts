@@ -105,6 +105,7 @@ function trackReads(fs: FileAccess): { fs: FileAccess; reads: Set<string> } {
       exists: path => fs.exists(path),
       isDirectory: path => fs.isDirectory(path),
       listFiles: dir => fs.listFiles(dir),
+      listDir: dir => fs.listDir(dir),
       mkdirp: path => fs.mkdirp(path),
       rename: (from, to) => fs.rename(from, to),
     },
