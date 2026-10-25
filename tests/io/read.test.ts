@@ -90,6 +90,7 @@ test('the 3.8 fixture produces exactly the documented warnings', () => {
   expect([...readSpineJson(fx('mini-38.json')).warnings].sort()).toEqual([
     "Animation 'idle': deform timelines are kept on export but cannot be edited in this version.",
     "Animation 'idle': events timelines are kept on export but cannot be edited in this version.",
+    "Animation 'idle': twoColor timelines on slot 'arm' are kept on export but cannot be edited in this version.",
     "Attachment 'box' (boundingbox) in slot 'arm' is kept on export but cannot be edited in this version.",
     "Bone 'arm' uses transform mode 'noScale'; it is shown as 'normal' but kept on export.",
     'Events are kept on export but cannot be edited in this version.',
@@ -222,6 +223,35 @@ test('the object skin form (3.6/3.7) and extra skins', () => {
   expect(doc.skins[1].preserved).toEqual({});
   expect(new Set(doc.skins.map(k => k.id)).size).toBe(2);
 });
+test('the default skin is always skins[0]: moved first by name, or added when the file has none', () => {
+  const slots = [{ name: 's', bone: 'root' }, { name: 'u', bone: 'root' }];
+  const region = { width: 1, height: 1 };
+  // 3.6/3.7 object form: JS lists integer-like keys first, so the skin called "1" would become skins[0]
+  const objectForm = readSpineJson(file({ slots, skins: { default: { s: { a: region } }, '1': { u: { b: region } } } }, { spine: '3.6.50' }));
+  expect(objectForm.doc.skins.map(k => k.name)).toEqual(['default', '1']);
+  const [def, one] = objectForm.doc.skins; const [s, u] = objectForm.doc.slots;
+  expect(findAttachment(objectForm.doc, def, u.id, 'b')).toBeNull();            // default no longer finds skin "1"'s attachment
+  expect(findAttachment(objectForm.doc, one, s.id, 'a')).toMatchObject({ type: 'region', name: 'a' });   // skin "1" falls back to default
+  expect(findAttachment(objectForm.doc, one, u.id, 'b')).toMatchObject({ type: 'region', name: 'b' });
+
+  // 3.8 array form without a skin called "default": an empty one comes first, the named skins keep their order
+  const noDefault = readSpineJson(file({ slots, skins: [
+    { name: 'A', attachments: { s: { a: region } } }, { name: 'B', attachments: { u: { b: region } } }] }));
+  expect(noDefault.doc.skins.map(k => k.name)).toEqual(['default', 'A', 'B']);
+  const [base, a, b] = noDefault.doc.skins; const [s2, u2] = noDefault.doc.slots;
+  expect(base.entries).toEqual([]); expect(base.preserved).toEqual({});
+  expect(findAttachment(noDefault.doc, b, s2.id, 'a')).toBeNull();              // B no longer finds A's attachment
+  expect(findAttachment(noDefault.doc, a, u2.id, 'b')).toBeNull();
+  expect(findAttachment(noDefault.doc, a, s2.id, 'a')).toMatchObject({ type: 'region' });
+  expect(new Set(noDefault.doc.skins.map(k => k.id)).size).toBe(3);
+
+  // a "default" skin that is not listed first is moved to the front; the others keep their order
+  const late = readSpineJson(file({ slots, skins: [
+    { name: 'A', attachments: { s: { a: region } } }, { name: 'default', attachments: { u: { b: region } } }, { name: 'C' }] }));
+  expect(late.doc.skins.map(k => k.name)).toEqual(['default', 'A', 'C']);
+  expect(late.doc.skins[0].entries).toHaveLength(1);
+  expect(findAttachment(late.doc, late.doc.skins[1], late.doc.slots[1].id, 'b')).toMatchObject({ type: 'region' });
+});
 test('preserved attachments and skin sections warn once each', () => {
   const { doc, warnings } = readSpineJson(file({ slots: [{ name: 's', bone: 'root' }], skins: [{ name: 'default',
     attachments: { s: { clip: { type: 'clipping', end: 's', vertexCount: 3, vertices: [0, 0, 1, 0, 0, 1] },
@@ -318,9 +348,13 @@ test('draw order keys: no offsets or an empty array mean the setup order', () =>
   expect(doc.animations[0].drawOrder).toEqual([{ time: 0, order: null }, { time: 1, order: null }, { time: 2, order: [doc.slots[0].id] }]);
 });
 test('slot timelines other than attachment/color are preserved, and only then', () => {
-  const { doc } = readSpineJson(file({ slots: [{ name: 's', bone: 'root' }, { name: 't', bone: 'root' }], animations: { a: { slots: {
+  const { doc, warnings } = readSpineJson(file({ slots: [{ name: 's', bone: 'root' }, { name: 't', bone: 'root' }], animations: { a: { slots: {
     s: { attachment: [{ name: 'a' }] }, t: { twoColor: [{ time: 1 }], rgb: [] } } } } }));
   const [s, t] = doc.slots;
+  expect([...warnings].sort()).toEqual([
+    "Animation 'a': rgb timelines on slot 't' are kept on export but cannot be edited in this version.",
+    "Animation 'a': twoColor timelines on slot 't' are kept on export but cannot be edited in this version.",
+  ]);
   expect('preserved' in doc.animations[0].slots[s.id]).toBe(false);
   expect(doc.animations[0].slots[t.id]).toEqual({ preserved: { twoColor: [{ time: 1 }], rgb: [] } });
 });
@@ -348,8 +382,8 @@ test('names that clash with Object.prototype members are plain data', () => {
   expect(doc.bones.map(b => b.name)).toEqual(['root', '__proto__', 'toString']);
   expect(doc.bones[2].parentId).toBe(doc.bones[1].id);
   expect(doc.slots.map(s => [s.name, s.boneId])).toEqual([['__proto__', doc.bones[1].id], ['constructor', doc.bones[2].id]]);
-  const skin = doc.skins[0];
-  expect(skin.name).toBe('__proto__');
+  expect(doc.skins.map(k => k.name)).toEqual(['default', '__proto__']);   // no skin is called default, so an empty one is added first
+  const skin = doc.skins[1];
   expect(Object.keys(skin.preserved)).toEqual(['__proto__']); expect(Object.getPrototypeOf(skin.preserved)).toBe(Object.prototype);
   expect(skin.entries.map(e => [e.slotId, e.key])).toEqual([[doc.slots[1].id, '__proto__'], [doc.slots[1].id, 'valueOf']]);
   expect(Object.keys(doc.extras.events!)).toEqual(['__proto__']);

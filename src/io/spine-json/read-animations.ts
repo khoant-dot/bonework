@@ -125,7 +125,9 @@ function readSlotTimelines(
       switch (kind) {
         case 'attachment': timelines.attachment = readKeys(keys, keysPath, readAttachmentKey, outOfOrder, warnings); break;
         case 'color': timelines.color = readKeys(keys, keysPath, readColorKey, outOfOrder, warnings); break;
-        default: preserved.push([kind, keys]);   // twoColor and the like
+        default:   // twoColor and the like
+          preserved.push([kind, keys]);
+          warnings.push(`Animation '${anim}': ${kind} timelines on slot '${slotName}' are kept on export but cannot be edited in this version.`);
       }
     }
     if (preserved.length > 0) timelines.preserved = Object.fromEntries(preserved);

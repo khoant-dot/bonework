@@ -145,8 +145,8 @@ function readSlots(raw: unknown, bones: ReadonlyMap<string, Bone>): Slot[] {
 }
 
 /**
- * Skins in file order: an array (3.8) or an object keyed by skin name (3.6, 3.7). A file with no skin gets an
- * empty "default" one, because the default skin is `skins[0]`.
+ * Skins: an array (3.8) or an object keyed by skin name (3.6, 3.7). The skin called "default" comes first, because
+ * the default skin is `skins[0]`, and the others keep their file order. A file without one gets an empty "default".
  */
 function readSkins(raw: unknown, names: SkeletonNames, boneIds: readonly Id[], warnings: string[]): Skin[] {
   const skins: Skin[] = [];
@@ -175,7 +175,11 @@ function readSkins(raw: unknown, names: SkeletonNames, boneIds: readonly Id[], w
   } else if (raw !== undefined) {
     fail('Expected an array or an object at skins');
   }
-  if (skins.length === 0) skins.push(createSkin('default'));
+  // findAttachment treats skins[0] as the default skin, so it must be the one called "default": move it first
+  // (the object form lists integer-like names before it), or add an empty one when the file has none.
+  const at = skins.findIndex(k => k.name === 'default');
+  if (at < 0) skins.unshift(createSkin('default'));
+  else if (at > 0) skins.unshift(...skins.splice(at, 1));
   return skins;
 }
 
