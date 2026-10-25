@@ -166,3 +166,19 @@ test('the atlas page size is the size of the PNG, a power of two when pot is on'
   expect(page).toMatchObject({ format: 'RGBA8888', minFilter: 'Linear', magFilter: 'Linear', repeat: 'none' });
   for (const n of [png.width, png.height]) expect(Math.log2(n) % 1).toBe(0);
 });
+
+test('an image that cannot be decoded is named, and every such image is listed', async () => {
+  const imgs = heroImages(); const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+  imgs.set('b', jpeg);
+  const one = await exportSkeleton(heroDoc(), loader(imgs), settings).catch(e => e);
+  expect(one).toBeInstanceOf(ExportValidationError);
+  expect(one.errors).toEqual(["Image 'b' could not be read: Not a PNG file"]);
+  imgs.set('a', jpeg.slice());
+  const both = await exportSkeleton(heroDoc(), loader(imgs), settings).catch(e => e);
+  expect(both.errors).toEqual(["Image 'a' could not be read: Not a PNG file", "Image 'b' could not be read: Not a PNG file"]);
+});
+test('a PNG signature with broken data is reported with the decoder message', async () => {
+  const imgs = heroImages(); const png = imgs.get('a')!; imgs.set('a', png.slice(0, 40));
+  const err = await exportSkeleton(heroDoc(), loader(imgs), settings).catch(e => e);
+  expect(err).toBeInstanceOf(ExportValidationError); expect(err.errors).toHaveLength(1); expect(err.errors[0]).toMatch(/^Image 'a' could not be read: .+/);
+});

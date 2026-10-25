@@ -27,6 +27,20 @@ export const DEFAULT_EXPORT_SETTINGS: Omit<ExportSettings, 'name'> = {
   scale: 1, padding: 2, maxSize: 2048, pot: false, pma: true, trim: true, atlasExtension: '.atlas.txt',
 };
 
+/** Decodes every PNG. An image that cannot be read is named in `errors`, in the order given, so that one bad file does not hide the others. */
+export function decodeImages(images: Iterable<[string, Uint8Array]>): { decoded: Map<string, RgbaImage>; errors: string[] } {
+  const decoded = new Map<string, RgbaImage>();
+  const errors: string[] = [];
+  for (const [name, png] of images) {
+    try {
+      decoded.set(name, decodePng(png));
+    } catch (e) {
+      errors.push(`Image '${name}' could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { decoded, errors };
+}
+
 export interface ExportFile { path: string; data: Uint8Array | string }
 /** `files` is the JSON, the atlas, then the pages in order. */
 export interface ExportResult { files: ExportFile[]; warnings: string[] }
@@ -116,7 +130,10 @@ export async function exportSkeleton(
   const { errors, warnings } = validateForExport(doc, { has: name => loaded.has(name) }, { scale: settings.scale });
   if (errors.length > 0) throw new ExportValidationError(errors);
 
-  const parts = [...loaded].map(([name, png]) => prepare(name, decodePng(png), settings, meshImages.has(name)));
+  const { decoded, errors: unreadable } = decodeImages(loaded);
+  if (unreadable.length > 0) throw new ExportValidationError(unreadable);
+
+  const parts = [...decoded].map(([name, pixels]) => prepare(name, pixels, settings, meshImages.has(name)));
   const byName = new Map(parts.map(p => [p.name, p]));
 
   const atlasPages: AtlasPage[] = [];

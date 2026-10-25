@@ -3,7 +3,8 @@
  * user through CliOutput, so the tests run it on an in-memory disk; `main.ts` plugs in Node.
  */
 import { parseArgs } from 'node:util';
-import { DEFAULT_EXPORT_SETTINGS, ExportValidationError, exportSkeleton, type ExportSettings } from '../io/export';
+import { imageNameOf, type SkeletonDoc } from '../core/model';
+import { DEFAULT_EXPORT_SETTINGS, ExportValidationError, decodeImages, exportSkeleton, type ExportSettings } from '../io/export';
 import type { FileAccess } from '../io/file-access';
 import { loadSpineSkeleton } from '../io/load-spine';
 import { basenamePath, joinPath, toPosix } from '../io/path';
@@ -185,22 +186,41 @@ async function importCommand(parsed: Parsed, fs: FileAccess, io: CliOutput): Pro
   return 0;
 }
 
+/** The name of every image the skeleton draws, in the order of its skins. */
+function usedImages(doc: SkeletonDoc): string[] {
+  const names = new Set<string>();
+  for (const skin of doc.skins) {
+    for (const { key, attachment } of skin.entries) {
+      const name = imageNameOf(key, attachment);
+      if (name !== null) names.add(name);
+    }
+  }
+  return [...names];
+}
+
 async function checkCommand(parsed: Parsed, fs: FileAccess, io: CliOutput): Promise<number> {
   const [input] = expectArgs(parsed, 1, []);
   let result;
   let extra: string[] = [];
+  let unreadable: string[];
   if (inputKind(input) === 'project') {
-    const { project, imageNames } = await openProject(fs, input);
+    const { project, imageNames, imagesDir } = await openProject(fs, input);
     const names = new Set(imageNames);
     result = validateForExport(project.doc, { has: name => names.has(name), names: imageNames });
+    // An image the skeleton draws must also decode; one that is only lying in the folder is not checked.
+    const present = usedImages(project.doc).filter(name => names.has(name));
+    const bytes = await Promise.all(present.map(name => fs.readBytes(joinPath(imagesDir, `${name}.png`))));
+    unreadable = decodeImages(present.map((name, i): [string, Uint8Array] => [name, bytes[i]])).errors;
   } else {
     const loaded = await loadSpineSkeleton(fs, input, { atlasPremultiplied: true });
     extra = loaderWarnings(loaded.warnings);
     result = validateForExport(loaded.doc, { has: name => loaded.images.has(name) });
+    unreadable = decodeImages(loaded.images).errors;
   }
   printWarnings([...extra, ...result.warnings], io);
-  for (const e of result.errors) io.err(`error: ${e}`);
-  if (result.errors.length > 0) return 1;
+  const errors = [...result.errors, ...unreadable];
+  for (const e of errors) io.err(`error: ${e}`);
+  if (errors.length > 0) return 1;
   io.out('OK');
   return 0;
 }

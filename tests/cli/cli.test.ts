@@ -129,3 +129,28 @@ test('export to a different folder still works after the check', async () => {
   const fs = setup(); const r = await run(fs, 'export', '/p/hero.json', '/p/out');
   expect(r.code).toBe(0); expect(fs.has('/p/out/hero.json') && fs.has('/p/out/hero.png') && fs.has('/p/out/hero.atlas.txt')).toBe(true);
 });
+
+// ---- an image that is not a PNG ---------------------------------------------------------------------------------
+
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+const NOT_READ = "error: Image 'b' could not be read: Not a PNG file";
+
+test('export names the image that is not a PNG', async () => {
+  const fs = setup(); await fs.writeBytes('/p/images/b.png', JPEG);
+  const r = await run(fs, 'export', '/p/hero.json', '/out');
+  expect(r.code).toBe(1); expect(r.err).toContain(NOT_READ); expect(fs.has('/out/hero.json')).toBe(false);
+});
+test('check on a json reports an image that is not a PNG', async () => {
+  const fs = setup(); await fs.writeBytes('/p/images/b.png', JPEG);
+  const r = await run(fs, 'check', '/p/hero.json');
+  expect(r.code).toBe(1); expect(r.err).toContain(NOT_READ); expect(r.out).not.toContain('OK');
+});
+test('check on a project reports an image that is not a PNG, but not an unused one', async () => {
+  const fs = setup(); await run(fs, 'import', '/p/hero.json', '/proj');
+  await fs.writeBytes('/proj/images/unused.png', JPEG);
+  const fine = await run(fs, 'check', '/proj/hero.bonework');
+  expect(fine.code).toBe(0); expect(fine.err.join('\n')).not.toContain('could not be read');
+  await fs.writeBytes('/proj/images/b.png', JPEG);
+  const r = await run(fs, 'check', '/proj/hero.bonework');
+  expect(r.code).toBe(1); expect(r.err).toContain(NOT_READ);
+});
