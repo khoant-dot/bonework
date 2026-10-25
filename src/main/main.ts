@@ -50,9 +50,11 @@ function createWindow(): BrowserWindow {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
+  // --render-test loads the WebGL test page used by e2e/render.spec.ts.
+  const page = process.argv.includes('--render-test') ? 'render-test.html' : 'index.html';
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
-  if (devUrl) void win.loadURL(devUrl);
-  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+  if (devUrl) void win.loadURL(`${devUrl}/${page}`);
+  else void win.loadFile(join(import.meta.dirname, '../renderer', page));
   return win;
 }
 

@@ -17,7 +17,7 @@ export default defineConfig({
   },
   renderer: {
     root: 'src/ui',
-    build: { rollupOptions: { input: { index: resolve('src/ui/index.html') } } },
+    build: { rollupOptions: { input: { index: resolve('src/ui/index.html'), 'render-test': resolve('src/ui/render-test.html') } } },
     plugins: [react()],
   },
 });
