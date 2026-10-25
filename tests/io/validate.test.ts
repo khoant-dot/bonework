@@ -5,6 +5,7 @@ import { setupBounds } from '../../src/core/bounds';
 import { collectPreservedRefs } from '../../src/io/preserved-refs';
 import { scaleDoc } from '../../src/io/scale';
 import { readSpineJson } from '../../src/io/spine-json/read';
+import { writeSpineJson } from '../../src/io/spine-json/write';
 import { validateForExport } from '../../src/io/validate';
 import { buildDoc } from '../helpers/build';
 
@@ -111,4 +112,59 @@ test('a shared curve and kept data survive scaleDoc; weighted and unweighted mes
   expect(h.bones.map(b => b.id)).toEqual(d.bones.map(b => b.id));
   expect(d.animations[0].bones[arm].translate![0]).toMatchObject({ x: 3, y: 4 });
   expect(d.skins[0].entries[1].attachment).toMatchObject({ vertices: { xy: [0, 0, 10, 0, 10, 10] }, width: 10 });
+});
+
+// Fix round 1: every reference the writer needs must be reported by the validator, not left to a plain Error.
+const mesh = (name: string, boneId: string) => ({ type: 'mesh' as const, name, color: { r: 1, g: 1, b: 1, a: 1 }, uvs: [0, 0, 1, 0, 1, 1], triangles: [0, 1, 2],
+  vertices: { weighted: true as const, influences: [0, 1, 2].map(i => ({ boneIds: [boneId], xs: [i], ys: [i], weights: [1] })) }, hull: 3 });
+const keepDrawOrderValid = (d: ReturnType<typeof ok>) => { d.animations[0].drawOrder = [{ time: 0, order: d.slots.map(sl => sl.id) }]; };
+/** A doc that has a region, a weighted mesh and an animation, and passes validation. */
+const rich = () => {
+  const d = ok(); const slotId = d.slots[0].id; const arm = d.bones[1].id;
+  d.skins[0].entries.push({ slotId, key: 'm', attachment: mesh('m', arm) });
+  const a = createAnimation('walk'); a.bones[arm] = { translate: [{ time: 0, x: 1, y: 1, curve: LINEAR }] }; a.slots[slotId] = { attachment: [{ time: 0, name: 'face' }] };
+  a.drawOrder = [{ time: 0, order: [slotId] }]; d.animations.push(a);
+  return d;
+};
+test('a doc without findings passes validation and can be written', () => {
+  const d = rich();
+  expect(validateForExport(d, all)).toEqual({ errors: [], warnings: [] });
+  expect(() => writeSpineJson(d)).not.toThrow();
+});
+test('duplicate attachment names in one slot and skin', () => {
+  const d = rich(); const slotId = d.slots[0].id;
+  d.skins[0].entries.push({ slotId, key: 'face', attachment: createRegion('face') }, { slotId, key: 'face', attachment: createRegion('face') });
+  d.slots.push({ ...d.slots[0], id: 's2', name: 's2' }); keepDrawOrderValid(d);
+  d.skins[0].entries.push({ slotId: 's2', key: 'face', attachment: createRegion('face') });   // same key in another slot is fine
+  d.skins.push(createSkin('red')); d.skins[1].entries.push({ slotId, key: 'face', attachment: createRegion('face') });   // and in another skin
+  expect(validateForExport(d, all).errors).toEqual(["Duplicate attachment name 'face' in slot 's', skin 'default'."]);
+  d.skins[1].entries.push({ slotId, key: 'face', attachment: createRegion('face') });
+  expect(validateForExport(d, all).errors).toEqual(["Duplicate attachment name 'face' in slot 's', skin 'default'.", "Duplicate attachment name 'face' in slot 's', skin 'red'."]);
+});
+test('a bone whose parent is not in the doc', () => {
+  const d = rich(); d.bones.push({ ...d.bones[1], id: 'orphan', name: 'orphan', parentId: 'gone' });
+  expect(validateForExport(d, all).errors).toEqual(["Bone 'orphan' has a parent that no longer exists."]);
+  expect(() => writeSpineJson(d)).toThrow();
+});
+test('a slot whose bone is not in the doc', () => {
+  const d = rich(); d.slots.push({ ...d.slots[0], id: 's2', name: 's2', boneId: 'gone', attachmentName: null }); keepDrawOrderValid(d);
+  expect(validateForExport(d, all).errors).toEqual(["Slot 's2' is attached to a bone that no longer exists."]);
+  expect(() => writeSpineJson(d)).toThrow();
+});
+test('a skin entry whose slot is not in the doc is reported once per skin, and alone', () => {
+  const d = rich();
+  d.skins[0].entries.push({ slotId: 'gone', key: 'x', attachment: createRegion('x') }, { slotId: 'gone', key: 'x', attachment: createRegion('x') }, { slotId: 'gone', key: 'w', attachment: mesh('w', 'nobody') });
+  d.skins.push(createSkin('red')); d.skins[1].entries.push({ slotId: 'gone', key: 'x', attachment: createRegion('x') });
+  const { errors } = validateForExport(d, { has: n => n === 'face' || n === 'm' });   // 'x' has no image, yet only the slot is reported
+  expect(errors).toEqual(["Skin 'default' has an attachment for a slot that no longer exists.", "Skin 'red' has an attachment for a slot that no longer exists."]);
+  expect(() => writeSpineJson(d)).toThrow();
+});
+test('a weighted mesh whose bone is not in the doc', () => {
+  const d = rich(); const slotId = d.slots[0].id;
+  d.skins[0].entries.push({ slotId, key: 'bad', attachment: mesh('bad', 'gone') });
+  d.skins.push(createSkin('red')); d.skins[1].entries.push({ slotId, key: 'bad2', attachment: mesh('bad2', 'gone') });
+  expect(validateForExport(d, all).errors).toEqual([
+    "Mesh 'bad' in slot 's', skin 'default' is weighted to a bone that no longer exists.",
+    "Mesh 'bad2' in slot 's', skin 'red' is weighted to a bone that no longer exists."]);
+  expect(() => writeSpineJson(d)).toThrow();
 });

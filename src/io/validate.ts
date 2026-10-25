@@ -19,6 +19,15 @@ function duplicated(names: readonly string[]): string[] {
   return [...repeated];
 }
 
+/** Adds `key` to the set kept under `id`; false when it was already there. */
+function addKey(map: Map<Id, Set<string>>, id: Id, key: string): boolean {
+  const keys = map.get(id) ?? new Set<string>();
+  const isNew = !keys.has(key);
+  keys.add(key);
+  map.set(id, keys);
+  return isNew;
+}
+
 /** True when constraints, or bones and constraints of a skin, are kept verbatim: scaling does not reach them. */
 function hasKeptConstraintData(doc: SkeletonDoc): boolean {
   const { ik, transform, path } = doc.extras;
@@ -43,22 +52,38 @@ export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, option
   for (const n of duplicated(doc.slots.map(s => s.name).filter(n => n !== ''))) errors.push(`Duplicate slot name '${n}'.`);
   for (const n of duplicated(doc.skins.map(k => k.name))) errors.push(`Duplicate skin name '${n}'.`);
 
+  // The writer looks up the parent of a bone, the bone of a slot, the slot of an entry and the bones of a weighted mesh by id.
+  for (const b of doc.bones) if (b.parentId !== null && !ix.boneIndex.has(b.parentId)) errors.push(`Bone '${b.name}' has a parent that no longer exists.`);
+  for (const s of doc.slots) if (!ix.boneIndex.has(s.boneId)) errors.push(`Slot '${s.name}' is attached to a bone that no longer exists.`);
+
   const usedImages = new Set<string>();
   const slotsWithAttachments = new Set<Id>();
   const definedKeys = new Map<Id, Set<string>>();   // slot id -> attachment keys that some skin defines
   for (const skin of doc.skins) {
+    const keysInSkin = new Map<Id, Set<string>>();   // the same, for this skin only: a repeat here is lost on export
+    const repeated = new Map<Id, Set<string>>();
+    let deadSlot = false;
     for (const { slotId, key, attachment } of skin.entries) {
+      const slotAt = ix.slotIndex.get(slotId);
+      if (slotAt === undefined) {   // nothing else is said about an entry that has no slot
+        if (!deadSlot) errors.push(`Skin '${skin.name}' has an attachment for a slot that no longer exists.`);
+        deadSlot = true;
+        continue;
+      }
+      const slotName = doc.slots[slotAt].name;
       slotsWithAttachments.add(slotId);
-      const keys = definedKeys.get(slotId) ?? new Set<string>();
-      keys.add(key);
-      definedKeys.set(slotId, keys);
+      addKey(definedKeys, slotId, key);
+      if (!addKey(keysInSkin, slotId, key) && addKey(repeated, slotId, key)) {
+        errors.push(`Duplicate attachment name '${key}' in slot '${slotName}', skin '${skin.name}'.`);
+      }
+      if (attachment.type === 'mesh' && attachment.vertices.weighted
+        && attachment.vertices.influences.some(inf => inf.boneIds.some(id => !ix.boneIndex.has(id)))) {
+        errors.push(`Mesh '${key}' in slot '${slotName}', skin '${skin.name}' is weighted to a bone that no longer exists.`);
+      }
       const image = imageNameOf(key, attachment);
       if (image === null) continue;
       usedImages.add(image);
-      if (!images.has(image)) {
-        const slot = ix.slotIndex.get(slotId);
-        errors.push(`Missing image '${image}' (attachment '${key}' in slot '${slot === undefined ? slotId : doc.slots[slot].name}', skin '${skin.name}').`);
-      }
+      if (!images.has(image)) errors.push(`Missing image '${image}' (attachment '${key}' in slot '${slotName}', skin '${skin.name}').`);
     }
   }
 
