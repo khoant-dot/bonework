@@ -3,8 +3,10 @@
 #
 #   scripts/export-all.sh "<root1;root2;...>" <outDir>
 #
+# Relative roots and outDir are taken relative to the caller's current folder.
 # Each skeleton goes to <outDir>/<parent folder>_<file stem> (sanitised; a number is appended on a clash).
-# Exit code: 0 when the report was produced (even if some exports failed), 2 on a wrong command line.
+# Exit code: 0 when the report was produced (even if some exports failed), 1 when it could not run
+# (outDir cannot be created, the skeleton listing fails), 2 on a wrong command line (including a root that is not a folder).
 set -u
 
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
@@ -14,21 +16,30 @@ fi
 roots_arg=$1
 out_dir=$2
 
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-mkdir -p "$out_dir" || exit 2
-out_dir=$(cd "$out_dir" && pwd)
-cd "$repo" || exit 2
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 1
 
-# Split the roots on ';' (a ':' would clash with Windows drive letters).
+# Split the roots on ';' (a ':' would clash with Windows drive letters) and make each absolute
+# against the caller's folder, before we change folder.
 IFS=';' read -r -a roots <<< "$roots_arg"
 clean_roots=()
-for r in "${roots[@]}"; do [ -n "$r" ] && clean_roots+=("$r"); done
+for r in "${roots[@]}"; do
+  [ -z "$r" ] && continue
+  if [ ! -d "$r" ]; then
+    echo "export-all: root is not a folder: $r" >&2
+    exit 2
+  fi
+  clean_roots+=("$(cd "$r" && { pwd -W 2>/dev/null || pwd; })")
+done
 if [ "${#clean_roots[@]}" -eq 0 ]; then
   echo 'No root folders given.' >&2
   exit 2
 fi
 
-list=$(npx --no-install tsx scripts/list-skeletons.ts "${clean_roots[@]}") || { echo 'Could not list skeletons.' >&2; exit 2; }
+mkdir -p "$out_dir" || { echo "export-all: cannot create $out_dir" >&2; exit 1; }
+out_dir=$(cd "$out_dir" && pwd) || exit 1
+cd "$repo" || exit 1
+
+list=$(npx --no-install tsx scripts/list-skeletons.ts "${clean_roots[@]}") || { echo 'export-all: could not list skeletons.' >&2; exit 1; }
 if [ -z "$list" ]; then
   echo 'No Spine skeleton files found.'
   exit 0
