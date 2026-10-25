@@ -1,0 +1,46 @@
+{
+  "skeleton": { "hash": "x", "spine": "3.8.75", "x": -50, "y": 0, "width": 100, "height": 100, "fps": 24, "images": "./images/", "audio": "" },
+  "bones": [
+    { "name": "root" },
+    { "name": "body", "parent": "root", "length": 40, "rotation": 15, "x": 10, "y": 20, "scaleX": 0.9 },
+    { "name": "arm", "parent": "body", "x": 30, "transform": "noScale", "color": "ff0000ff" },
+    { "name": "constructor", "parent": "root", "skin": true }
+  ],
+  "slots": [
+    { "name": "body", "bone": "body", "color": "ffffff80", "attachment": "body" },
+    { "name": "arm", "bone": "arm", "dark": "ff0000", "attachment": "arm", "blend": "additive" },
+    { "name": "empty", "bone": "root" }
+  ],
+  "ik": [ { "name": "aim", "bones": [ "arm" ], "target": "constructor" } ],
+  "skins": [
+    { "name": "default", "attachments": {
+      "body": {
+        "body": { "x": 5, "y": -3, "rotation": 90, "width": 64, "height": 32 },
+        "body2": { "name": "alt/body2", "path": "parts/body2", "width": 10, "height": 10 },
+        "__proto__": { "width": 8, "height": 8 }
+      },
+      "arm": {
+        "arm": { "type": "mesh", "uvs": [ 0, 0, 1, 0, 1, 1 ], "triangles": [ 0, 1, 2 ],
+          "vertices": [ 1, 1, 5, 6, 1, 2, 1, 7, 8, 0.25, 2, 9, 10, 0.75, 1, 2, 11, 12, 1 ], "hull": 3, "width": 20, "height": 20 },
+        "box": { "type": "boundingbox", "vertexCount": 3, "vertices": [ 0, 0, 1, 0, 0, 1 ] }
+      }
+    } },
+    { "name": "red", "attachments": { "body": { "body": { "path": "red/body", "width": 64, "height": 32 } } }, "bones": [ "constructor" ] }
+  ],
+  "events": { "hit": { "int": 1 } },
+  "animations": {
+    "idle": {
+      "bones": { "body": {
+        "rotate": [ { "curve": 0.25, "c3": 0.75 }, { "time": 0.5, "angle": 30 } ],
+        "translate": [ {}, { "time": 1, "x": 10, "curve": "stepped" }, { "time": 1.5, "x": 20, "y": 5 } ],
+        "scale": [ { "x": 2 } ],
+        "shear": [ { "time": 0.25, "y": 10 } ] } },
+      "slots": {
+        "body": { "attachment": [ { "time": 0.5, "name": "body2" }, { "time": 1, "name": null } ], "color": [ { "color": "ff000080" } ] },
+        "arm": { "twoColor": [ { "light": "ffffffff", "dark": "000000" } ] } },
+      "drawOrder": [ { "time": 0.5, "offsets": [ { "slot": "body", "offset": 2 } ] }, { "time": 1 } ],
+      "deform": { "default": { "arm": { "arm": [ { "time": 0 } ] } } },
+      "events": [ { "time": 2, "name": "hit" } ]
+    }
+  }
+}

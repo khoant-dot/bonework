@@ -1,0 +1,12 @@
+{
+  "skeleton": { "hash": "y", "spine": "3.6.50", "width": 10, "height": 10, "images": "./images/" },
+  "bones": [ { "name": "root" }, { "name": "body", "parent": "root", "rotation": 15 } ],
+  "slots": [ { "name": "body", "bone": "body", "attachment": "body" }, { "name": "eye", "bone": "body", "attachment": "eye" } ],
+  "skins": { "default": { "body": { "body": { "width": 10, "height": 10 } }, "eye": { "eye": { "width": 4, "height": 4 } } } },
+  "animations": { "blink": {
+    "bones": { "body": { "rotate": [
+      { "time": 0, "angle": 0, "curve": [ 0.25, 0, 0.75, 1 ] }, { "time": 0.5, "angle": 30, "curve": "stepped" }, { "time": 1, "angle": 0 } ] } },
+    "slots": { "eye": { "attachment": [ { "time": 0, "name": "eye" }, { "time": 0.2, "name": null } ] } },
+    "drawOrder": [ { "time": 0, "offsets": [ { "slot": "body", "offset": 1 } ] } ]
+  } }
+}
