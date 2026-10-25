@@ -1,7 +1,7 @@
 {
   "name": "bonework",
   "version": "0.1.0",
-  "description": "",
+  "description": "Bonework: a 2D skeletal animation editor that exports Spine 3.8 data.",
   "main": "out/main/index.js",
   "scripts": {
     "test": "vitest run",
@@ -11,10 +11,11 @@
     "build": "electron-vite build",
     "app": "electron-vite preview",
     "start": "electron .",
-    "test:e2e": "electron-vite build && playwright test"
+    "test:e2e": "electron-vite build && playwright test",
+    "dist:win": "electron-vite build && electron-builder --win portable --x64"
   },
   "keywords": [],
-  "author": "",
+  "author": "Athena Studio",
   "license": "ISC",
   "type": "module",
   "private": true,
@@ -31,6 +32,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "electron": "^45.0.0",
+    "electron-builder": "26.17.0",
     "electron-vite": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -38,5 +40,31 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
+  },
+  "build": {
+    "appId": "studio.athena.bonework",
+    "productName": "Bonework",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/main/**",
+      "out/preload/**",
+      "out/renderer/**",
+      "package.json",
+      "!out/renderer/render-test*",
+      "!out/renderer/assets/render-test*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-portable.exe"
+    }
   }
 }
