@@ -90,7 +90,28 @@ function loaderWarnings(warnings: readonly string[]): string[] {
   return warnings.filter(w => !w.startsWith('Missing image '));
 }
 
-async function exportCommand(parsed: Parsed, fs: FileAccess, io: CliOutput): Promise<number> {
+/** `fs` with a record of every file read through it (lower-cased), so that an export can refuse to overwrite what it was made from. */
+function trackReads(fs: FileAccess): { fs: FileAccess; reads: Set<string> } {
+  const reads = new Set<string>();
+  const seen = (path: string): void => { reads.add(joinPath(path).toLowerCase()); };
+  return {
+    reads,
+    fs: {
+      readText: path => { seen(path); return fs.readText(path); },
+      readBytes: path => { seen(path); return fs.readBytes(path); },
+      writeText: (path, text) => fs.writeText(path, text),
+      writeBytes: (path, data) => fs.writeBytes(path, data),
+      exists: path => fs.exists(path),
+      isDirectory: path => fs.isDirectory(path),
+      listFiles: dir => fs.listFiles(dir),
+      mkdirp: path => fs.mkdirp(path),
+      rename: (from, to) => fs.rename(from, to),
+    },
+  };
+}
+
+async function exportCommand(parsed: Parsed, plainFs: FileAccess, io: CliOutput): Promise<number> {
+  const { fs, reads } = trackReads(plainFs);
   const [input, outDir] = expectArgs(parsed, 2, ['scale', 'padding', 'max-size', 'pot', 'no-pma', 'no-trim', 'atlas-ext', 'name']);
   const kind = inputKind(input);
   const v = parsed.values;
@@ -136,6 +157,12 @@ async function exportCommand(parsed: Parsed, fs: FileAccess, io: CliOutput): Pro
   };
 
   const result = await exportSkeleton(doc, loadImage, settings);
+  // Everything has been read by now. An output that is a file we read would destroy the source (and with --scale its original pixels).
+  reads.add(joinPath(input).toLowerCase());
+  for (const file of result.files) {
+    const path = joinPath(outDir, file.path);
+    if (reads.has(path.toLowerCase())) throw new Error(`Output '${path}' would overwrite an input file; choose another output folder.`);
+  }
   await fs.mkdirp(outDir);
   for (const file of result.files) {
     const path = joinPath(outDir, file.path);

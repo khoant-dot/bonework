@@ -82,3 +82,50 @@ test('a file that cannot be read is error: and exit 1', async () => {
   const r = await run(setup(), 'check', '/p/nope.json');
   expect(r.code).toBe(1); expect(r.err[0]).toMatch(/^error: /);
 });
+
+// ---- export never overwrites what it read ------------------------------------------------------------------------
+
+const refused = (path: string) => `error: Output '${path}' would overwrite an input file; choose another output folder.`;
+const snapshot = (fs: MemoryFs, paths: string[]) => paths.map(p => [...fs.bytes(p)].join(','));
+
+test('export into the folder of its source is refused and writes nothing', async () => {
+  const fs = setup(); const paths = ['/p/hero.json', '/p/images/a.png', '/p/images/b.png']; const before = snapshot(fs, paths);
+  const r = await run(fs, 'export', '/p/hero.json', '/p', '--scale', '0.5');
+  expect(r.code).toBe(1); expect(r.err).toContain(refused('/p/hero.json')); expect(r.out).toEqual([]);
+  expect(snapshot(fs, paths)).toEqual(before); expect(fs.has('/p/hero.png')).toBe(false); expect(fs.has('/p/hero.atlas.txt')).toBe(false);
+});
+test('the comparison ignores letter case and path spelling', async () => {
+  const fs = new MemoryFs({ '/p/HERO.json': writeSpineJson(heroDoc()), '/p/images/a.png': heroImages().get('a')!, '/p/images/b.png': heroImages().get('b')! });
+  const r = await run(fs, 'export', `${BS}p${BS}HERO.json`, '/P/./', '--name', 'hero');
+  expect(r.code).toBe(1); expect(r.err).toContain(refused('/P/hero.json')); expect(fs.has('/P/hero.png')).toBe(false);
+});
+test('export over an image file the loader read is refused', async () => {
+  const fs = setup(); const before = snapshot(fs, ['/p/images/a.png']);
+  const r = await run(fs, 'export', '/p/hero.json', '/p/images', '--name', 'a');
+  expect(r.code).toBe(1); expect(r.err).toContain(refused('/p/images/a.png')); expect(snapshot(fs, ['/p/images/a.png'])).toEqual(before);
+  expect(fs.has('/p/images/a.json')).toBe(false);
+});
+test('export over the atlas and page it cut its images from is refused', async () => {
+  const [a, b] = [...heroImages().values()];
+  const setupAtlas = () => new MemoryFs({ '/p/hero.json': writeSpineJson(heroDoc()), '/p/images/a.png': a, '/p/images/b.png': b });
+  const first = setupAtlas(); expect((await run(first, 'export', '/p/hero.json', '/packed')).code).toBe(0);
+  const fs = new MemoryFs({ '/q/hero.json': first.text('/packed/hero.json'), '/q/hero.atlas.txt': first.text('/packed/hero.atlas.txt'), '/q/hero.png': first.bytes('/packed/hero.png') });
+  const before = snapshot(fs, ['/q/hero.png', '/q/hero.atlas.txt']);
+  const r = await run(fs, 'export', '/q/hero.json', '/q', '--scale', '0.5');
+  expect(r.code).toBe(1); expect(r.err.join('\n')).toContain("would overwrite an input file");
+  expect(snapshot(fs, ['/q/hero.png', '/q/hero.atlas.txt'])).toEqual(before);
+  const other = await run(fs, 'export', '/q/hero.json', '/q', '--name', 'enemy');   // new names: nothing read is overwritten
+  expect(other.code).toBe(0); expect(fs.has('/q/enemy.json')).toBe(true);
+});
+test('a project is not overwritten either', async () => {
+  const fs = setup(); await run(fs, 'import', '/p/hero.json', '/proj');
+  const before = snapshot(fs, ['/proj/hero.bonework', '/proj/images/a.png']);
+  const r = await run(fs, 'export', '/proj/hero.bonework', '/proj/images', '--name', 'a');
+  expect(r.code).toBe(1); expect(r.err).toContain(refused('/proj/images/a.png'));
+  expect((await run(fs, 'export', '/proj/hero.bonework', '/proj', '--name', 'hero')).code).toBe(0);
+  expect(snapshot(fs, ['/proj/hero.bonework', '/proj/images/a.png'])).toEqual(before);
+});
+test('export to a different folder still works after the check', async () => {
+  const fs = setup(); const r = await run(fs, 'export', '/p/hero.json', '/p/out');
+  expect(r.code).toBe(0); expect(fs.has('/p/out/hero.json') && fs.has('/p/out/hero.png') && fs.has('/p/out/hero.atlas.txt')).toBe(true);
+});
