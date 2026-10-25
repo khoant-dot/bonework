@@ -40,7 +40,9 @@ export function decodePng(bytes: Uint8Array): RgbaImage {
   const o = out.data;
   const pixels = width * height;
 
-  if (palette) {
+  // fast-png sets `palette` for any image with a PLTE chunk, but only colour type 3 (indexed, one channel) uses it as a
+  // lookup. RGB and RGBA images may carry a "suggested" PLTE (a hint); greyscale cannot have one at all.
+  if (palette && channels === 1) {
     const indices = depth === 8 ? png.data : unpackSamples(png.data, width, height, depth);
     for (let i = 0; i < pixels; i++) {
       const entry = palette[indices[i]];

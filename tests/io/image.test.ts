@@ -135,3 +135,32 @@ test('rejects non-PNG bytes and palette indices past the palette', () => {
   const bad = encode({ width: 1, height: 1, data: new Uint8Array([0xc0]), channels: 1, depth: 2, palette: [[0, 0, 0, 255], [255, 255, 255, 255]] });
   expect(() => decodePng(bad)).toThrow('palette index out of range');
 });
+
+// A PLTE chunk is legal ("suggested palette") in colour types 2 and 6; it must not turn true-colour data into indices.
+function crc32(buf: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of buf) {
+    let c = (crc ^ byte) & 0xff;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function pngChunk(type: string, data: number[]): number[] {
+  const body = [...Array.from(type).map(ch => ch.charCodeAt(0)), ...data];
+  const crc = crc32(Uint8Array.from(body));
+  const n = data.length;
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255, ...body, (crc >>> 24) & 255, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255];
+}
+function withPlte(png: Uint8Array, entries: number): Uint8Array {
+  const plte = pngChunk('PLTE', Array.from({ length: entries * 3 }, (_, i) => (i * 7 + 1) & 255));
+  const afterIhdr = 8 + 25; // signature + IHDR chunk (4 length + 4 type + 13 data + 4 crc)
+  return Uint8Array.from([...png.slice(0, afterIhdr), ...plte, ...png.slice(afterIhdr)]);
+}
+test('ignores a suggested PLTE chunk in RGBA and RGB images', () => {
+  const rgba = encode({ width: 2, height: 1, data: new Uint8Array([10, 20, 30, 255, 200, 100, 50, 128]), channels: 4, depth: 8 });
+  expect(Array.from(decodePng(withPlte(rgba, 2)).data)).toEqual([10, 20, 30, 255, 200, 100, 50, 128]);
+  const rgb = encode({ width: 2, height: 1, data: new Uint8Array([1, 2, 3, 4, 5, 6]), channels: 3, depth: 8 });
+  expect(Array.from(decodePng(withPlte(rgb, 256)).data)).toEqual(Array.from(decodePng(rgb).data));
+  expect(Array.from(decodePng(withPlte(rgb, 256)).data)).toEqual([1, 2, 3, 255, 4, 5, 6, 255]);
+});
