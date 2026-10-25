@@ -6,7 +6,7 @@
 
 **Architecture:** `src/core` (mô hình + toán, không phụ thuộc gì) ← `src/io` (JSON Spine, atlas, PNG, đóng gói, project; không dùng API của Node hay DOM, mọi thao tác file đi qua interface `FileAccess`) ← `src/cli` (adapter Node + lệnh). Bước 2 sẽ dùng lại nguyên `core` + `io` trong renderer của Electron.
 
-**Tech Stack:** Node ≥ 20 (máy đang có 24.20), TypeScript strict (ESM, `moduleResolution: Bundler`), Vitest, tsx, fast-png 8 (chỉ có bản ESM).
+**Tech Stack:** Node ≥ 22.12 (máy đang có 24.20), TypeScript strict (ESM, `moduleResolution: Bundler`), Vitest, tsx, fast-png 8 (chỉ có bản ESM).
 
 **Spec:** `docs/superpowers/specs/2026-10-25-bonework-editor-design.md`. Plan này làm **bước 1** ở §8. Bước 2–5 mỗi bước một plan riêng, viết sau khi bước 1 xong.
 

@@ -182,7 +182,7 @@ Sau khi mã hoá, giải mã lại và so khớp. Không khớp là lỗi chặn
   - `skeleton.spine = "3.8.99"` (Không ghi "3.8.75": runtime spine-unity 3.8 chính thức từ chối đúng chuỗi phiên bản này.), `images = "./images/"`, `width/height/x/y` theo khung bao của setup pose.
   - `hash` = SHA-1 (base64) của nội dung file khi chưa có trường `hash`, để cùng dữ liệu luôn ra cùng hash.
   - Bỏ các trường đang mang giá trị mặc định (như Spine).
-  - Số làm tròn 4 chữ số thập phân.
+  - Số làm tròn 6 chữ số thập phân (Spine ghi tới 5 chữ số cho UV và trọng số, nên 4 sẽ làm mất độ chính xác khi nhập rồi xuất).
   - Curve ghi theo dạng 3.8; skin ghi dạng mảng.
   - Ghi lại dữ liệu giữ nguyên (5.4).
 - **Đọc atlas** (định dạng văn bản 3.x):
