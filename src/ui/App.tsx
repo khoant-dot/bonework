@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { animationDuration } from '../core/animation';
 import type { Id } from '../core/ids';
 import { rendererFs } from './bridge-fs';
+import { droppedDocumentPath } from './drop';
+import { ErrorBoundary } from './ErrorBoundary';
+import { isTextEntry } from './input';
 import { loadDocument, type LoadedDocument } from './load-document';
 import { PlaybackBar } from './PlaybackBar';
 import { initialPlayback, seek, tick, type Playback } from './playback';
@@ -23,7 +26,11 @@ export function App() {
   const doc = loaded?.doc ?? null;
   const skin = useMemo(() => doc?.skins.find(s => s.name === skinName) ?? doc?.skins[0] ?? null, [doc, skinName]);
   const animation = useMemo(() => doc?.animations.find(a => a.id === animId) ?? null, [doc, animId]);
-  const duration = animation ? animationDuration(animation) : 0;
+  // A broken animation reports its error when drawn (Viewport); here it just has no length.
+  const duration = useMemo(() => {
+    try { return animation ? animationDuration(animation) : 0; } catch { return 0; }
+  }, [animation]);
+  const [openCount, setOpenCount] = useState(0);
 
   const open = useCallback(async (path: string) => {
     try {
@@ -34,6 +41,7 @@ export function App() {
       setAnimId(null);
       setPlayback(initialPlayback());
       setFitToken(t => t + 1);
+      setOpenCount(n => n + 1);
       document.title = `${next.name} — Bonework`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -46,6 +54,19 @@ export function App() {
   }, [open]);
 
   useEffect(() => window.bonework.onOpenFile(path => { void open(path); }), [open]);
+
+  // Dropping a .json or .bonework on the window opens it; anything else dropped is ignored.
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      const path = droppedDocumentPath(Array.from(e.dataTransfer?.files ?? []), f => window.bonework.pathForFile(f));
+      if (path) void open(path);
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => { window.removeEventListener('dragover', onDragOver); window.removeEventListener('drop', onDrop); };
+  }, [open]);
 
   // Advance playback once per animation frame while playing.
   useEffect(() => {
@@ -67,8 +88,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (isTextEntry(e.target as HTMLInputElement | null)) return;
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'f' || e.key === 'F') setFitToken(t => t + 1);
     };
@@ -92,7 +112,9 @@ export function App() {
     };
   }, []);
 
+  // A draw error belongs to what was shown; choosing something else clears it (and redraws, which may report again).
   const selectAnimation = (id: Id | null) => {
+    setError(null);
     setAnimId(id);
     setPlayback(p => ({ ...p, time: 0 }));
   };
@@ -105,7 +127,7 @@ export function App() {
         {doc && (
           <>
             <label>Skin{' '}
-              <select value={skin?.name ?? ''} onChange={e => setSkinName(e.target.value)} aria-label="Skin">
+              <select value={skin?.name ?? ''} onChange={e => { setError(null); setSkinName(e.target.value); }} aria-label="Skin">
                 {doc.skins.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
               </select>
             </label>
@@ -118,11 +140,13 @@ export function App() {
       <main className="workspace">
         <section className="stage">
           {doc && skin ? (
-            <Viewport
-              doc={doc} images={loaded!.images} skin={skin} animation={animation} time={playback.time}
-              showBones={showBones} showGrid={showGrid} fitToken={fitToken}
-              onStats={s => { statsRef.current = s; }} onError={setError}
-            />
+            <ErrorBoundary resetKey={`${openCount}|${skin.id}|${animId ?? ''}`} onError={setError}>
+              <Viewport
+                doc={doc} images={loaded!.images} skin={skin} animation={animation} time={playback.time}
+                showBones={showBones} showGrid={showGrid} fitToken={fitToken}
+                onStats={s => { statsRef.current = s; }} onError={setError}
+              />
+            </ErrorBoundary>
           ) : !error && <div className="empty">Open a Spine .json or a .bonework project</div>}
           {error && <div className="error" role="alert">{error}</div>}
         </section>

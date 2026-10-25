@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launchApp, writeHeroFixture } from './fixtures';
+import { launchApp, writeBrokenProject, writeHeroFixture } from './fixtures';
 
 const state = (page: any) => page.evaluate(() => window.__boneworkDebug.state());
 const posix = (p: string) => p.split(String.fromCharCode(92)).join('/');
@@ -54,5 +54,37 @@ test('opening a second file resets playback and skin', async () => {
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('app:open-file', p), posix(json));
   await expect.poll(async () => (await state(page)).animation).toBeNull();
   expect(await state(page)).toMatchObject({ playing: false, time: 0, skin: 'default' });
+  await app.close();
+});
+
+test('an animation that cannot be posed shows an error instead of blanking the app', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bonework-'));
+  const { app, page } = await launchApp([writeBrokenProject(dir)]);
+  await expect(page).toHaveTitle('hero — Bonework');
+  await page.getByRole('listitem').filter({ hasText: 'broken' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
+  await page.getByRole('listitem').filter({ hasText: 'Setup pose' }).click();
+  await expect(page.getByRole('alert')).toBeHidden();
+  const ok = writeHeroFixture(join(dir, 'other'));
+  await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('app:open-file', p), posix(ok));
+  await expect.poll(async () => (await state(page)).path).toBe(posix(ok));
+  expect((await page.evaluate(() => window.__boneworkDebug.frameStats())).frames).toBeGreaterThan(0);
+  await app.close();
+});
+
+test('Space plays even after clicking Loop or the scrubber, and does not also toggle them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bonework-'));
+  const { app, page } = await launchApp([writeHeroFixture(dir)]);
+  await page.getByRole('listitem').filter({ hasText: 'move' }).click();
+  const loop = page.getByRole('checkbox', { name: 'Loop' });
+  await loop.click();
+  const looping = await loop.isChecked();
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await state(page)).playing).toBe(true);
+  expect(await loop.isChecked()).toBe(looping);
+  await page.getByRole('slider').focus();
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await state(page)).playing).toBe(false);
   await app.close();
 });

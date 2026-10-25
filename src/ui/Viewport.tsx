@@ -8,9 +8,9 @@ import { buildDrawList } from '../render/draw-list';
 import { GlRenderer } from '../render/gl-renderer';
 import { drawOverlay } from '../render/overlay';
 import type { FrameStats } from '../shared/api';
+import { watchPixelRatio, wheelZoomFactor } from './input';
 
 const BACKGROUND = [0x1e / 255, 0x1e / 255, 0x1e / 255] as const;
-const WHEEL_STEP = 1.1;
 const STATS_WINDOW = 120;
 
 interface Props {
@@ -49,7 +49,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
   // Textures follow the open document.
   useEffect(() => { rendererRef.current?.setTextures(images); }, [images]);
 
-  // Track the element size and the screen's pixel ratio.
+  // Track the element size and the screen's pixel ratio (which changes when the window moves to another screen).
   useEffect(() => {
     const host = hostRef.current!;
     const update = () => {
@@ -58,8 +58,9 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     };
     const observer = new ResizeObserver(update);
     observer.observe(host);
+    const stopWatching = watchPixelRatio(window, update);
     update();
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); stopWatching(); };
   }, []);
 
   // Fit when asked (and when the size becomes known for a new document).
@@ -73,15 +74,21 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     const overlay = overlayRef.current;
     if (!renderer || !overlay) return;
     const start = performance.now();
-    renderer.resize(size.width, size.height, size.dpr);
-    const pose = poseAt(doc, animation, time);
-    const commands = buildDrawList(doc, pose, skin, name => renderer.hasTexture(name));
-    renderer.render(commands, clipTransform(camera, size), BACKGROUND);
-    overlay.width = Math.round(size.width * size.dpr);
-    overlay.height = Math.round(size.height * size.dpr);
-    const ctx = overlay.getContext('2d')!;
-    ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
-    drawOverlay(ctx, doc, pose, camera, size, { showBones, showGrid, selectedBone: null });
+    try {
+      renderer.resize(size.width, size.height, size.dpr);
+      const pose = poseAt(doc, animation, time);
+      const commands = buildDrawList(doc, pose, skin, name => renderer.hasTexture(name));
+      renderer.render(commands, clipTransform(camera, size), BACKGROUND);
+      overlay.width = Math.round(size.width * size.dpr);
+      overlay.height = Math.round(size.height * size.dpr);
+      const ctx = overlay.getContext('2d')!;
+      ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+      drawOverlay(ctx, doc, pose, camera, size, { showBones, showGrid, selectedBone: null });
+    } catch (e) {
+      // Data the loader accepted but that cannot be posed or drawn: say so and keep the app usable.
+      onError(`Cannot draw ${animation ? `'${animation.name}'` : 'the setup pose'}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
     const samples = samplesRef.current;
     samples.push(performance.now() - start);
     if (samples.length > STATS_WINDOW) samples.shift();
@@ -92,13 +99,13 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     });
   }, [doc, images, skin, animation, time, camera, size, showBones, showGrid]);
 
-  // Wheel zooms around the cursor; middle or right drag pans.
+  // Wheel or trackpad pinch zooms around the cursor; middle drag, right drag or Alt+left drag pans.
   const onWheel = (e: React.WheelEvent) => {
     const r = hostRef.current!.getBoundingClientRect();
-    setCamera(c => zoomAt(c, size, e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP));
+    setCamera(c => zoomAt(c, size, e.clientX - r.left, e.clientY - r.top, wheelZoomFactor(e)));
   };
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 1 && e.button !== 2) return;
+    if (e.button !== 1 && e.button !== 2 && !(e.button === 0 && e.altKey)) return;
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);

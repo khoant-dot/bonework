@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 import { createAnimation, LINEAR } from '../src/core/model';
+import { createProject, serializeProject } from '../src/io/project';
 import { writeSpineJson } from '../src/io/spine-json/write';
 import { heroDoc, heroImages } from '../tests/helpers/hero';
 
@@ -29,4 +30,18 @@ export function writeHeroFixture(dir: string, opts: { withoutImage?: string } = 
   const json = join(dir, 'hero.json');
   writeFileSync(json, writeSpineJson(doc));
   return json;
+}
+
+/**
+ * Writes the hero skeleton as `hero.bonework` + `images/*.png` with one animation 'broken' whose bone timelines are
+ * null, i.e. a project the loader accepts but that cannot be posed. Returns the project path.
+ */
+export function writeBrokenProject(dir: string): string {
+  const doc = heroDoc();
+  doc.animations.push({ ...createAnimation('broken'), bones: null as never });
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  for (const [name, png] of heroImages()) writeFileSync(join(dir, 'images', `${name}.png`), png);
+  const path = join(dir, 'hero.bonework');
+  writeFileSync(path, serializeProject(createProject(doc)));
+  return path;
 }

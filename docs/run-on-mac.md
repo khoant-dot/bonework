@@ -27,16 +27,17 @@ npm run build
 npm run app
 ```
 
-Muốn mở thẳng một file:
+Muốn mở thẳng một file (sau `npm run build`; `npm run app` không chuyển tên file cho app):
 
 ```bash
-npm run app -- "/Users/<tên bạn>/Desktop/enemies/tako/enemy_tako.json"
+npm start -- "/Users/<tên bạn>/Desktop/enemies/tako/enemy_tako.json"
 ```
 
 Trong app:
 - `File › Open…` hoặc `Cmd+O`: mở file Spine `.json` (3.6–3.8) hoặc project `.bonework`.
 - Chọn anim ở cột phải; `Space` để phát hoặc dừng; ô `Skin` để đổi skin.
-- Lăn chuột hoặc chụm/mở hai ngón trên trackpad để zoom quanh con trỏ; kéo chuột phải để di chuyển; `F` hoặc nút `Fit` để căn lại cho vừa.
+- Kéo thả file `.json` hoặc `.bonework` vào cửa sổ để mở.
+- Lăn chuột hoặc chụm/mở hai ngón trên trackpad để zoom quanh con trỏ; kéo chuột phải, chuột giữa hoặc giữ `Option` rồi kéo chuột trái để di chuyển; `F` hoặc nút `Fit` để căn lại cho vừa.
 
 Lần đầu mở file trong `Desktop`, `Documents` hoặc `Downloads`, macOS có thể hỏi quyền cho Electron đọc thư mục đó. Chọn **OK**.
 

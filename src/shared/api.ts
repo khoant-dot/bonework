@@ -20,6 +20,8 @@ export interface BoneworkApi {
   openDialog(): Promise<string | null>;
   /** Called when main asks to open a file (menu, command line, Finder). Returns a function that unsubscribes. */
   onOpenFile(cb: (path: string) => void): () => void;
+  /** Where a dropped file lives on disk (forward slashes), or '' for a file that exists only in memory. */
+  pathForFile(file: File): string;
   platform: 'win32' | 'darwin' | 'linux';
 }
 

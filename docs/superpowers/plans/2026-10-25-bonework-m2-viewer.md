@@ -795,7 +795,7 @@ Expected: PASS.
 
 - [ ] **Step 5: Kiểm bằng mắt trên file thật**
 
-Run: `npm run app -- "E:/new enemy/captain_sushi/enemy_captain_sushi.json"`
+Run: `npm run build && npm start -- "E:/new enemy/captain_sushi/enemy_captain_sushi.json"` (corrected after the final review: `npm run app` does not pass the file on)
 Chụp màn hình viewport (setup pose và giữa anim `captain_sushi_hit`) lưu vào `.superpowers/` (không commit) để reviewer xem.
 
 - [ ] **Step 6: Commit**
@@ -884,7 +884,7 @@ git add tools/unity docs/verification tests/user-data/unity-pose.test.ts && git 
 **Files:**
 - Create: `docs/run-on-mac.md`
 
-- [ ] **Step 1: Viết hướng dẫn** (tiếng Việt): cài Node ≥ 22.12 (`brew install node`), chép thư mục `bonework` (hoặc `git clone`), `npm ci`, `npm run app -- <đường dẫn file>`, `npm test`, `npm run test:e2e`; cách mở file bằng `File › Open…` và phím `Cmd+O`; ghi chú cửa sổ đầu tiên trên Mac có thể hỏi quyền đọc thư mục Downloads/Desktop.
+- [ ] **Step 1: Viết hướng dẫn** (tiếng Việt): cài Node ≥ 22.12 (`brew install node`), chép thư mục `bonework` (hoặc `git clone`), `npm ci`, `npm run build` rồi `npm start -- <đường dẫn file>`, `npm test`, `npm run test:e2e`; cách mở file bằng `File › Open…` và phím `Cmd+O`; ghi chú cửa sổ đầu tiên trên Mac có thể hỏi quyền đọc thư mục Downloads/Desktop.
 
 - [ ] **Step 2: Commit**
 
