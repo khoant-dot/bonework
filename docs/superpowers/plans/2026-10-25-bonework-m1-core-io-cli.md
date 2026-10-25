@@ -17,7 +17,7 @@
 - `SkeletonDoc` được coi là bất biến sau khi đưa vào hàm của core (cache dùng định danh object). Test phải dựng xong doc rồi mới gọi hàm core.
 - Bản đọc được: Spine 3.6–3.8. Bản < 3.6 hoặc ≥ 4.0 là lỗi `Spine <version> is not supported (3.6–3.8 only).`
 - JSON xuất ra:
-  - `"spine": "3.8.75"`, `"images": "./images/"`, skin dạng mảng, curve dạng 3.8 (`curve`, `c2`, `c3`, `c4`).
+  - `"spine": "3.8.99"`, `"images": "./images/"`, skin dạng mảng, curve dạng 3.8 (`curve`, `c2`, `c3`, `c4`).
   - Bỏ các trường mang giá trị mặc định.
   - **Làm tròn 6 chữ số thập phân**, không bao giờ ghi `-0`. Đây là chỗ chỉnh so với spec (§4.2 ghi 4 chữ số): đo trên file thật thì Spine ghi UV và trọng số với 5 chữ số.
 - Atlas xuất ra theo định dạng văn bản 3.x:
@@ -1021,7 +1021,7 @@ git add -A && git commit -m "feat(io): read Spine 3.6-3.8 JSON" -m "Co-Authored-
 - Produces:
 ```ts
 // write.ts
-export const EXPORT_SPINE_VERSION = '3.8.75';
+export const EXPORT_SPINE_VERSION = '3.8.99';
 export function writeSpineJson(doc: SkeletonDoc): string;
 // tests/helpers/comparable.ts
 export function toComparable(doc: SkeletonDoc): unknown;  // dạng theo tên, không theo id; xem bên dưới

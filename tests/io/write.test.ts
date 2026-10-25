@@ -13,7 +13,7 @@ test.each(['mini-38.json', 'mini-36.json'])('round-trips %s', (name) => {
 test('writes 3.8 shape', () => {
   const src = JSON.parse(fx('mini-38.json'));
   const out = JSON.parse(writeSpineJson(readSpineJson(fx('mini-38.json')).doc));
-  expect(out.skeleton).toMatchObject({ spine: '3.8.75', images: './images/', fps: 24 });
+  expect(out.skeleton).toMatchObject({ spine: '3.8.99', images: './images/', fps: 24 });
   expect(out.skeleton.hash).toMatch(/^[A-Za-z0-9+/]{27}$/);
   expect(out.bones[0]).toEqual({ name: 'root' });
   expect(out.bones[1]).toEqual({ name: 'body', parent: 'root', length: 40, rotation: 15, x: 10, y: 20, scaleX: 0.9 });
@@ -40,8 +40,14 @@ test('writes 3.8 shape', () => {
 });
 test('3.6 input is written as 3.8', () => {
   const out = JSON.parse(writeSpineJson(readSpineJson(fx('mini-36.json')).doc));
-  expect(out.skeleton.spine).toBe('3.8.75'); expect(Array.isArray(out.skins)).toBe(true);
+  expect(out.skeleton.spine).toBe('3.8.99'); expect(Array.isArray(out.skins)).toBe(true);
   expect(out.animations.blink.bones.body.rotate[0]).toEqual({ curve: 0.25, c3: 0.75 });
+});
+test('reads spine 3.8.75 input and writes spine 3.8.99', () => {
+  const text = fx('mini-38.json');
+  expect(text).toContain('"spine": "3.8.75"');
+  const out = JSON.parse(writeSpineJson(readSpineJson(text).doc));
+  expect(out.skeleton.spine).toBe('3.8.99');
 });
 test('deterministic, rounded, hash changes with content', () => {
   const doc = readSpineJson(fx('mini-38.json')).doc;

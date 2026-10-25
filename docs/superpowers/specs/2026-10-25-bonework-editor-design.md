@@ -179,7 +179,7 @@ Sau khi mã hoá, giải mã lại và so khớp. Không khớp là lỗi chặn
   - Bản < 3.6 hoặc ≥ 4.0: báo lỗi rõ ràng.
   - Trả về `SkeletonDoc` kèm danh sách cảnh báo.
 - **Ghi JSON Spine 3.8:**
-  - `skeleton.spine = "3.8.75"`, `images = "./images/"`, `width/height/x/y` theo khung bao của setup pose.
+  - `skeleton.spine = "3.8.99"` (Không ghi "3.8.75": runtime spine-unity 3.8 chính thức từ chối đúng chuỗi phiên bản này.), `images = "./images/"`, `width/height/x/y` theo khung bao của setup pose.
   - `hash` = SHA-1 (base64) của nội dung file khi chưa có trường `hash`, để cùng dữ liệu luôn ra cùng hash.
   - Bỏ các trường đang mang giá trị mặc định (như Spine).
   - Số làm tròn 4 chữ số thập phân.

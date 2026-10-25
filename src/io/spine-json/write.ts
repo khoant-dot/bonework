@@ -12,7 +12,7 @@ import { curveToJson, parseCurveJson } from './curves';
 import { encodeDrawOrder } from './draw-order';
 import { encodeMeshVertices } from './mesh';
 
-export const EXPORT_SPINE_VERSION = '3.8.75';
+export const EXPORT_SPINE_VERSION = '3.8.99';
 const IMAGES_PATH = './images/';
 
 type Json = Record<string, unknown>;
@@ -50,7 +50,7 @@ function indexOf(map: ReadonlyMap<Id, number>, id: Id, what: string): number {
 }
 
 /**
- * Writes `doc` as Spine 3.8.75 JSON (compact, one line). `skeleton.hash` is the SHA-1 of the same text without
+ * Writes `doc` as Spine 3.8 JSON (compact, one line), with skeleton.spine = EXPORT_SPINE_VERSION. `skeleton.hash` is the SHA-1 of the same text without
  * the hash property, so the output is a function of the document alone.
  * Throws Error when the document refers to a bone or slot it does not contain, or has a draw order that is
  * not a permutation of its slots.

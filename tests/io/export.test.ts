@@ -19,7 +19,7 @@ test('exports json, atlas and page with trimmed regions', async () => {
   expect(region(r, 'b')).toMatchObject({ width: 4, height: 4, origWidth: 4, origHeight: 4, offsetX: 0, offsetY: 0 });
   const page = decodePng(r.files[2].data as Uint8Array); const a = region(r, 'a');
   expect(getPixel(page, a.x, a.y)).toEqual([255, 0, 0, 255]);
-  expect(JSON.parse(r.files[0].data as string).skeleton.spine).toBe('3.8.75');
+  expect(JSON.parse(r.files[0].data as string).skeleton.spine).toBe('3.8.99');
 });
 test('premultiplied by default, straight on request', async () => {
   const doc = heroDoc(); const imgs = heroImages(); imgs.set('b', solidPng(1, 1, [200, 100, 50, 128]));
