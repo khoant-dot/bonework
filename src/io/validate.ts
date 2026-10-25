@@ -51,6 +51,9 @@ export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, option
   for (const n of duplicated(doc.bones.map(b => b.name).filter(n => n !== ''))) errors.push(`Duplicate bone name '${n}'.`);
   for (const n of duplicated(doc.slots.map(s => s.name).filter(n => n !== ''))) errors.push(`Duplicate slot name '${n}'.`);
   for (const n of duplicated(doc.skins.map(k => k.name))) errors.push(`Duplicate skin name '${n}'.`);
+  // The writer keys animations by name, so a second one with the same name silently replaces the first.
+  if (doc.animations.some(an => an.name === '')) errors.push('Animation with an empty name.');
+  for (const n of duplicated(doc.animations.map(an => an.name).filter(n => n !== ''))) errors.push(`Duplicate animation name '${n}'.`);
 
   // The writer looks up the parent of a bone, the bone of a slot, the slot of an entry and the bones of a weighted mesh by id.
   for (const b of doc.bones) if (b.parentId !== null && !ix.boneIndex.has(b.parentId)) errors.push(`Bone '${b.name}' has a parent that no longer exists.`);

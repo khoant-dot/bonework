@@ -168,3 +168,15 @@ test('a weighted mesh whose bone is not in the doc', () => {
     "Mesh 'bad2' in slot 's', skin 'red' is weighted to a bone that no longer exists."]);
   expect(() => writeSpineJson(d)).toThrow();
 });
+
+test('duplicate and empty animation names are errors', () => {
+  const d = ok(); d.animations.push(createAnimation('run'), createAnimation('run'), createAnimation('idle'), createAnimation(''), createAnimation(''));
+  const { errors } = validateForExport(d, all);
+  expect(errors).toContain("Duplicate animation name 'run'."); expect(errors).toContain('Animation with an empty name.');
+  expect(errors.filter(e => e === "Duplicate animation name 'run'.")).toHaveLength(1);
+  expect(errors.filter(e => e === 'Animation with an empty name.')).toHaveLength(1);
+  expect(errors.some(e => e.includes("'idle'"))).toBe(false);
+  expect(errors.some(e => e.startsWith('Duplicate animation name \'\''))).toBe(false);
+  const fine = ok(); fine.animations.push(createAnimation('run'), createAnimation('idle'));
+  expect(validateForExport(fine, all).errors).toEqual([]);
+});
