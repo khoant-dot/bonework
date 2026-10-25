@@ -1,0 +1,28 @@
+/**
+ * The contract between Electron's main process, the preload script and the renderer.
+ * The renderer only ever talks to the outside world through `window.bonework`.
+ */
+import type { FileAccess } from '../io/file-access';
+
+export const FS_METHODS = ['readText', 'readBytes', 'writeText', 'writeBytes', 'exists', 'isDirectory',
+  'listFiles', 'listDir', 'mkdirp', 'rename'] as const;
+export type FsMethod = (typeof FS_METHODS)[number];
+
+export const CHANNELS = {
+  fs: (m: FsMethod) => `fs:${m}`,
+  openDialog: 'dialog:open',
+  openFile: 'app:open-file',
+} as const;
+
+export interface BoneworkApi {
+  fs: FileAccess;
+  /** The chosen path, or null when the user cancels. */
+  openDialog(): Promise<string | null>;
+  /** Called when main asks to open a file (menu, command line, Finder). Returns a function that unsubscribes. */
+  onOpenFile(cb: (path: string) => void): () => void;
+  platform: 'win32' | 'darwin' | 'linux';
+}
+
+declare global {
+  interface Window { bonework: BoneworkApi }
+}
