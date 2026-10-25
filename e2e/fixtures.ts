@@ -1,5 +1,9 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
+import { createAnimation, LINEAR } from '../src/core/model';
+import { writeSpineJson } from '../src/io/spine-json/write';
+import { heroDoc, heroImages } from '../tests/helpers/hero';
 
 const MAIN = join(import.meta.dirname, '..', 'out', 'main', 'index.js');
 
@@ -9,4 +13,20 @@ export async function launchApp(args: string[] = []): Promise<{ app: ElectronApp
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page };
+}
+
+/**
+ * Writes the hero skeleton (tests/helpers/hero.ts) plus an animation 'move' (body rotates 0 → 90° over 1 s)
+ * into `dir` as `hero.json` + `images/*.png`. Returns the JSON path.
+ */
+export function writeHeroFixture(dir: string, opts: { withoutImage?: string } = {}): string {
+  const doc = heroDoc();
+  const move = createAnimation('move');
+  move.bones[doc.bones[1].id] = { rotate: [{ time: 0, angle: 0, curve: LINEAR }, { time: 1, angle: 90, curve: LINEAR }] };
+  doc.animations.push(move);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  for (const [name, png] of heroImages()) if (name !== opts.withoutImage) writeFileSync(join(dir, 'images', `${name}.png`), png);
+  const json = join(dir, 'hero.json');
+  writeFileSync(json, writeSpineJson(doc));
+  return json;
 }

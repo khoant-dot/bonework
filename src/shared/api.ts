@@ -23,6 +23,15 @@ export interface BoneworkApi {
   platform: 'win32' | 'darwin' | 'linux';
 }
 
+/** Per-frame cost of building and drawing the view, over the last 120 frames. */
+export interface FrameStats { frames: number; avgMs: number; maxMs: number }
+
+/** Read-only hooks for end-to-end tests and diagnostics. */
+export interface BoneworkDebug {
+  state(): { path: string | null; skin: string | null; animation: string | null; time: number; playing: boolean; warnings: string[]; error: string | null };
+  frameStats(): FrameStats;
+}
+
 declare global {
-  interface Window { bonework: BoneworkApi }
+  interface Window { bonework: BoneworkApi; __boneworkDebug: BoneworkDebug }
 }
