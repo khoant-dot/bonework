@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ikConstraints, ikStateAt, type IkPoseValues } from '../core/ik';
 import type { Id } from '../core/ids';
 import type { Animation, SkeletonDoc } from '../core/model';
+import { IkConstraintIcon } from './icons';
 
 interface Props {
   doc: SkeletonDoc;
@@ -24,18 +25,20 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
   const constraints = ikConstraints(doc);
   const raw = doc.extras.ik ?? [];
   return <div className="bone-properties ik-panel">
-    <h2>IK constraints</h2>
-    {selectedBoneId && !animation && <div className="ik-create">
-      <label>Second bone<select aria-label="IK second bone" value={childId} onChange={e => setChildId(e.target.value)}>
+    <h2 className="icon-heading"><IkConstraintIcon />IK constraints<span className="count-badge">{constraints.length}</span></h2>
+    <div className="ik-create">
+      <label>Second bone<select aria-label="IK second bone" value={childId} disabled={!selectedBoneId} onChange={e => setChildId(e.target.value)}>
         <option value="">None (one bone)</option>
         {children.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></label>
-      <label>Target<select aria-label="IK target" value={targetId} onChange={e => setTargetId(e.target.value)}>
+      <label>Target<select aria-label="IK target" value={targetId} disabled={!selectedBoneId} onChange={e => setTargetId(e.target.value)}>
         <option value="">Choose target</option>
         {doc.bones.filter(b => b.id !== selectedBoneId && b.id !== childId).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></label>
-      <button disabled={!targetId} onClick={() => onAdd(childId ? [selectedBoneId, childId] : [selectedBoneId], targetId)}>+ IK</button>
-    </div>}
+      <button disabled={!selectedBoneId || !targetId} onClick={() => selectedBoneId && onAdd(childId ? [selectedBoneId, childId] : [selectedBoneId], targetId)}>+ IK</button>
+      {!selectedBoneId ? <p className="panel-help">Select the bone to move first; its child can be the second bone.</p>
+        : !constraints.length && <p className="panel-help">No IK constraints yet. Pick a target and add one, then key its mix while animating.</p>}
+    </div>
     {raw.length > constraints.length && <p className="panel-help">Some imported IK constraints cannot be previewed or edited.</p>}
     {constraints.map(ik => {
       const values = ikStateAt(ik, animation, time);

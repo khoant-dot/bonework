@@ -13,7 +13,8 @@ import { SkinActions } from './SkinActions';
 import { activeBoneFlags } from '../core/skin-activation';
 import { BoneTree } from './BoneTree';
 import { BoneActions } from './BoneActions';
-import { AttachmentIcon, SlotIcon } from './icons';
+import { AnimationIcon, AttachmentIcon, SetupPoseIcon, SlotIcon } from './icons';
+import { animationDuration } from '../core/animation';
 import { slotNodes } from '../core/slot-tree';
 import { ConstraintPanel } from './ConstraintPanel';
 import type { PathKeyChannel } from '../core/path-constraint';
@@ -54,7 +55,6 @@ interface Props {
   onChangeSkinMembership(doc: SkeletonDoc): void;
   onKeyBone(channel: BoneChannel, patch?: Partial<LocalTransform>): void;
   onPreviewBone(channel: BoneChannel, patch: Partial<LocalTransform>): void;
-  onDeleteBoneKey(channel: BoneChannel, time: number): void;
   onSeekKey(time: number): void;
   selectedSlotId: Id | null;
   onSelectSlot(id: Id): void;
@@ -144,7 +144,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   animatedLocal, time, onCreateAnimation, onRenameAnimation, onDuplicateAnimation, onDeleteAnimation,
   onChangeSkinMembership,
   onSelectSkin, onRenameSkin, onDuplicateSkin, onDeleteSkin,
-  onKeyBone, onPreviewBone, onDeleteBoneKey, onSeekKey, selectedSlotId, onSelectSlot,
+  onKeyBone, onPreviewBone, onSeekKey, selectedSlotId, onSelectSlot,
   onChangeSlotSetup, onChangeRegion, activeAttachmentKey, onKeySlotAttachment, onDeleteSlotKey,
   activeSlotColor, onChangeSlotColor, onKeySlotColor, onDeleteSlotColorKey,
   drawOrder, onMoveSlotOrder, onKeyDrawOrder, onDeleteDrawOrderKey, onReplaceSkinImage,
@@ -162,6 +162,8 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   const bone = doc.bones.find(b => b.id === selectedBoneId);
   const activeBones = activeBoneFlags(doc, skin);
   const animation = animations.find(a => a.id === selected);
+  // A malformed animation must not take the whole list down with it, so a failed measurement just drops the badge.
+  const frameCount = (a: Animation): number | null => { try { return Math.round(animationDuration(a) * doc.fps); } catch { return null; } };
   const slotById = new Map(doc.slots.map(slot => [slot.id, slot]));
   const slotsByBone = new Map(doc.bones.map(b => [b.id, slotNodes(doc, skin, b.id)]));
   const visibleKind = new Map([...slotsByBone.values()].flat().flatMap(node => {
@@ -232,29 +234,18 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
                 onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>)}
             </div>;
           })}
-          <h2>Keys (frames)</h2>
-          {channels.map(({ name }) => {
-            const keys = timelines?.[name] ?? [];
-            if (!keys.length) return null;
-            return <div className="key-row" key={name}><span>{name}</span><div className="key-list">
-              {keys.map(key => <span className="key-chip" key={key.time}>
-                <button onClick={() => onSeekKey(key.time)}>{Math.round(key.time * doc.fps)}</button>
-                <button aria-label={`Delete ${name} key at frame ${Math.round(key.time * doc.fps)}`}
-                  onClick={() => onDeleteBoneKey(name, key.time)}>×</button>
-              </span>)}
-            </div></div>;
-          })}
         </div>
       )}
         {!bone && <p className="panel-help">Select a bone to edit its transform.</p>}
       </section>}
     </aside>}
     <aside className="sidebar scene-sidebar">
-      <div className="section-heading animation-heading"><h2>Animations</h2><button onClick={onCreateAnimation}>+ Animation</button></div>
+      <div className="section-heading animation-heading"><h2 className="icon-heading"><AnimationIcon />Animations</h2><button onClick={onCreateAnimation}>+ Animation</button></div>
       <ul className="list">
-        <li className={selected === null ? 'active' : ''} onClick={() => onSelect(null)}>Setup pose</li>
+        <li className={selected === null ? 'active' : ''} onClick={() => onSelect(null)}><SetupPoseIcon /><span className="list-name">Setup pose</span></li>
         {animations.map(a => (
-          <li key={a.id} className={selected === a.id ? 'active' : ''} onClick={() => onSelect(a.id)}>{a.name}</li>
+          <li key={a.id} className={selected === a.id ? 'active' : ''} onClick={() => onSelect(a.id)} title={frameCount(a) === null ? a.name : `${a.name}: ${frameCount(a)} frames`}>
+            <AnimationIcon /><span className="list-name">{a.name}</span>{frameCount(a) !== null && <small>{frameCount(a)}f</small>}</li>
         ))}
       </ul>
       <AnimationActions animation={animation ?? null} animations={animations}

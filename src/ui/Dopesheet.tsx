@@ -26,6 +26,10 @@ interface Props {
   onMoveDrawOrderKey(fromTime: number, toTime: number): void;
   selectedColorCurveKey: { slotId: Id; time: number } | null;
   onSelectSlotColorKey(slotId: Id, time: number): void;
+  onDeleteBoneKey(boneId: Id, channel: BoneChannel, time: number): void;
+  onDeleteSlotKey(slotId: Id, time: number): void;
+  onDeleteSlotColorKey(slotId: Id, time: number): void;
+  onDeleteDrawOrderKey(time: number): void;
 }
 
 function channelKeys(timelines: BoneTimelines | undefined, channel: BoneChannel): readonly { time: number }[] {
@@ -65,9 +69,12 @@ interface MarkerProps {
   onMove(toTime: number): void;
   onSelect(): void;
   selected: boolean;
+  /** Picked for deletion (Delete key or the Delete key button). */
+  picked: boolean;
+  onPick(): void;
 }
 
-function KeyMarker({ label, keyTime, fps, onSeek, onMove, onSelect, selected }: MarkerProps) {
+function KeyMarker({ label, keyTime, fps, onSeek, onMove, onSelect, selected, picked, onPick }: MarkerProps) {
   const startX = useRef<number | null>(null);
   const lastDragX = useRef<number | null>(null);
   const [previewFrame, setPreviewFrame] = useState<number | null>(null);
@@ -98,9 +105,9 @@ function KeyMarker({ label, keyTime, fps, onSeek, onMove, onSelect, selected }: 
     lastDragX.current = null;
     setPreviewFrame(null);
     if (targetFrame !== Math.round(initialFrame)) onMove(targetFrame / fps);
-    else { onSeek(keyTime); onSelect(); }
+    else { onSeek(keyTime); onSelect(); onPick(); }
   };
-  return <button className={`dopesheet-key ${selected ? 'selected' : ''}`} style={{ left: TRACK_INSET + displayedFrame * PX_PER_FRAME }}
+  return <button className={`dopesheet-key ${selected || picked ? 'selected' : ''}`} style={{ left: TRACK_INSET + displayedFrame * PX_PER_FRAME }}
     aria-label={`${label} key at frame ${frameOf(keyTime, fps)}`}
     title={`${label} · frame ${frameOf(keyTime, fps)}`}
     onPointerDown={onDown} onPointerMove={onDragMove} onPointerUp={onUp}
@@ -109,8 +116,14 @@ function KeyMarker({ label, keyTime, fps, onSeek, onMove, onSelect, selected }: 
 
 export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time, onSeek, onSelectBone, onMoveKey,
   onSelectKey, selectedCurveKey, onSelectSlot, onMoveSlotKey, onMoveSlotColorKey, onMoveDrawOrderKey,
-  selectedColorCurveKey, onSelectSlotColorKey }: Props) {
+  selectedColorCurveKey, onSelectSlotColorKey, onDeleteBoneKey, onDeleteSlotKey, onDeleteSlotColorKey, onDeleteDrawOrderKey }: Props) {
   const fps = doc.fps;
+  const root = useRef<HTMLElement>(null);
+  const [picked, setPicked] = useState<{ id: string; remove(): void } | null>(null);
+  const pick = (id: string, remove: () => void) => { setPicked({ id, remove }); root.current?.focus(); };
+  const deletePicked = () => { if (!picked) return; const { remove } = picked; setPicked(null); remove(); };
+  const marker = (id: string, remove: () => void) => ({ picked: picked?.id === id, onPick: () => pick(id, remove) });
+  const moved = (move: (toTime: number) => void) => (toTime: number) => { setPicked(null); move(toTime); };
   const keyedBones = doc.bones.filter(bone => {
     const timelines = animation.bones?.[bone.id];
     return bone.id === selectedBoneId || CHANNELS.some(channel => channelKeys(timelines, channel).length > 0);
@@ -144,8 +157,12 @@ export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time
   const track = (content: React.ReactNode, className = '') => <div className={`dopesheet-track ${className}`}
     style={{ width }} onPointerDown={scrub} onPointerMove={scrubMove}>{content}{playhead}</div>;
 
-  return <section className="dopesheet" aria-label="Dopesheet">
-    <div className="dopesheet-heading"><strong>Dopesheet</strong><span>{animation.name} · {fps} fps · drag a diamond to retime</span></div>
+  return <section className="dopesheet" aria-label="Dopesheet" ref={root} tabIndex={0} onKeyDown={e => {
+    if (e.key === 'Escape') { setPicked(null); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && picked && !(e.target as HTMLElement).matches('input,select,textarea')) { e.preventDefault(); e.stopPropagation(); deletePicked(); }
+  }}>
+    <div className="dopesheet-heading"><strong>Dopesheet</strong><span>{animation.name} · {fps} fps · click a diamond to select it, drag to retime</span>
+      <button aria-label="Delete selected key" title="Delete the selected key (Delete)" disabled={!picked} onClick={deletePicked}>Delete key</button></div>
     <div className="dopesheet-scroll">
       <div className="dopesheet-row ruler-row"><span className="dopesheet-label">Frame</span>{track(ticks.map(frame =>
         <span className="dopesheet-tick" key={frame} style={{ left: TRACK_INSET + frame * PX_PER_FRAME }}>{frame}</span>), 'ruler-track')}</div>
@@ -164,7 +181,8 @@ export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time
             <span className="dopesheet-label property-label">{channel}</span>
             {track(channelKeys(timelines, channel).map(key => <KeyMarker key={key.time}
               label={`${bone.name} ${channel}`} keyTime={key.time} fps={fps} onSeek={onSeek}
-              onMove={toTime => onMoveKey(bone.id, channel, key.time, toTime)}
+              {...marker(`bone:${bone.id}:${channel}:${key.time}`, () => onDeleteBoneKey(bone.id, channel, key.time))}
+              onMove={moved(toTime => onMoveKey(bone.id, channel, key.time, toTime))}
               onSelect={() => onSelectKey(bone.id, channel, key.time)}
               selected={selectedCurveKey?.boneId === bone.id && selectedCurveKey.channel === channel && selectedCurveKey.time === key.time} />))}
           </div>)}
@@ -181,14 +199,14 @@ export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time
           {keys.length > 0 && <div className="dopesheet-row">
             <span className="dopesheet-label property-label">attachment</span>
             {track(keys.map(key => <KeyMarker key={key.time} label={`${slot.name} attachment`}
-              keyTime={key.time} fps={fps} onSeek={onSeek}
-              onMove={toTime => onMoveSlotKey(slot.id, key.time, toTime)} onSelect={() => onSelectSlot(slot.id)} selected={false} />))}
+              keyTime={key.time} fps={fps} onSeek={onSeek} {...marker(`attachment:${slot.id}:${key.time}`, () => onDeleteSlotKey(slot.id, key.time))}
+              onMove={moved(toTime => onMoveSlotKey(slot.id, key.time, toTime))} onSelect={() => onSelectSlot(slot.id)} selected={false} />))}
           </div>}
           {colorKeys.length > 0 && <div className="dopesheet-row">
             <span className="dopesheet-label property-label">color</span>
             {track(colorKeys.map(key => <KeyMarker key={key.time} label={`${slot.name} color`}
-              keyTime={key.time} fps={fps} onSeek={onSeek}
-              onMove={toTime => onMoveSlotColorKey(slot.id, key.time, toTime)}
+              keyTime={key.time} fps={fps} onSeek={onSeek} {...marker(`color:${slot.id}:${key.time}`, () => onDeleteSlotColorKey(slot.id, key.time))}
+              onMove={moved(toTime => onMoveSlotColorKey(slot.id, key.time, toTime))}
               onSelect={() => onSelectSlotColorKey(slot.id, key.time)}
               selected={selectedColorCurveKey?.slotId === slot.id && selectedColorCurveKey.time === key.time} />))}
           </div>}
@@ -197,8 +215,8 @@ export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time
       {(animation.drawOrder?.length ?? 0) > 0 && <div className="dopesheet-row">
         <span className="dopesheet-label">Draw order</span>
         {track(animation.drawOrder!.map(key => <KeyMarker key={key.time} label="draw order"
-          keyTime={key.time} fps={fps} onSeek={onSeek}
-          onMove={toTime => onMoveDrawOrderKey(key.time, toTime)} onSelect={() => {}} selected={false} />))}
+          keyTime={key.time} fps={fps} onSeek={onSeek} {...marker(`order:${key.time}`, () => onDeleteDrawOrderKey(key.time))}
+          onMove={moved(toTime => onMoveDrawOrderKey(key.time, toTime))} onSelect={() => {}} selected={false} />))}
       </div>}
       {extraRows.map(row => <div className="dopesheet-row" key={row.label}>
         <span className="dopesheet-label property-label" title={row.label}>{row.label}</span>

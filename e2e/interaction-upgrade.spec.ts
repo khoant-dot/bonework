@@ -20,7 +20,6 @@ test('Graph filters bone selection, edits tangent handles, persists them and sel
     await page.getByRole('tab', { name: 'Graph', exact: true }).click();
     await expect(page.locator('circle[aria-label="leg / rotation key at frame 30"]')).toHaveCount(0);
     await page.locator('circle[aria-label="arm / rotation key at frame 0"]').click();
-    await page.getByRole('combobox', { name: 'Graph curve type' }).selectOption('bezier');
     const handle = page.locator('circle[aria-label="Outgoing Bézier handle"]');
     const box = (await handle.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
@@ -41,7 +40,7 @@ test('Graph filters bone selection, edits tangent handles, persists them and sel
     await reopened.page.getByRole('listitem').filter({ hasText: 'move' }).click();
     await reopened.page.getByRole('tab', { name: 'Graph', exact: true }).click();
     await reopened.page.locator('circle[aria-label="arm / rotation key at frame 0"]').click();
-    await expect(reopened.page.getByRole('combobox', { name: 'Graph curve type' })).toHaveValue('bezier');
+    await expect(reopened.page.getByRole('img', { name: 'Selected segment: bezier', exact: true })).toBeVisible();
     await expect(reopened.page.locator('circle[aria-label="Outgoing Bézier handle"]')).toBeVisible();
   } finally { await reopened.app.close(); }
 });

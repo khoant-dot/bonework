@@ -92,8 +92,9 @@ test('selected key has incoming/outgoing handles, previews pose before release, 
     await page.keyboard.press('Escape'); await page.mouse.up();
     await expect.poll(async () => Number(await rotation.inputValue())).toBeCloseTo(initial);
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Easing handles', exact: true }).click();
     await page.getByRole('combobox', { name: 'Graph curve side' }).selectOption('in');
-    await page.getByRole('combobox', { name: 'Graph easing preset' }).selectOption('smooth');
+    await page.getByRole('button', { name: 'Ease smooth', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => saved()[0].curve.cy1).toBe(0);
     expect(saved()[1].curve.type).toBe('linear');

@@ -63,7 +63,7 @@ test('installed Spine imports the real native project, all skins and timed anima
     const skins = await page.getByRole('combobox', { name: 'Skin', exact: true }).locator('option').allTextContents();
     expect(skins.length).toBeGreaterThan(0);
     const animationNames = (await page.locator('.section-heading').filter({ has: page.getByRole('heading', { name: 'Animations', exact: true }) })
-      .locator('+ ul.list li').allTextContents()).filter(name => name !== 'Setup pose');
+      .locator('+ ul.list li .list-name').allTextContents()).filter(name => name !== 'Setup pose');
     for (const skin of skins) {
       await page.getByRole('combobox', { name: 'Skin', exact: true }).selectOption({ label: skin });
       for (const name of animationNames) {

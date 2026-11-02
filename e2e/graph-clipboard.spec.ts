@@ -89,10 +89,10 @@ test('Replace keys pastes over an occupied frame and Undo restores both axes', a
   try {
     await page.locator('circle[aria-label="root / x key at frame 0"]').click();
     await page.locator('.maya-graph').focus(); await page.keyboard.press('Control+c');
-    await page.getByRole('combobox', { name: 'Graph paste mode' }).selectOption('replace');
+    await page.getByRole('button', { name: 'Paste replacing matching keys', exact: true }).click();
     await page.getByRole('tab', { name: 'Dopesheet', exact: true }).click();
     await page.getByRole('tab', { name: 'Graph', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Graph paste mode' })).toHaveValue('replace');
+    await expect(page.getByRole('button', { name: 'Paste replacing matching keys', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('spinbutton', { name: 'Frame', exact: true }).fill('30');
     await page.getByRole('button', { name: 'Paste', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -108,7 +108,7 @@ test('Insert time shifts later keys and keeps copied timing', async () => {
   try {
     await page.locator('.maya-graph').focus(); await page.keyboard.press('Control+a');
     await page.keyboard.press('Control+c');
-    await page.getByRole('combobox', { name: 'Graph paste mode' }).selectOption('insert');
+    await page.getByRole('button', { name: 'Paste inserting time', exact: true }).click();
     await page.getByRole('spinbutton', { name: 'Frame', exact: true }).fill('30');
     await page.getByRole('button', { name: 'Paste', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();

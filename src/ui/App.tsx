@@ -514,13 +514,25 @@ export function App() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  const deleteBoneKey = (channel: BoneChannel, time: number) => {
-    if (!doc || !animation || !selectedBoneId) return;
+  // Key deletion from the Dopesheet: the key is addressed by its own bone/slot, not by the current selection.
+  const deleteBoneKeyAt = (boneId: Id, channel: BoneChannel, time: number) => {
+    if (!doc || !animation) return;
     try {
-      commitDoc(removeBonePoseKey(doc, animation.id, selectedBoneId, channel, time));
-      if (selectedCurveKey?.boneId === selectedBoneId && selectedCurveKey.channel === channel && selectedCurveKey.time === time) setSelectedCurveKey(null);
-    }
+      commitDoc(removeBonePoseKey(doc, animation.id, boneId, channel, time));
+      setSelectedCurveKey(key => key && key.boneId === boneId && key.channel === channel && key.time === time ? null : key);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteSlotAttachmentKeyAt = (slotId: Id, time: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(removeSlotAttachmentKey(doc, animation.id, slotId, time)); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteSlotColorKeyAt = (slotId: Id, time: number) => {
+    if (!doc || !animation) return;
+    try {
+      commitDoc(removeSlotColorKey(doc, animation.id, slotId, time));
+      setSelectedColorCurveKey(key => key && key.slotId === slotId && key.time === time ? null : key);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
   const moveBoneKey = (boneId: Id, channel: BoneChannel, fromTime: number, toTime: number) => {
@@ -562,6 +574,14 @@ export function App() {
       if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); }
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  /** Tangent buttons: every change lands in one commit, so one Undo reverts the whole selection. */
+  const changeGraphCurves = (edits: { track: GraphTrack; time: number; curve: Curve }[]) => {
+    if (!doc || !animation || !edits.length) return;
+    try {
+      const next = edits.reduce((current, edit) => setGraphTrackKeyCurve(current, animation.id, edit.track.target, edit.time, edit.curve), doc);
+      setGestureDoc(null); commitDoc(next);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const copySelectedGraphKeys = (selection: GraphKeySelection[]) => {
     if (!doc || !animation || !selection.length) return 0;
@@ -786,7 +806,7 @@ export function App() {
       options.boneId, options.mode, changes));
   };
   const addTransform = (targetId: Id) => {
-    if (doc && selectedBoneId && !animation) editWeight(() => addTransformConstraint(doc, [selectedBoneId], targetId));
+    if (doc && selectedBoneId) editWeight(() => addTransformConstraint(doc, [selectedBoneId], targetId));
   };
   const changeTransform = (name: string, patch: Parameters<typeof changeTransformConstraint>[2]) => {
     if (doc && !animation) editWeight(() => changeTransformConstraint(doc, name, patch));
@@ -804,7 +824,7 @@ export function App() {
     if (doc && animation) editWeight(() => removeTransformMixKey(doc, animation.id, name, time));
   };
   const createPathSlot = (closed: boolean) => {
-    if (!doc || !selectedBoneId || animation) return;
+    if (!doc || !selectedBoneId) return;
     const selected = doc.bones.find(b => b.id === selectedBoneId);
     editWeight(() => addPathSlot(doc, selected?.parentId ?? selectedBoneId, closed));
   };
@@ -818,7 +838,7 @@ export function App() {
     if (doc && selectedSlotId && !animation) editWeight(() => editPolygon(doc, skinId, selectedSlotId, key, { end }));
   };
   const addPath = (targetSlotId: Id) => {
-    if (doc && selectedBoneId && !animation) editWeight(() => addPathConstraint(doc, [selectedBoneId], targetSlotId));
+    if (doc && selectedBoneId) editWeight(() => addPathConstraint(doc, [selectedBoneId], targetSlotId));
   };
   const changePath = (name: string, patch: Parameters<typeof changePathConstraint>[2]) => {
     if (doc && !animation) editWeight(() => changePathConstraint(doc, name, patch));
@@ -1259,7 +1279,7 @@ export function App() {
           onRenameAnimation={renameSelectedAnimation} onDuplicateAnimation={duplicateSelectedAnimation}
           onDeleteAnimation={deleteSelectedAnimation}
           onChangeSkinMembership={commitDoc}
-          onKeyBone={keyBone} onPreviewBone={previewBone} onDeleteBoneKey={deleteBoneKey}
+          onKeyBone={keyBone} onPreviewBone={previewBone}
           onSeekKey={time => setPlayback(p => ({ ...p, time, playing: false }))} />
         </div>}
       </main>
@@ -1294,12 +1314,14 @@ export function App() {
         selectedCurveKey={selectedCurveKey} onSelectSlot={selectSlot} onMoveSlotKey={moveSlotKey}
         onMoveSlotColorKey={moveColorKey} onMoveDrawOrderKey={moveOrderKey}
         selectedColorCurveKey={selectedColorCurveKey}
+        onDeleteBoneKey={deleteBoneKeyAt} onDeleteSlotKey={deleteSlotAttachmentKeyAt} onDeleteSlotColorKey={deleteSlotColorKeyAt}
+        onDeleteDrawOrderKey={deleteOrderKey}
         onSelectSlotColorKey={(slotId, time) => { selectSlot(slotId); setSelectedColorCurveKey({ slotId, time }); }} />
         : <GraphPanel key={`${openCount}-${animation.id}`} tracks={allGraphTracks} canPaste={!!graphClipboard}
           pasteMode={graphPasteMode} onPasteMode={setGraphPasteMode}
           deformVertexCount={graphDeformVertexCount(doc, skin!, selectedSlotId, activeAttachmentKey)}
           deformVertex={graphVertex} onDeformVertex={setGraphVertex} fps={doc.fps} time={playback.time}
-          onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))} onChange={changeGraphKey} onCurve={changeGraphCurve} onEditKeys={editGraphKeys}
+          onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))} onChange={changeGraphKey} onCurve={changeGraphCurve} onCurves={changeGraphCurves} onEditKeys={editGraphKeys}
           onCopyKeys={copySelectedGraphKeys} onDeleteKeys={deleteSelectedGraphKeys} onPasteKeys={pasteSelectedGraphKeys}
           onPreviewCurve={edit => { if (edit) changeGraphCurve(edit.track, edit.time, edit.curve, true); else setGestureDoc(null); }}
           onPreviewKeys={changes => { if (changes) editGraphKeys(changes, true); else setGestureDoc(null); }} />}

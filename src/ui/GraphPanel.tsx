@@ -4,6 +4,8 @@ import type { GraphTrack } from '../core/graph-tracks';
 import type { GraphKeySelection, GraphPasteMode } from '../core/graph-clipboard';
 import { fitGraph, graphTicks, groupGraphTracks, zoomGraph, type GraphView } from './graph-view';
 import { CurvePanel } from './CurvePanel';
+import { tangentCurves, type TangentMode } from '../core/graph-tangents';
+import { GraphIcon, type GraphIconName } from './icons';
 
 export interface GraphKeyEdit { track: GraphTrack; fromTime: number; toTime: number; value: number }
 interface KeyRef { trackId: string; time: number }
@@ -22,15 +24,50 @@ interface Props {
   onCopyKeys(selection: GraphKeySelection[]): number;
   onDeleteKeys(selection: GraphKeySelection[]): boolean;
   onPasteKeys(time: number, mode: GraphPasteMode): GraphKeySelection[] | null;
+  /** Several curve changes committed as one Undo step (tangent buttons acting on every selected key). */
+  onCurves(edits: { track: GraphTrack; time: number; curve: Curve }[]): void;
 }
 type Bezier = Extract<Curve, { type: 'bezier' }>;
 const BEZIER: Bezier = { type: 'bezier', cx1: 1 / 3, cy1: 1 / 3, cx2: 2 / 3, cy2: 2 / 3 };
 const PAD = 32;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
+const TANGENTS: { mode: TangentMode; icon: GraphIconName; label: string; hint: string }[] = [
+  { mode: 'auto', icon: 'tangentAuto', label: 'Auto tangents', hint: 'Auto: smooth through each selected key, level at peaks and valleys' },
+  { mode: 'flat', icon: 'tangentFlat', label: 'Flat tangents', hint: 'Flat: level tangents at the selected keys (eases in and out)' },
+  { mode: 'linear', icon: 'tangentLinear', label: 'Linear tangents', hint: 'Linear: straight lines into and out of the selected keys' },
+  { mode: 'step', icon: 'tangentStep', label: 'Stepped tangents', hint: 'Step: hold each selected key until the next one' },
+];
+const MOVE_AXES: { value: 'both' | 'time' | 'value'; icon: GraphIconName; label: string }[] = [
+  { value: 'both', icon: 'moveBoth', label: 'Move time and value' },
+  { value: 'time', icon: 'moveTime', label: 'Move time only' },
+  { value: 'value', icon: 'moveValue', label: 'Move value only' },
+];
+const PASTE_MODES: { value: GraphPasteMode; icon: GraphIconName; label: string }[] = [
+  { value: 'merge', icon: 'pasteMerge', label: 'Paste into empty frames' },
+  { value: 'replace', icon: 'pasteReplace', label: 'Paste replacing matching keys' },
+  { value: 'insert', icon: 'pasteInsert', label: 'Paste inserting time' },
+];
+const EASE_PRESETS: { icon: GraphIconName; label: string; curve: Curve }[] = [
+  { icon: 'easeSmooth', label: 'Ease smooth', curve: { type: 'bezier', cx1: 1 / 3, cy1: 0, cx2: 2 / 3, cy2: 1 } },
+  { icon: 'easeIn', label: 'Ease in', curve: { type: 'bezier', cx1: .42, cy1: 0, cx2: 1, cy2: 1 } },
+  { icon: 'easeOut', label: 'Ease out', curve: { type: 'bezier', cx1: 0, cy1: 0, cx2: .58, cy2: 1 } },
+  { icon: 'tangentLinear', label: 'Linear segment', curve: { type: 'linear' } },
+  { icon: 'tangentStep', label: 'Stepped segment', curve: { type: 'stepped' } },
+];
+const HELP = ['Drag empty graph: select keys · Shift/Ctrl: add or toggle', 'Alt+Shift-drag: box zoom · Middle-drag: pan · Wheel: zoom (Shift/Alt: one axis)',
+  'Ruler or blue marker: scrub · A: frame all · F: focus key', 'Ctrl+C / X / V: copy, cut, paste · Delete: remove · Esc: cancel drag'].join('\n');
+
+/** An icon-only toolbar button; the label is its accessible name, the hint its tooltip. */
+function ToolButton({ icon, label, hint, onClick, disabled, pressed }: { icon: GraphIconName; label: string; hint: string;
+  onClick(): void; disabled?: boolean; pressed?: boolean }) {
+  return <button type="button" className="graph-tool" aria-label={label} title={hint} disabled={disabled} aria-pressed={pressed}
+    onClick={onClick}><GraphIcon name={icon} /></button>;
+}
+
 export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode, deformVertexCount = 0, deformVertex = 0,
   onDeformVertex, onSeek, onChange, onCurve, onPreviewCurve, onEditKeys, onPreviewKeys,
-  onCopyKeys, onDeleteKeys, onPasteKeys }: Props) {
+  onCopyKeys, onDeleteKeys, onPasteKeys, onCurves }: Props) {
   const [chosenId, setChosenId] = useState('');
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const [preview, setPreview] = useState<GraphKeyEdit[]>([]);
@@ -216,6 +253,23 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
   const a = segmentIndex >= 0 ? keys[segmentIndex] : undefined, b = segmentIndex >= 0 ? keys[segmentIndex + 1] : undefined;
   const shownCurve = a && curvePreview?.time === a.time ? curvePreview.curve : a?.curve;
   const applyCurve = (curve: Curve) => { if (a && b) { setView(bounds); onCurve(track, a.time, curve); } };
+  /** Maya-style: a tangent type applies to every selected key, on every curve, as one Undo step. */
+  const applyTangent = (mode: TangentMode) => {
+    const edits: { track: GraphTrack; time: number; curve: Curve }[] = [], done = new Set<string>();
+    // The active curve goes first: paired channels (translate x/y) share one key curve, and the active one wins.
+    for (const item of [...tracks].sort((p, q) => Number(q.id === track.id) - Number(p.id === track.id))) {
+      const sorted = [...item.keys].sort((p, q) => p.time - q.time);
+      const indices = selectedKeys.filter(ref => ref.trackId === item.id)
+        .map(ref => sorted.findIndex(k => Math.abs(k.time - ref.time) < 1e-8)).filter(i => i >= 0);
+      if (!indices.length) continue;
+      for (const [segment, curve] of tangentCurves(sorted, indices, mode)) {
+        const id = `${timelineId(item)}@${sorted[segment].time}`;
+        if (done.has(id)) continue;
+        done.add(id); edits.push({ track: item, time: sorted[segment].time, curve });
+      }
+    }
+    if (edits.length) { setView(bounds); onCurves(edits); }
+  };
   const handles = ([2, 1] as const).flatMap(handle => {
     const start = handle === 1 ? selectedIndex : selectedIndex - 1;
     const left = keys[start], right = keys[start + 1];
@@ -257,46 +311,48 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
     if (e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); focusKey(); }
     if (e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); setView(null); }
   }}>
-    <div className="graph-navigation" aria-label="Graph view controls">
-      <button title="Frame all visible curves (A)" onClick={() => setView(null)}>Frame all</button>
-      <button title="Frame active channel" onClick={() => setView(fitGraph([track], fps))}>Frame curve</button>
-      <button title="Focus selected key (F)" disabled={selectedTime === null} onClick={focusKey}>Focus key</button>
-      <button aria-label="Zoom graph in" onClick={() => setView(zoomGraph(bounds, .5, .5, .75, .75))}>+</button>
-      <button aria-label="Zoom graph out" onClick={() => setView(zoomGraph(bounds, .5, .5, 1.333, 1.333))}>−</button>
-      <button aria-pressed={easing} onClick={() => setEasing(v => !v)}>Easing handles</button>
-      <span>Drag: select keys | Shift: add | Alt+Shift-drag: box zoom</span>
-    </div>
-    <div className="graph-toolbar">
-      <label>Move<select aria-label="Graph move axes" value={moveAxes} onChange={e => setMoveAxes(e.target.value as typeof moveAxes)}>
-        <option value="both">Time + value</option><option value="time">Time only</option><option value="value">Value only</option></select></label>
+    <div className="graph-toolbar" role="toolbar" aria-label="Graph tools">
+      <div className="graph-tool-group" role="group" aria-label="Graph view">
+        <ToolButton icon="frameAll" label="Frame all" hint="Frame all visible curves (A)" onClick={() => setView(null)} />
+        <ToolButton icon="frameKey" label="Focus key" hint="Frame the selected keys (F)" disabled={selectedTime === null} onClick={focusKey} />
+        <ToolButton icon="frameCurve" label="Frame curve" hint="Frame the active curve" onClick={() => setView(fitGraph([track], fps))} />
+        <ToolButton icon="zoomIn" label="Zoom graph in" hint="Zoom in (or mouse wheel)" onClick={() => setView(zoomGraph(bounds, .5, .5, .75, .75))} />
+        <ToolButton icon="zoomOut" label="Zoom graph out" hint="Zoom out (or mouse wheel)" onClick={() => setView(zoomGraph(bounds, .5, .5, 1.333, 1.333))} />
+      </div>
+      <div className="graph-tool-group" role="group" aria-label="Tangents">
+        {TANGENTS.map(t => <ToolButton key={t.mode} icon={t.icon} label={t.label} disabled={!selectedKeys.length}
+          hint={selectedKeys.length ? `${t.hint} (${selectedKeys.length} selected)` : `${t.hint}. Select keys first.`} onClick={() => applyTangent(t.mode)} />)}
+        {a && b && shownCurve && <span className="graph-segment-type" role="img" aria-label={`Selected segment: ${shownCurve.type}`}
+          title={`Segment from frame ${Math.round(a.time * fps)} to ${Math.round(b.time * fps)}: ${shownCurve.type === 'bezier' ? 'Bézier' : shownCurve.type}`}>
+          <GraphIcon name={shownCurve.type === 'stepped' ? 'tangentStep' : shownCurve.type === 'linear' ? 'tangentLinear' : 'easeSmooth'} /></span>}
+      </div>
+      <div className="graph-tool-group" role="group" aria-label="Graph move axes">
+        {MOVE_AXES.map(m => <ToolButton key={m.value} icon={m.icon} label={m.label} hint={`Drag keys: ${m.label.slice(5)}`}
+          pressed={moveAxes === m.value} onClick={() => setMoveAxes(m.value)} />)}
+      </div>
+      <div className="graph-tool-group" role="group" aria-label="Clipboard">
+        <ToolButton icon="copy" label="Copy" hint="Copy selected keys (Ctrl+C)" disabled={!selectedKeys.length} onClick={copySelection} />
+        <ToolButton icon="paste" label="Paste" hint="Paste copied keys at the current frame (Ctrl+V)" disabled={!canPaste} onClick={pasteSelection} />
+        <div className="graph-tool-group graph-paste-modes" role="group" aria-label="Graph paste mode">
+          {PASTE_MODES.map(m => <ToolButton key={m.value} icon={m.icon} label={m.label} hint={`${m.label} (paste mode)`}
+            pressed={pasteMode === m.value} onClick={() => onPasteMode(m.value)} />)}
+        </div>
+        <ToolButton icon="remove" label="Delete" hint="Delete selected keys (Delete)" disabled={!selectedKeys.length} onClick={deleteSelection} />
+      </div>
+      <ToolButton icon="easing" label="Easing handles" hint="Easing editor for the selected segment" pressed={easing} onClick={() => setEasing(v => !v)} />
       <span className="graph-selection-count" role="status">{selectedKeys.length} keys selected</span>
-      <button className="graph-icon-button" aria-label="Copy" disabled={!selectedKeys.length} title="Copy selected timeline keys (Ctrl+C)" onClick={copySelection}>⧉</button>
-      <button className="graph-icon-button" aria-label="Paste" disabled={!canPaste} title="Paste copied keys at current frame (Ctrl+V)" onClick={pasteSelection}>▣</button>
-      <label><select aria-label="Graph paste mode" title="Paste mode" value={pasteMode} onChange={e => onPasteMode(e.target.value as GraphPasteMode)}>
-        <option value="merge">Empty frames</option><option value="replace">Replace matching</option><option value="insert">Insert time</option>
-      </select></label>
-      <button className="graph-icon-button" aria-label="Delete" disabled={!selectedKeys.length} title="Delete selected timeline keys (Delete)" onClick={deleteSelection}>×</button>
+      <span className="graph-toolbar-spacer" />
       {deformVertexCount > 0 && <label>Vertex<input aria-label="Graph deform vertex" type="number" min={1}
         max={deformVertexCount} value={Math.min(deformVertex, deformVertexCount - 1) + 1} onChange={e => {
           const next = Number(e.target.value); if (Number.isInteger(next) && next >= 1 && next <= deformVertexCount) {
             onDeformVertex?.(next - 1); selectTrack(''); } }} /></label>}
-      <label>Channel<select aria-label="Graph property" value={track.id} onChange={e => selectTrack(e.target.value)}>
-        {tracks.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-      <label>Curve<select aria-label="Graph curve type" value={shownCurve?.type ?? 'linear'} disabled={!a || !b}
-        onChange={e => applyCurve(e.target.value === 'bezier' ? BEZIER : { type: e.target.value as 'linear' | 'stepped' })}>
-        <option value="linear">Linear</option><option value="stepped">Stepped</option><option value="bezier">Bézier</option>
-      </select></label>
-      <select aria-label="Graph curve side" title="Edit the segment before or after the selected key" value={side} disabled={selectedIndex <= 0 || selectedIndex === keys.length - 1}
-        onChange={e => setCurveSide(e.target.value as 'in' | 'out')}><option value="in">Incoming</option><option value="out">Outgoing</option></select>
-      <select aria-label="Graph easing preset" title="Easing for the chosen segment" disabled={!a || !b} value="" onChange={e => {
-        const presets: Record<string, Bezier> = { smooth: { type: 'bezier', cx1: 1 / 3, cy1: 0, cx2: 2 / 3, cy2: 1 },
-          in: { type: 'bezier', cx1: .42, cy1: 0, cx2: 1, cy2: 1 }, out: { type: 'bezier', cx1: 0, cy1: 0, cx2: .58, cy2: 1 } };
-        if (presets[e.target.value]) applyCurve(presets[e.target.value]);
-      }}><option value="" disabled>Easing…</option><option value="smooth">Smooth</option><option value="in">Ease in</option><option value="out">Ease out</option></select>
-      {selected && <label>Value<input aria-label="Graph key value" type="number" step="any"
+      <select aria-label="Graph property" title="Active curve" value={track.id} onChange={e => selectTrack(e.target.value)}>
+        {tracks.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+      {selected && <label className="graph-value" title="Value of the selected key">Value<input aria-label="Graph key value" type="number" step="any"
         key={`${track.id}-${selected.time}-${selected.value}`} defaultValue={selected.value}
         onBlur={e => { const value = Number(e.target.value); if (e.target.value && value !== selected.value) onChange(track, selected.time, value); }}
         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>}
+      <span className="graph-tool graph-help" tabIndex={0} role="img" aria-label="Graph shortcuts" title={HELP}><GraphIcon name="help" /></span>
     </div>
     <div className="graph-body">
       <div className="graph-channel-list" aria-label="Graph channels">
@@ -413,8 +469,16 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
           {boxZoom && <rect className="graph-box-zoom" x={Math.min(boxZoom.x, boxZoom.endX)} y={Math.min(boxZoom.y, boxZoom.endY)} width={Math.abs(boxZoom.endX - boxZoom.x)} height={Math.abs(boxZoom.endY - boxZoom.y)} />}
         </svg>
       </div>
-      {easing && <div className="graph-easing-inspector">{a && b ? <CurvePanel curve={shownCurve ?? BEZIER} frame={Math.round(a.time * fps)} nextFrame={Math.round(b.time * fps)} onChange={applyCurve} /> : <p>Select a key to edit its easing.</p>}</div>}
+      {easing && <div className="graph-easing-inspector">{a && b ? <>
+        <div className="graph-easing-controls">
+          <select aria-label="Graph curve side" title="Edit the segment before or after the selected key" value={side}
+            disabled={selectedIndex <= 0 || selectedIndex === keys.length - 1} onChange={e => setCurveSide(e.target.value as 'in' | 'out')}>
+            <option value="in">Incoming</option><option value="out">Outgoing</option></select>
+          {EASE_PRESETS.map(preset => <ToolButton key={preset.label} icon={preset.icon} label={preset.label} hint={`${preset.label} for this segment`}
+            onClick={() => applyCurve(preset.curve)} />)}
+        </div>
+        <CurvePanel curve={shownCurve ?? BEZIER} frame={Math.round(a.time * fps)} nextFrame={Math.round(b.time * fps)} onChange={applyCurve} />
+      </> : <p>Select a key to edit its easing.</p>}</div>}
     </div>
-    <p className="panel-help">Ruler / blue marker: scrub | Drag empty graph: select | Ctrl/Shift-click: toggle key | Ctrl+C/X/V: copy/cut/paste | Delete: remove | Esc: cancel drag</p>
   </div>;
 }

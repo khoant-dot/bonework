@@ -21,7 +21,7 @@ test('vertical tools, animation tabs, selection, playback and window controls', 
     await page.keyboard.press('k');
     await page.getByRole('tab', { name: 'Graph' }).click();
     await expect(page.locator('.graph-panel')).toBeVisible();
-    await expect(page.locator('.graph-panel svg')).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Selected bone value curves' })).toBeVisible(); // the curve canvas, not the toolbar icons
     await page.screenshot({ path: 'work/ui-graph.png' });
     await page.getByRole('spinbutton', { name: 'Frame' }).fill('12');
     await page.getByRole('button', { name: 'Stop' }).click();

@@ -122,7 +122,7 @@ test('animation keys survive save and interpolate after reopen', async () => {
     await first.page.getByRole('spinbutton', { name: 'Frame' }).fill('30');
     await first.page.locator('.animate-properties').getByRole('spinbutton', { name: 'rotation' }).fill('90');
     await first.page.locator('.animate-properties').getByRole('spinbutton', { name: 'rotation' }).press('Tab');
-    await expect(first.page.getByRole('button', { name: 'Delete rotate key at frame 30' })).toBeVisible();
+    await expect(first.page.getByRole('button', { name: 'root rotate key at frame 30' })).toBeVisible();
     const key = first.page.getByRole('button', { name: 'root rotate key at frame 30' });
     await key.hover();
     const box = await key.boundingBox();

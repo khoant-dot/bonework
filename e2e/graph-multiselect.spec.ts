@@ -76,13 +76,13 @@ test('Shift box adds keys, Ctrl toggles them, move-axis constraints and Escape p
     await expect(page.locator('.graph-selection-count')).toHaveText('1 keys selected');
     await page.locator('circle[aria-label="root / rotation key at frame 30"]').click({ modifiers: ['Control'] });
     await expect(page.locator('.selected-key')).toHaveCount(2);
-    await page.getByRole('combobox', { name: 'Graph move axes' }).selectOption('time');
+    await page.getByRole('button', { name: 'Move time only', exact: true }).click();
     await dragKey(page, 30, 1.1, 40); await page.mouse.up();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(keys).toEqual([{ time: 0, angle: 0 }, { time: 1.1, angle: 30 }, { time: 2.1, angle: 60 }]);
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await boxSelect(page, -.035, -4, 1.08, 34);
-    await page.getByRole('combobox', { name: 'Graph move axes' }).selectOption('value');
+    await page.getByRole('button', { name: 'Move value only', exact: true }).click();
     await dragKey(page, 30, 1.5, 35); await page.mouse.up();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(keys).toEqual([{ time: 0, angle: 5 }, { time: 1, angle: 35 }, { time: 2, angle: 60 }]);
@@ -103,7 +103,7 @@ test('group key collision rejects the whole edit without creating an undo step',
   try {
     await boxSelect(page, -.035, -4, 1.08, 34);
     await expect(page.locator('.selected-key')).toHaveCount(2);
-    await page.getByRole('combobox', { name: 'Graph move axes' }).selectOption('time');
+    await page.getByRole('button', { name: 'Move time only', exact: true }).click();
     await dragKey(page, 30, 2, 30); await page.mouse.up();
     await expect(page.locator('.error')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();

@@ -38,7 +38,7 @@ test('graph zoom, pan, frame key, visibility, box zoom and direct linear handles
     const hb = (await handle.boundingBox())!;
     await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2); await page.mouse.down();
     await page.mouse.move(hb.x + hb.width / 2 + 10, hb.y + hb.height / 2 - 12, { steps: 5 }); await page.mouse.up();
-    await expect(page.getByRole('combobox', { name: 'Graph curve type' })).toHaveValue('bezier');
+    await expect(page.getByRole('img', { name: 'Selected segment: bezier', exact: true })).toBeVisible();
     expect(await bounds()).toEqual(initial);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => JSON.parse(readFileSync(file, 'utf8')).doc.animations[0].bones[doc.bones[0].id].translate[0].curve.type).toBe('bezier');

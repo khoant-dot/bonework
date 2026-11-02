@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { constraintTimeline, type Raw } from '../core/constraint-values';
 import type { Id } from '../core/ids';
 import type { Animation, SkeletonDoc } from '../core/model';
+import { PathConstraintIcon, TransformConstraintIcon } from './icons';
 import { pathConstraints, pathValuesAt, type PathConstraintInfo, type PathKeyChannel } from '../core/path-constraint';
 import { transformConstraints, transformMixAt, type TransformConstraintInfo, type TransformMix } from '../core/transform-constraint';
 
@@ -34,16 +35,19 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
   const pathSlots = doc.slots.filter(slot => doc.skins.some(skin => skin.entries.some(entry =>
     entry.slotId === slot.id && entry.attachment.type === 'preserved' && entry.attachment.spineType === 'path')));
   const frameTime = Math.round(time * doc.fps) / doc.fps;
+  const transforms = transformConstraints(doc), paths = pathConstraints(doc);
   return <div className="bone-properties constraint-panel">
-    <h2>Transform constraints</h2>
-    {selectedBoneId && !animation && <>
-      <label>Target bone<select aria-label="Transform target" value={targetBoneId} onChange={e => setTargetBoneId(e.target.value)}>
+    <h2 className="icon-heading"><TransformConstraintIcon />Transform constraints<span className="count-badge">{transforms.length}</span></h2>
+    <>
+      <label>Target bone<select aria-label="Transform target" value={targetBoneId} disabled={!selectedBoneId} onChange={e => setTargetBoneId(e.target.value)}>
         <option value="">Choose target</option>
         {doc.bones.filter(b => b.id !== selectedBoneId).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></label>
-      <button disabled={!targetBoneId} onClick={() => onAddTransform(targetBoneId)}>+ Transform</button>
-    </>}
-    {transformConstraints(doc).map(info => {
+      <button disabled={!selectedBoneId || !targetBoneId} onClick={() => onAddTransform(targetBoneId)}>+ Transform</button>
+      {!selectedBoneId ? <p className="panel-help">Select the bone that should follow a target first.</p>
+        : !transforms.length && <p className="panel-help">No transform constraints yet. The selected bone will copy parts of its target's transform.</p>}
+    </>
+    {transforms.map(info => {
       const mix = transformMixAt(info, animation, time);
       const keys = constraintTimeline(animation, 'transform', info.name);
       return <div className="constraint-item" key={info.name}>
@@ -74,17 +78,19 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
         </> : <button onClick={() => onRemoveTransform(info.name)}>Delete transform</button>}
       </div>;
     })}
-    <h2>Path constraints</h2>
-    {selectedBoneId && !animation && <>
-      <button onClick={() => onAddPathSlot(false)}>+ Path slot</button>
-      <button onClick={() => onAddPathSlot(true)}>+ Closed path slot</button>
-      <label>Target path<select aria-label="Path target" value={targetSlotId} onChange={e => setTargetSlotId(e.target.value)}>
+    <h2 className="icon-heading"><PathConstraintIcon />Path constraints<span className="count-badge">{paths.length}</span></h2>
+    <>
+      <button disabled={!selectedBoneId} onClick={() => onAddPathSlot(false)}>+ Path slot</button>
+      <button disabled={!selectedBoneId} onClick={() => onAddPathSlot(true)}>+ Closed path slot</button>
+      <label>Target path<select aria-label="Path target" value={targetSlotId} disabled={!selectedBoneId} onChange={e => setTargetSlotId(e.target.value)}>
         <option value="">Choose path slot</option>
         {pathSlots.map(slot => <option key={slot.id} value={slot.id}>{slot.name}</option>)}
       </select></label>
-      <button disabled={!targetSlotId} onClick={() => onAddPath(targetSlotId)}>+ Path constraint</button>
-    </>}
-    {pathConstraints(doc).map(info => {
+      <button disabled={!selectedBoneId || !targetSlotId} onClick={() => onAddPath(targetSlotId)}>+ Path constraint</button>
+      {!selectedBoneId ? <p className="panel-help">Select the bone to move along a path first.</p>
+        : !paths.length && <p className="panel-help">No path constraints yet. Add a path slot, then constrain the selected bone to it.</p>}
+    </>
+    {paths.map(info => {
       const values = pathValuesAt(info, animation, time);
       return <div className="constraint-item" key={info.name}>
         <h3>{info.name} <small>→ {doc.slots.find(s => s.id === info.targetSlotId)?.name}</small></h3>
