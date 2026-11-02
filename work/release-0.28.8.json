@@ -1,0 +1,28 @@
+{
+  "version": "0.28.8",
+  "package": "C:\\Users\\LENOVO\\Documents\\Skills\\bonework\\dist\\Bonework-0.28.8-portable.exe",
+  "bytes": 459803350,
+  "sha256": "457ED08C77A924EF766EB1C79792DB24E776806536B0C704DF406983C0C9A03E",
+  "portableWindowTitle": "rig — Bonework",
+  "packagedStructureSmoke": {
+    "version": "0.28.8",
+    "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-0288-package-J5JAJe\\rig.bonework",
+    "branchDuplicate": true,
+    "branchDeleteWithConfirm": true,
+    "undoRedo": true,
+    "skinRename": true,
+    "saved": true
+  },
+  "validation": {
+    "typecheck": "passed",
+    "unitIntegrationPassed": 529,
+    "unitIntegrationSkipped": 6,
+    "electronUniquePassed": 76,
+    "electronOptionalSkipped": 4,
+    "electronNote": "The 76 Playwright tests ran on the same source before the version number changed from 0.28.7 to 0.28.8; after the bump only typecheck and the unit suite were rerun, plus the packaged-app smoke test in work/smoke-0288.mjs.",
+    "smokeScripts": [
+      "work/smoke-0288.mjs",
+      "work/smoke-0288-portable.ps1"
+    ]
+  }
+}

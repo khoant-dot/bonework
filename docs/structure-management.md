@@ -1,6 +1,8 @@
 # Branch, slot and attachment management
 
-Date: 2026-11-02. Scope: Bonework only. An implementation increment, not a claim of complete Spine parity. The version number is unchanged (0.28.7) and no new EXE has been built from this work.
+Date: 2026-11-02. Scope: Bonework only. An implementation increment, not a claim of complete Spine parity. Shipped as 0.28.8 together with skin rename/duplicate/delete.
+
+Artifact: `dist/Bonework-0.28.8-portable.exe`, 459,803,350 bytes, SHA256 `457ED08C77A924EF766EB1C79792DB24E776806536B0C704DF406983C0C9A03E` (unsigned, default Electron icon). The packaged app reports 0.28.8 and passed a smoke run (`work/smoke-0288.mjs`: duplicate a branch, Undo/Redo, delete with confirmation, rename a skin, save); the portable EXE opened the fixture window. Release record: `work/release-0.28.8.json`.
 
 ## What you can do
 
