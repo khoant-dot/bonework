@@ -1,0 +1,27 @@
+{
+  "version": "0.28.10",
+  "package": "C:\\Users\\LENOVO\\Documents\\Skills\\bonework\\dist\\Bonework-0.28.10-portable.exe",
+  "bytes": 459847644,
+  "sha256": "AE70BAA4D27BEE70FB211E5FEAA8E6EF87A06B99BB68EF4FF1CBDE0AB3C07901",
+  "portableWindowTitle": "rig — Bonework",
+  "packagedGraphToolbarSmoke": {
+    "version": "0.28.10",
+    "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-02810-package-zkwDTp\\rig.bonework",
+    "animationIcons": true,
+    "ikWhileAnimating": true,
+    "dopesheetKeyDelete": true,
+    "graphIconToolbar": true,
+    "flatTangentOnSelectedKey": true,
+    "saved": true
+  },
+  "validation": {
+    "typecheck": "passed",
+    "unitIntegrationPassed": 541,
+    "unitIntegrationSkipped": 6,
+    "electronNote": "Full Playwright suite passed on the same source before the version bump (4 optional specs skipped); afterwards typecheck, the unit suite and the packaged smoke test (work/smoke-02810.mjs) were rerun.",
+    "smokeScripts": [
+      "work/smoke-02810.mjs",
+      "work/smoke-02810-portable.ps1"
+    ]
+  }
+}

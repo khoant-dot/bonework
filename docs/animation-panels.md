@@ -1,6 +1,6 @@
 # Animation list icons, Dopesheet key deletion, and always-available constraint panels
 
-Date: 2026-11-02. Scope: Bonework only. Not yet in a packaged build (the last EXE is 0.28.9).
+Date: 2026-11-02. Scope: Bonework only. Shipped in 0.28.10. Artifact: `dist/Bonework-0.28.10-portable.exe`, 459,847,644 bytes, SHA256 `AE70BAA4D27BEE70FB211E5FEAA8E6EF87A06B99BB68EF4FF1CBDE0AB3C07901` (unsigned). Release record: `work/release-0.28.10.json`.
 
 ## What changed
 
