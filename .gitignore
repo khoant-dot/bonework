@@ -5,3 +5,6 @@ dist/
 .bonework-backups/
 test-results/
 playwright-report/
+
+# Scratch output of analysis and smoke runs; docs cite a few small files from here, added explicitly.
+work/
