@@ -1,0 +1,17 @@
+﻿{
+    "version":  "0.28.5",
+    "package":  "C:\\Users\\LENOVO\\Documents\\Skills\\bonework\\dist\\Bonework-0.28.5-portable.exe",
+    "bytes":  459730628,
+    "sha256":  "FF933F846559FC82DC7C794D8B8DE21ADB813A467396553E315ED114C71E8CCF",
+    "portableWindowTitle":  "rig — Bonework",
+    "packagedCopyPasteAndUndo":  {
+                                     "version":  "0.28.5",
+                                     "fixture":  "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-0285-package-DzNBtV\\rig.bonework",
+                                     "packagedCopyPaste":  true,
+                                     "oneStepUndo":  true,
+                                     "savedTimesAfterUndo":  [
+                                                                 0,
+                                                                 1
+                                                             ]
+                                 }
+}

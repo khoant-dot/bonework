@@ -1,0 +1,8 @@
+{
+  "cases": 100,
+  "matrixValues": 3000,
+  "maxError": 0.00004681333003020427,
+  "tolerance": 0.0001,
+  "runtime": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-spine-runtimes-3.8\\spine-ts\\build\\spine-core.js",
+  "note": "Setup transforms only; JSON rounds to six decimals."
+}

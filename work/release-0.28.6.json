@@ -1,0 +1,12 @@
+﻿{
+    "version":  "0.28.6",
+    "package":  "C:\\Users\\LENOVO\\Documents\\Skills\\bonework\\dist\\Bonework-0.28.6-portable.exe",
+    "bytes":  459732523,
+    "sha256":  "452BB6F968AD67BD97C3E9DC6DD64C1730AE255B81B29C5FC4A0065B65DBEBA0",
+    "portableWindowTitle":  "rig — Bonework",
+    "packagedReplaceInsertUndo":  {
+                                      "version":  "0.28.6",
+                                      "fixture":  "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-0286-package-78vZ6T\\rig.bonework",
+                                      "packagedReplaceInsertUndo":  true
+                                  }
+}
