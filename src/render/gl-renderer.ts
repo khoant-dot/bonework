@@ -40,8 +40,8 @@ export class GlRenderer {
   private readonly white: WebGLTexture;
   private textures = new Map<string, WebGLTexture>();
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, antialias: true, alpha: false });
+  constructor(private readonly canvas: HTMLCanvasElement, transparent = false) {
+    const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, antialias: true, alpha: transparent });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
     this.program = linkProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
@@ -85,10 +85,10 @@ export class GlRenderer {
     if (this.canvas.height !== h) this.canvas.height = h;
   }
 
-  render(commands: readonly DrawCommand[], clip: Float32Array, background: readonly [number, number, number]): void {
+  render(commands: readonly DrawCommand[], clip: Float32Array, background: readonly [number, number, number], alpha = 1): void {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(background[0], background[1], background[2], 1);
+    gl.clearColor(background[0], background[1], background[2], alpha);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.program);
     gl.uniform4fv(this.clipLocation, clip);
@@ -106,6 +106,22 @@ export class GlRenderer {
     }
     gl.bindVertexArray(null);
   }
+
+  /** Read the rendered framebuffer into top-down, straight-alpha pixels for PNG encoding. */
+  readImage(): RgbaImage {
+    const { width, height } = this.canvas, gl = this.gl;
+    const pixels = new Uint8Array(width * height * 4), out = new Uint8Array(pixels.length);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    if (gl.getError() !== gl.NO_ERROR) throw new Error('Could not read the rendered frame from the GPU.');
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const src = ((height - 1 - y) * width + x) * 4, dst = (y * width + x) * 4, a = pixels[src + 3];
+      out[dst + 3] = a;
+      for (let c = 0; c < 3; c++) out[dst + c] = a ? Math.min(255, Math.round(pixels[src + c] * 255 / a)) : 0;
+    }
+    return { width, height, data: out };
+  }
+
+  maxSize(): number { return Math.min(this.gl.getParameter(this.gl.MAX_RENDERBUFFER_SIZE), this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE)); }
 
   dispose(): void {
     const gl = this.gl;

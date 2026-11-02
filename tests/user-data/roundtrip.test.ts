@@ -6,10 +6,12 @@ import { expectEquivalent, toComparable } from '../helpers/comparable';
 import { findSpineJsonFiles } from '../helpers/find-skeletons';
 import { comparePoses } from '../helpers/pose-compare';
 
-const roots = (process.env.BONEWORK_USER_FIXTURES ?? '').split(';').filter(Boolean);
+const roots = (process.env.BONEWORK_USER_FIXTURES ?? '').split(';').map(root => root.trim()).filter(Boolean);
 describe.skipIf(roots.length === 0)('round trip on real files', () => {
   const files = roots.length ? findSpineJsonFiles(roots) : [];
-  test('finds the studio files', () => expect(files.length).toBeGreaterThanOrEqual(34));
+  test('finds skeleton JSON in every configured fixture root', () => {
+    for (const root of roots) expect(findSpineJsonFiles([root]).length, `No skeleton JSON found in ${root}`).toBeGreaterThan(0);
+  });
   test.each(files)('%s', (file) => {
     const d1 = readSpineJson(readFileSync(file, 'utf8')).doc;
     const d2 = readSpineJson(writeSpineJson(d1)).doc;

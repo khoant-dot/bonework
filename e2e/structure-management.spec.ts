@@ -1,0 +1,173 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { buildDoc } from '../tests/helpers/build';
+import { solidPng } from '../tests/helpers/images';
+import { heroImages } from '../tests/helpers/hero';
+import { createAnimation, LINEAR, type SkeletonDoc } from '../src/core/model';
+import { createProject, serializeProject } from '../src/io/project';
+import { launchApp } from './fixtures';
+
+/** root > body > hand. Slots: a (body), b (root), c (hand). 'hand' has an IK constraint and an animation 'move'. */
+function rig(): SkeletonDoc {
+  const doc = buildDoc({
+    bones: [['root', null], ['body', 'root', { x: 10 }], ['hand', 'body', { x: 8 }]],
+    slots: [['a', 'body', { attachmentName: 'a' }], ['b', 'root', { attachmentName: 'b' }], ['c', 'hand', { attachmentName: 'c' }]],
+    regions: [['a', 'a', { width: 10, height: 10 }], ['b', 'b', { width: 4, height: 4 }], ['c', 'c', { width: 6, height: 6 }]],
+  });
+  const move = createAnimation('move');
+  move.bones[doc.bones[2].id] = { rotate: [{ time: 0, angle: 0, curve: LINEAR }, { time: 1, angle: 45, curve: LINEAR }] };
+  move.slots[doc.slots[2].id] = { attachment: [{ time: 0, name: 'c' }] };
+  doc.animations.push(move);
+  return doc;
+}
+
+test('branches and slots can be duplicated, renamed and deleted with dependency checks, undo, and save/reopen', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bonework-structure-'));
+  const file = join(root, 'rig.bonework'), doc = rig();
+  mkdirSync(join(root, 'images'));
+  for (const [name, png] of [...heroImages(), ['c', solidPng(6, 6, [0, 255, 0, 255])] as const])
+    writeFileSync(join(root, 'images', `${name}.png`), png);
+  writeFileSync(file, serializeProject(createProject(doc)));
+  const saved = (): SkeletonDoc => JSON.parse(readFileSync(file, 'utf8')).doc;
+  const { app, page } = await launchApp([file]);
+  try {
+    const bone = (name: string) => page.getByRole('button', { name, exact: true });
+    const actions = page.getByRole('group', { name: 'Bone actions' });
+
+    // The root bone can be neither duplicated nor deleted.
+    await bone('root').click();
+    await expect(page.getByRole('button', { name: 'Duplicate bone', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Delete bone', exact: true })).toBeDisabled();
+
+    // Duplicate the body branch: body copy > hand copy, both selected-aware and undoable.
+    await bone('body').click();
+    await page.getByRole('button', { name: 'Duplicate bone', exact: true }).click();
+    await expect(bone('body copy')).toHaveAttribute('aria-pressed', 'true');
+    await expect(bone('hand copy')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(bone('body copy')).toHaveCount(0);
+    await expect(bone('hand copy')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect(bone('body copy')).toHaveCount(1);
+
+    // Deleting the copy asks first; cancel keeps it, confirm removes the branch and selects the parent.
+    await bone('body copy').click();
+    await page.getByRole('button', { name: 'Delete bone', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Confirm bone deletion' });
+    await expect(confirm).toContainText('1 child bone');
+    await expect(confirm).toContainText('2 slots');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(bone('body copy')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Delete bone', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm delete bone', exact: true }).click();
+    await expect(bone('body copy')).toHaveCount(0);
+    await expect(bone('hand copy')).toHaveCount(0);
+    await expect(bone('root')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(bone('body copy')).toHaveCount(1);
+    await expect(bone('body copy')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect(bone('body copy')).toHaveCount(0);
+    await expect(actions).toBeVisible();
+
+    // Keep one copy and save: the file holds the new branch, its slots in draw order, and copied animation keys.
+    await bone('body').click();
+    await page.getByRole('button', { name: 'Duplicate bone', exact: true }).click();
+    await expect(bone('hand copy')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved().bones.length).toBe(5);
+    const after = saved();
+    expect(after.bones.map(b => b.name)).toEqual(['root', 'body', 'hand', 'body copy', 'hand copy']);
+    expect(after.slots.map(s => s.name)).toEqual(['a', 'a copy', 'b', 'c', 'c copy']);
+    const handCopy = after.bones.find(b => b.name === 'hand copy')!;
+    expect(after.animations[0].bones[handCopy.id]?.rotate).toHaveLength(2);
+    expect(after.slots.find(s => s.name === 'c copy')!.boneId).toBe(handCopy.id);
+  } finally { await app.close(); }
+  const reopened = await launchApp([file]);
+  try {
+    await expect(reopened.page.getByRole('button', { name: 'body copy', exact: true })).toHaveCount(1);
+    await expect(reopened.page.getByRole('button', { name: 'hand copy', exact: true })).toHaveCount(1);
+  } finally { await reopened.app.close(); }
+});
+
+test('slot and attachment rename/delete follow references, are blocked by animation keys, and persist', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bonework-slots-'));
+  const file = join(root, 'rig.bonework'), doc = rig();
+  mkdirSync(join(root, 'images'));
+  for (const [name, png] of [...heroImages(), ['c', solidPng(6, 6, [0, 255, 0, 255])] as const])
+    writeFileSync(join(root, 'images', `${name}.png`), png);
+  writeFileSync(file, serializeProject(createProject(doc)));
+  const saved = (): SkeletonDoc => JSON.parse(readFileSync(file, 'utf8')).doc;
+  const { app, page } = await launchApp([file]);
+  try {
+    const slotButton = (name: string) => page.locator('.draw-order-panel').getByRole('button', { name, exact: true });
+    await slotButton('c').click();
+    await expect(page.getByRole('heading', { name: 'Slot setup: c' })).toBeVisible();
+    await page.locator('.slot-manager > summary').click();
+
+    // Rename the slot, then the attachment (which every skin, the setup image and the animation key follow).
+    await page.getByRole('textbox', { name: 'Slot name', exact: true }).fill('palm');
+    await page.getByRole('button', { name: 'Rename slot', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Slot setup: palm' })).toBeVisible();
+    await expect(slotButton('palm')).toHaveCount(1);
+    await page.getByRole('textbox', { name: 'Attachment name', exact: true }).fill('skin');
+    await page.getByRole('button', { name: 'Rename attachment', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Slot image', exact: true })).toHaveValue('skin');
+
+    // A clashing name is rejected in place.
+    await page.getByRole('textbox', { name: 'Slot name', exact: true }).fill('a');
+    await page.getByRole('button', { name: 'Rename slot', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('A slot named "a" already exists.');
+
+    // The attachment is keyed by animation 'move', so deleting it is blocked until that key is gone.
+    await page.getByRole('button', { name: 'Delete attachment', exact: true }).click();
+    const blocked = page.getByRole('group', { name: 'Confirm attachment deletion' });
+    await expect(blocked).toContainText('Animation "move" keys attachment "skin"');
+    await expect(blocked.getByRole('button', { name: 'Confirm delete attachment' })).toBeDisabled();
+    await blocked.getByRole('button', { name: 'Cancel' }).click();
+
+    // Deleting the slot is allowed (nothing links to it): its animation keys go with it.
+    await page.getByRole('button', { name: 'Delete slot', exact: true }).click();
+    await expect(page.getByRole('group', { name: 'Confirm slot deletion' })).toContainText('Delete slot “palm” with 1 attachment');
+    await page.getByRole('button', { name: 'Confirm delete slot', exact: true }).click();
+    await expect(slotButton('palm')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(slotButton('palm')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect(slotButton('palm')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('structure-management.png') });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved().slots.map(s => s.name)).toEqual(['a', 'b']);
+    const after = saved();
+    expect(after.skins[0].entries.map(e => e.key)).toEqual(['a', 'b']);
+    expect(Object.keys(after.animations[0].slots)).toEqual([]);
+    expect(Object.keys(after.animations[0].bones)).toHaveLength(1);
+  } finally { await app.close(); }
+  const reopened = await launchApp([file]);
+  try {
+    await expect(reopened.page.locator('.draw-order-panel').getByRole('button', { name: 'palm', exact: true })).toHaveCount(0);
+    await expect(reopened.page.locator('.draw-order-panel').getByRole('button', { name: 'a', exact: true })).toHaveCount(1);
+  } finally { await reopened.app.close(); }
+});
+
+test('a bone that a constraint uses cannot be deleted, and the dialog names the constraint', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bonework-blocked-'));
+  const file = join(root, 'rig.bonework'), doc = rig();
+  doc.extras.ik = [{ name: 'reach', order: 0, bones: ['hand'], target: 'root', mix: 1, bendPositive: true }];
+  mkdirSync(join(root, 'images'));
+  for (const [name, png] of [...heroImages(), ['c', solidPng(6, 6, [0, 255, 0, 255])] as const])
+    writeFileSync(join(root, 'images', `${name}.png`), png);
+  writeFileSync(file, serializeProject(createProject(doc)));
+  const { app, page } = await launchApp([file]);
+  try {
+    await page.getByRole('button', { name: 'body', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete bone', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Confirm bone deletion' });
+    await expect(confirm).toContainText('IK constraint "reach" uses bone "hand"');
+    await expect(confirm.getByRole('button', { name: 'Confirm delete bone' })).toBeDisabled();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('button', { name: 'hand', exact: true })).toHaveCount(1);
+  } finally { await app.close(); }
+});

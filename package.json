@@ -1,10 +1,16 @@
 {
   "name": "bonework",
-  "version": "0.1.0",
+  "version": "0.28.7",
   "description": "Bonework: a 2D skeletal animation editor that exports Spine 3.8 data.",
   "main": "out/main/index.js",
   "scripts": {
     "test": "vitest run",
+    "compare:spine38:ik": "node --import tsx scripts/compare-spine38-ik.mjs",
+    "compare:spine38:inheritance": "node --import tsx scripts/compare-spine38-inheritance.mjs",
+    "compare:spine38:path": "node --import tsx scripts/compare-spine38-path.mjs",
+    "compare:spine38:polygons": "node --import tsx scripts/compare-spine38-polygons.mjs",
+    "compare:spine38:skins": "node --import tsx scripts/compare-spine38-skins.mjs",
+    "fixture:spine38:multiple": "node --import tsx scripts/create-spine38-multiskeleton-fixture.mjs",
     "typecheck": "tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "bonework": "tsx src/cli/main.ts",
     "dev": "electron-vite dev",
@@ -12,7 +18,7 @@
     "app": "electron-vite preview",
     "start": "electron .",
     "test:e2e": "electron-vite build && playwright test",
-    "dist:win": "electron-vite build && electron-builder --win portable --x64"
+    "dist:win": "electron-vite build && electron-builder --win portable --x64 --config.compression=store"
   },
   "keywords": [],
   "author": "Athena Studio",
@@ -34,6 +40,7 @@
     "electron": "^45.0.0",
     "electron-builder": "26.17.0",
     "electron-vite": "^6.0.0",
+    "ffmpeg-static": "^5.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
@@ -54,6 +61,20 @@
       "package.json",
       "!out/renderer/render-test*",
       "!out/renderer/assets/render-test*"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+        "to": "ffmpeg.exe"
+      },
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE",
+        "to": "ffmpeg.exe.LICENSE"
+      },
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe.README",
+        "to": "ffmpeg.exe.README"
+      }
     ],
     "win": {
       "target": [

@@ -5,9 +5,9 @@
 import type { FileAccess } from '../io/file-access';
 import { decodeImages } from '../io/export';
 import type { RgbaImage } from '../io/image';
-import { loadSpineSkeleton } from '../io/load-spine';
-import { basenamePath, joinPath } from '../io/path';
-import { openProject } from '../io/project';
+import { loadSpineSkeleton, loadSpineSkeletonFromJson } from '../io/load-spine';
+import { basenamePath, dirnamePath, joinPath } from '../io/path';
+import { openProject, type ProjectFile } from '../io/project';
 import { imageNameOf, type SkeletonDoc } from '../core/model';
 
 export interface LoadedDocument {
@@ -16,6 +16,15 @@ export interface LoadedDocument {
   doc: SkeletonDoc;
   images: Map<string, RgbaImage>;
   warnings: string[];
+  project?: ProjectFile;
+}
+
+/** The CLI has resolved skeleton.images against the original project, never the temporary export folder. */
+export async function loadImportedSpine(fs: FileAccess, sourcePath: string, exported: { name: string; json: string }): Promise<LoadedDocument> {
+  const contextPath = joinPath(dirnamePath(sourcePath), `${exported.name}.json`);
+  const loaded = await loadSpineSkeletonFromJson(fs, contextPath, exported.json, { atlasPremultiplied: true });
+  const { decoded, errors } = decodeImages(loaded.images);
+  return { path: sourcePath, name: exported.name, doc: loaded.doc, images: decoded, warnings: [...loaded.warnings, ...errors] };
 }
 
 export async function loadDocument(fs: FileAccess, path: string): Promise<LoadedDocument> {
@@ -43,7 +52,7 @@ export async function loadDocument(fs: FileAccess, path: string): Promise<Loaded
       bytes.push([name, await fs.readBytes(joinPath(opened.imagesDir, `${name}.png`))]);
     }
     const { decoded, errors } = decodeImages(bytes);
-    return { path, name: basenamePath(path, path.slice(-'.bonework'.length)), doc, images: decoded, warnings: [...warnings, ...errors] };
+    return { path, name: basenamePath(path, path.slice(-'.bonework'.length)), doc, images: decoded, warnings: [...warnings, ...errors], project: opened.project };
   }
   throw new Error('Bonework opens Spine .json files and .bonework projects.');
 }

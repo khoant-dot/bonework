@@ -1,31 +1,150 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { animationDuration } from '../core/animation';
+import { animationDuration, poseAt } from '../core/animation';
+import { duplicateAnimation, removeAnimation, renameAnimation } from '../core/animation-management';
+import { duplicateSkin, removeSkin, renameSkin } from '../core/skin-management';
+import { duplicateBoneSubtree, removeBoneSubtree } from '../core/hierarchy-management';
+import { removeAttachment, removeSlot, renameAttachment, renameSlot } from '../core/slot-management';
+import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
+import { rotateBoneFromDrag } from '../core/rotate-bone';
+import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
+import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveSlotInSetupOrder, overrideSkinRegion } from '../core/edit-attachments';
+import { addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, deleteMeshVertex,
+  insertMeshVertex, moveMeshVertex, removeVertexInfluence } from '../core/edit-mesh';
+import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
+import type { IkPoseValues } from '../core/ik';
+import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
+import { deformAttachment } from '../core/deform-attachment';
+import { addPathInfluence, bindPathToBone, changePathInfluence, changePathTopology, movePathVertex, paintPathWeights, pathInfluences, removePathInfluence,
+  type PathPaintOptions } from '../core/edit-path';
+import { addEvent, changeEvent, removeEvent, removeEventKey, setEventKey, type EventValues } from '../core/events';
+import { addLinkedMesh } from '../core/linked-mesh';
+import { addPolygonInfluence, addPolygonSlot, bindPolygonToBone, changePolygonInfluence, changePolygonTopology,
+  editPolygon, movePolygonVertex, removePolygonInfluence } from '../core/polygon-attachment';
+import { setWeightedDeformWorldVertexKey } from '../core/weighted-deform';
+import { addTransformConstraint, changeTransformConstraint, removeTransformConstraint, removeTransformMixKey,
+  setTransformMixKey, type TransformMix } from '../core/transform-constraint';
+import { addPathConstraint, addPathSlot, changePathConstraint, removePathConstraint, removePathConstraintKey,
+  setPathConstraintKey, type PathKeyChannel } from '../core/path-constraint';
+import type { Raw } from '../core/constraint-values';
+import { addAnimation, moveBonePoseKey, moveDrawOrderKey, moveSlotAttachmentKey, moveSlotColorKey,
+  removeBonePoseKey, removeDrawOrderKey, removeSlotAttachmentKey, removeSlotColorKey,
+  setBoneKeyCurve, setBonePoseKey, setDrawOrderKey, setSlotAttachmentKey, setSlotColorKey,
+  setSlotColorKeyCurve, type BoneChannel } from '../core/edit-animation';
+import { graphDeformVertexCount, graphTracksForSelection, moveGraphKeys, setGraphTrackKeyCurve, setGraphTrackKeyValue, type GraphTrack } from '../core/graph-tracks';
+import { copyGraphKeys, deleteGraphKeys, pasteGraphKeys, type GraphKeyClipboard, type GraphKeySelection, type GraphPasteMode } from '../core/graph-clipboard';
+import type { RGBA } from '../core/color';
 import type { Id } from '../core/ids';
+import { createDoc, type BlendMode, type Bone, type Curve, type RegionAttachment, type SkeletonDoc } from '../core/model';
+import { inverseTransformPoint, transformPoint, type LocalTransform } from '../core/pose';
+import { createProject, saveProject } from '../io/project';
+import { DEFAULT_EXPORT_SETTINGS, exportSkeleton } from '../io/export';
+import type { RgbaImage } from '../io/image';
+import { decodePng, encodePng } from '../io/png';
+import { basenamePath, dirnamePath, joinPath } from '../io/path';
 import { rendererFs } from './bridge-fs';
 import { droppedDocumentPath } from './drop';
+import { Dopesheet } from './Dopesheet';
+import { GraphPanel } from './GraphPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isTextEntry } from './input';
-import { loadDocument, type LoadedDocument } from './load-document';
+import { loadDocument, loadImportedSpine, type LoadedDocument } from './load-document';
 import { PlaybackBar } from './PlaybackBar';
-import { initialPlayback, seek, tick, type Playback } from './playback';
+import { initialPlayback, tick, type Playback } from './playback';
 import { Sidebar } from './Sidebar';
-import type { FrameStats } from '../shared/api';
+import type { FrameStats, ImportedSpineSkeleton, MediaFormat, MediaJob } from '../shared/api';
+import { SpineSkeletonPicker } from './SpineSkeletonPicker';
 import { Viewport } from './Viewport';
+import { exportAnimationFrames } from '../render/export-frames';
+
+interface EditorSnapshot { doc: SkeletonDoc; images: Map<string, RgbaImage>; animationId: Id | null; skinId: Id | null }
 
 export function App() {
   const [loaded, setLoaded] = useState<LoadedDocument | null>(null);
+  const [gestureDoc, setGestureDoc] = useState<SkeletonDoc | null>(null);
+  const [draftDoc, setDraftDoc] = useState<SkeletonDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [skinName, setSkinName] = useState('default');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const [skeletonChoice, setSkeletonChoice] = useState<{
+    skeletons: ImportedSpineSkeleton[];
+    resolve: (skeleton: ImportedSpineSkeleton | null) => void;
+  } | null>(null);
+  const [selectedSkinId, setSelectedSkinId] = useState<Id | null>(null);
   const [animId, setAnimId] = useState<Id | null>(null);
   const [playback, setPlayback] = useState<Playback>(initialPlayback);
   const [showBones, setShowBones] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  const [showImages, setShowImages] = useState(true);
+  const [showTree, setShowTree] = useState(true);
+  const [showTransform, setShowTransform] = useState(true);
+  const [showDopesheet, setShowDopesheet] = useState(true);
+  const [showGraph, setShowGraph] = useState(true);
+  const [bottomTab, setBottomTab] = useState<'dopesheet' | 'graph'>('dopesheet');
+  const [timelineCollapsed, setTimelineCollapsed] = useState(false);
+  const [dockHeight, setDockHeight] = useState(340);
+  const dockResize = useRef<{ y: number; height: number } | null>(null);
+  const [autoKey, setAutoKey] = useState(true);
+  const [graphVertex, setGraphVertex] = useState(0);
+  const [graphClipboard, setGraphClipboard] = useState<GraphKeyClipboard | null>(null);
+  const [graphPasteMode, setGraphPasteMode] = useState<GraphPasteMode>('merge');
+  const [axes, setAxes] = useState<'local' | 'parent' | 'world'>('local');
+  const [frameExportOpen, setFrameExportOpen] = useState(false);
+  const [frameFormat, setFrameFormat] = useState<MediaFormat | 'png'>('png');
+  const [frameExportBusy, setFrameExportBusy] = useState(false);
+  const [frameExportProgress, setFrameExportProgress] = useState('');
+  const [frameWidth, setFrameWidth] = useState(512);
+  const [frameHeight, setFrameHeight] = useState(512);
+  const [frameStart, setFrameStart] = useState(0);
+  const [frameEnd, setFrameEnd] = useState(0);
   const [fitToken, setFitToken] = useState(0);
+  const [selectedBoneId, setSelectedBoneId] = useState<Id | null>(null);
+  const [selectedBoneIds, setSelectedBoneIds] = useState<Id[]>([]);
+  const [selectedSlotId, setSelectedSlotId] = useState<Id | null>(null);
+  const [meshEdit, setMeshEdit] = useState(false);
+  const [pathPaint, setPathPaint] = useState<PathPaintOptions | null>(null);
+  const [selectedMeshVertex, setSelectedMeshVertex] = useState<number | null>(null);
+  const [selectedCurveKey, setSelectedCurveKey] = useState<{ boneId: Id; channel: BoneChannel; time: number } | null>(null);
+  const [selectedColorCurveKey, setSelectedColorCurveKey] = useState<{ slotId: Id; time: number } | null>(null);
+  const [tool, setTool] = useState<'select' | 'create' | 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear'>('select');
+  const [undo, setUndo] = useState<EditorSnapshot[]>([]);
+  const [redo, setRedo] = useState<EditorSnapshot[]>([]);
+  const [dirty, setDirty] = useState(false);
   const statsRef = useRef<FrameStats>({ frames: 0, avgMs: 0, maxMs: 0 });
+  const revisionRef = useRef(0);
+  const documentSessionRef = useRef(0);
+  const savingRef = useRef(false);
 
   const doc = loaded?.doc ?? null;
-  const skin = useMemo(() => doc?.skins.find(s => s.name === skinName) ?? doc?.skins[0] ?? null, [doc, skinName]);
+  const skin = useMemo(() => doc?.skins.find(s => s.id === selectedSkinId) ?? doc?.skins[0] ?? null, [doc, selectedSkinId]);
   const animation = useMemo(() => doc?.animations.find(a => a.id === animId) ?? null, [doc, animId]);
+  const renderDoc = gestureDoc ?? draftDoc ?? doc;
+  const renderAnimation = renderDoc?.animations.find(a => a.id === animId) ?? animation;
+  useEffect(() => { setDraftDoc(null); setGestureDoc(null); }, [animId, playback.time]);
+  useEffect(() => { setGestureDoc(null); }, [doc, selectedBoneId]);
+  useEffect(() => {
+    if (!pathPaint || !doc || !skin || !selectedSlotId) return;
+    const slot = doc.slots.find(item => item.id === selectedSlotId);
+    const entry = slot?.attachmentName ? skin.entries.find(item => item.slotId === slot.id && item.key === slot.attachmentName)
+      ?? doc.skins[0]?.entries.find(item => item.slotId === slot.id && item.key === slot.attachmentName) : undefined;
+    if (!doc.bones.some(bone => bone.id === pathPaint.boneId) || !pathInfluences(doc, entry?.attachment)) setPathPaint(null);
+  }, [doc, skin, selectedSlotId, pathPaint]);
+  const pose = useMemo(() => {
+    if (!renderDoc || !renderAnimation) return null;
+    try { return poseAt(renderDoc, renderAnimation, playback.time, skin); } catch { return null; }
+  }, [renderDoc, renderAnimation, playback.time, skin]);
+  const animatedLocal = doc && selectedBoneId && pose ? pose.locals[doc.bones.findIndex(b => b.id === selectedBoneId)] ?? null : null;
+  const activeAttachmentKey = doc && selectedSlotId && animation && pose
+    ? pose.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.attachmentKey ?? null : null;
+  const allGraphTracks = useMemo(() => {
+    if (!doc || !animation) return [];
+    return graphTracksForSelection(doc, animation, selectedBoneIds, selectedSlotId, skin, activeAttachmentKey, graphVertex);
+  }, [doc, animation, skin, selectedBoneIds, selectedSlotId, activeAttachmentKey, graphVertex]);
+  const activeSlotColor = doc && selectedSlotId
+    ? (pose?.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.color
+      ?? doc.slots.find(s => s.id === selectedSlotId)?.color ?? null) : null;
+  const currentDrawOrder = doc ? (pose?.drawOrder.map(index => doc.slots[index]?.id).filter((id): id is Id => !!id)
+    ?? doc.slots.map(slot => slot.id)) : [];
   // A broken animation reports its error when drawn (Viewport); here it just has no length.
   const duration = useMemo(() => {
     try { return animation ? animationDuration(animation) : 0; } catch { return 0; }
@@ -33,20 +152,839 @@ export function App() {
   const [openCount, setOpenCount] = useState(0);
 
   const open = useCallback(async (path: string) => {
+    if (openingRef.current) return;
+    if (dirty && !window.confirm('Discard unsaved Bonework changes?')) return;
+    openingRef.current = true; setOpening(true);
+    const revision = revisionRef.current;
     try {
-      const next = await loadDocument(rendererFs(), path);
+      let next: LoadedDocument;
+      if (/\.spine$/i.test(path)) {
+        const exported = await window.bonework.importSpineProject(path);
+        if (!exported) return;
+        if (!exported.skeletons.length) throw new Error('No exported skeletons were found in this project.');
+        const selected = exported.skeletons.length === 1 ? exported.skeletons[0]
+          : await new Promise<ImportedSpineSkeleton | null>(resolve => setSkeletonChoice({ skeletons: exported.skeletons, resolve }));
+        if (!selected) return;
+        next = await loadImportedSpine(rendererFs(), path, selected);
+      } else next = await loadDocument(rendererFs(), path);
+      if (revision !== revisionRef.current) throw new Error('The current document changed while opening. Please open the file again.');
+      documentSessionRef.current++; revisionRef.current++;
       setLoaded(next);
+      setGraphClipboard(null);
+      setDraftDoc(null);
       setError(null);
-      setSkinName(next.doc.skins[0]?.name ?? 'default');
+      setNotice(null);
+      setSelectedSkinId(next.doc.skins[0]?.id ?? null);
       setAnimId(null);
       setPlayback(initialPlayback());
+      setSelectedBoneId(next.doc.bones[0]?.id ?? null);
+      setSelectedBoneIds(next.doc.bones[0] ? [next.doc.bones[0].id] : []);
+      setSelectedSlotId(null);
+      setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+      setSelectedCurveKey(null);
+      setSelectedColorCurveKey(null);
+      setTool('select');
+      setUndo([]);
+      setRedo([]);
+      setDirty(false);
       setFitToken(t => t + 1);
       setOpenCount(n => n + 1);
       document.title = `${next.name} — Bonework`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      openingRef.current = false; setOpening(false);
     }
-  }, []);
+  }, [dirty]);
+
+  const newProject = () => {
+    if (dirty && !window.confirm('Discard unsaved Bonework changes?')) return;
+    const fresh = createDoc();
+    documentSessionRef.current++; revisionRef.current++;
+    setLoaded({ path: '', name: 'Untitled', doc: fresh, images: new Map(), warnings: [] });
+    setGraphClipboard(null);
+    setDraftDoc(null);
+    setSelectedSkinId(fresh.skins[0]?.id ?? null); setAnimId(null); setPlayback(initialPlayback());
+    setSelectedBoneId(fresh.bones[0].id); setSelectedBoneIds([fresh.bones[0].id]); setTool('select');
+    setSelectedSlotId(null);
+    setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+    setSelectedCurveKey(null);
+    setSelectedColorCurveKey(null);
+    setUndo([]); setRedo([]); setDirty(false); setError(null);
+    setNotice(null);
+    setFitToken(t => t + 1); document.title = 'Untitled — Bonework';
+  };
+
+  const commitDoc = (next: SkeletonDoc, images = loaded?.images) => {
+    if (!doc || !loaded || next === doc) return;
+    revisionRef.current++;
+    setUndo(h => [...h, { doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }].slice(-100));
+    setRedo([]);
+    setLoaded({ ...loaded, doc: next, images: images! });
+    setDraftDoc(null);
+    setDirty(true);
+    setError(null);
+    setNotice(null);
+  };
+
+  const undoEdit = () => {
+    if (!loaded || !undo.length) return;
+    revisionRef.current++;
+    const next = undo[undo.length - 1];
+    setRedo(h => [...h, { doc: loaded.doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }]);
+    setLoaded({ ...loaded, doc: next.doc, images: next.images });
+    setSelectedSkinId(next.skinId);
+    if (next.doc.skins !== loaded.doc.skins) setGraphClipboard(null);
+    setDraftDoc(null);
+    if (next.animationId !== animId) selectAnimation(next.animationId);
+    else setPlayback(p => ({ ...p, playing: false }));
+    setSelectedBoneId(id => id && next.doc.bones.some(b => b.id === id) ? id : next.doc.bones[0]?.id ?? null);
+    setSelectedBoneIds(ids => ids.filter(id => next.doc.bones.some(b => b.id === id)));
+    setSelectedSlotId(id => id && next.doc.slots.some(s => s.id === id) ? id : null);
+    setUndo(undo.slice(0, -1)); setDirty(true);
+  };
+  const redoEdit = () => {
+    if (!loaded || !redo.length) return;
+    revisionRef.current++;
+    const next = redo[redo.length - 1];
+    setUndo(h => [...h, { doc: loaded.doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }]);
+    setLoaded({ ...loaded, doc: next.doc, images: next.images });
+    setSelectedSkinId(next.skinId);
+    if (next.doc.skins !== loaded.doc.skins) setGraphClipboard(null);
+    setDraftDoc(null);
+    if (next.animationId !== animId) selectAnimation(next.animationId);
+    else setPlayback(p => ({ ...p, playing: false }));
+    setSelectedBoneId(id => id && next.doc.bones.some(b => b.id === id) ? id : next.doc.bones[0]?.id ?? null);
+    setSelectedBoneIds(ids => ids.filter(id => next.doc.bones.some(b => b.id === id)));
+    setSelectedSlotId(id => id && next.doc.slots.some(s => s.id === id) ? id : null);
+    setRedo(redo.slice(0, -1)); setDirty(true);
+  };
+
+  const save = async () => {
+    if (!loaded || savingRef.current) return;
+    savingRef.current = true;
+    const session = documentSessionRef.current, revision = revisionRef.current;
+    try {
+      const path = loaded.path.toLowerCase().endsWith('.bonework') ? loaded.path : await window.bonework.saveDialog(`${loaded.name}.bonework`);
+      if (!path) return;
+      const project = loaded.project ? { ...loaded.project, doc: loaded.doc } : createProject(loaded.doc);
+      const pngs = new Map([...loaded.images].map(([name, image]) => [name, encodePng(image)]));
+      await saveProject(rendererFs(), path, project, pngs);
+      if (documentSessionRef.current !== session) return;
+      const name = basenamePath(path).replace(/\.bonework$/i, '');
+      setLoaded(current => current ? { ...current, path, name, project } : current);
+      if (revisionRef.current === revision) setDirty(false);
+      setError(null); document.title = `${name} — Bonework`;
+    } catch (e) { if (documentSessionRef.current === session) setError(e instanceof Error ? e.message : String(e)); }
+    finally { savingRef.current = false; }
+  };
+
+  const exportSpine = async () => {
+    if (!loaded) return;
+    try {
+      const chosen = await window.bonework.exportDialog(`${loaded.name}.json`);
+      if (!chosen) return;
+      const path = chosen.toLowerCase().endsWith('.json') ? chosen : `${chosen}.json`;
+      const name = basenamePath(path).replace(/\.json$/i, '');
+      const settings = { ...(loaded.project?.exportSettings ?? DEFAULT_EXPORT_SETTINGS), name };
+      const result = await exportSkeleton(loaded.doc, async imageName => {
+        const image = loaded.images.get(imageName);
+        return image ? encodePng(image) : null;
+      }, settings);
+      const fs = rendererFs();
+      const folder = dirnamePath(path);
+      await fs.mkdirp(folder);
+      for (const file of result.files) {
+        const output = joinPath(folder, file.path);
+        if (typeof file.data === 'string') await fs.writeText(output, file.data);
+        else await fs.writeBytes(output, file.data);
+      }
+      setNotice(`Exported ${result.files.length} Spine files to ${folder}${result.warnings.length ? ` (${result.warnings.length} warnings)` : ''}.`);
+      setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); setNotice(null); }
+  };
+
+  const exportFrames = async () => {
+    if (!loaded || !skin || !animation || frameExportBusy) return;
+    setFrameExportBusy(true); setFrameExportProgress('Choosing location…'); setNotice(null); setError(null);
+    let mediaJob: MediaJob | null = null;
+    try {
+      const base = `${loaded.name}-${animation.name}`.replace(/[\\/:*?"<>|]/g, '_');
+      if (frameFormat !== 'png') mediaJob = await window.bonework.mediaDialog(frameFormat, `${base}.${frameFormat}`);
+      const path = frameFormat === 'png' ? await window.bonework.framesDialog(`${base}.png`) : mediaJob?.framePrefix;
+      if (!path) return;
+      setFrameExportProgress('Preparing frames…');
+      const count = await exportAnimationFrames(rendererFs(), path, loaded.doc, animation, skin, loaded.images,
+        { width: frameWidth, height: frameHeight, startFrame: frameStart, endFrame: frameEnd },
+        (done, total) => setFrameExportProgress(`Exporting ${done} / ${total}…`));
+      if (mediaJob) {
+        setFrameExportProgress(`Encoding ${frameFormat.toUpperCase()}…`);
+        const output = await window.bonework.encodeMedia(mediaJob.id, frameStart, loaded.doc.fps);
+        setNotice(`Exported ${count} frames as ${frameFormat.toUpperCase()} to ${output}.`);
+      } else setNotice(`Exported ${count} PNG frames to ${dirnamePath(path)}.`);
+      setError(null); setFrameExportOpen(false);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); setNotice(null); }
+    finally { if (mediaJob) await window.bonework.cancelMedia(mediaJob.id); setFrameExportBusy(false); setFrameExportProgress(''); }
+  };
+
+  const createBone = (start: readonly [number, number], end: readonly [number, number]) => {
+    if (!doc || animation) return;
+    try {
+      const parentId = selectedBoneId ?? doc.bones[0].id;
+      const result = addBoneFromDrag(doc, parentId, start, end);
+      commitDoc(result.doc);
+      setSelectedBoneId(result.bone.id);
+      setSelectedBoneIds([result.bone.id]);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const dragBone = (boneId: Id, wx: number, wy: number, preview = false) => {
+    if (!doc) return;
+    try {
+      const source = draftDoc ?? doc;
+      const sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
+      const index = doc.bones.findIndex(b => b.id === boneId);
+      if (index < 0) return;
+      const bone = doc.bones[index];
+      const currentPose = poseAt(source, sourceAnimation, playback.time, skin);
+      const parentIndex = bone.parentId ? doc.bones.findIndex(b => b.id === bone.parentId) : -1;
+      const [x, y] = parentIndex >= 0 ? inverseTransformPoint(currentPose.world[parentIndex], wx, wy) : [wx, wy];
+      if (animation) {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        const next = setBonePoseKey(source, animation.id, boneId, 'translate', time, { ...currentPose.locals[index], x, y });
+        if (preview) { setGestureDoc(next); setPlayback(p => ({ ...p, playing: false })); }
+        else if (autoKey) { setGestureDoc(null); commitDoc(next); setPlayback(p => ({ ...p, time, playing: false })); }
+        else { setGestureDoc(null); setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
+      } else { const next = changeBone(doc, boneId, { x, y });
+        if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); } }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const rotateBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number]) => {
+    if (!doc || !skin) return;
+    try {
+      const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
+      const next = rotateBoneFromDrag(source, skin, boneId, sourceAnimation, playback.time, start, end);
+      if (animation && !autoKey) { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
+      else { commitDoc(next); if (animation) setPlayback(p => ({ ...p, time: Math.round(p.time * doc.fps) / doc.fps, playing: false })); }
+    }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const scaleBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number], axis: ScaleAxis) => {
+    if (!doc || !skin) return;
+    try {
+      const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
+      const next = scaleBoneFromDrag(source, skin, boneId, sourceAnimation, playback.time, start, end, axis);
+      if (animation && !autoKey) { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
+      else { commitDoc(next); if (animation) setPlayback(p => ({ ...p, time: Math.round(p.time * doc.fps) / doc.fps, playing: false })); }
+    }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const shearBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number], origin: readonly [number, number]) => {
+    if (!doc || !skin) return;
+    try {
+      const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
+      const index = doc.bones.findIndex(b => b.id === boneId);
+      if (index < 0) return;
+      const local = poseAt(source, sourceAnimation, playback.time, skin).locals[index];
+      const delta = (Math.atan2(end[1] - origin[1], end[0] - origin[0])
+        - Math.atan2(start[1] - origin[1], start[0] - origin[0])) * 180 / Math.PI;
+      if (animation) {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        const next = setBonePoseKey(source, animation.id, boneId, 'shear', time, { ...local, shearX: local.shearX + delta });
+        if (autoKey) { commitDoc(next); setPlayback(p => ({ ...p, time, playing: false })); }
+        else { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
+      } else commitDoc(changeBone(doc, boneId, { shearX: doc.bones[index].shearX + delta }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const editBone = (patch: Partial<Pick<Bone, 'name' | 'x' | 'y' | 'length' | 'rotation' | 'scaleX' | 'scaleY' | 'shearX' | 'shearY' | 'transformMode'>>) => {
+    if (!doc || !selectedBoneId || animation) return;
+    try { commitDoc(changeBone(doc, selectedBoneId, patch)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const changeBoneParent = (id: Id, parentId: Id) => {
+    if (!doc || animation) return;
+    try { const next = reparentBone(doc, id, parentId); if (next !== doc) commitDoc(next); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const createAnimation = () => {
+    if (!doc) return;
+    const result = addAnimation(doc);
+    commitDoc(result.doc);
+    selectAnimation(result.animation.id);
+  };
+  const renameSelectedAnimation = (name: string) => {
+    if (doc && animation) commitDoc(renameAnimation(doc, animation.id, name));
+  };
+  const duplicateSelectedAnimation = (name: string) => {
+    if (!doc || !animation) return;
+    const next = duplicateAnimation(doc, animation.id, name);
+    commitDoc(next);
+    selectAnimation(next.animations.at(-1)!.id);
+  };
+  const deleteSelectedAnimation = () => {
+    if (!doc || !animation) return;
+    commitDoc(removeAnimation(doc, animation.id));
+    selectAnimation(null);
+  };
+  const createSkinVariant = () => {
+    if (!doc) return;
+    const result = addSkin(doc);
+    commitDoc(result.doc);
+    selectSkin(result.doc.skins.at(-1)!.id);
+  };
+
+  const selectSkin = (id: Id) => {
+    setSelectedSkinId(id); setError(null); setDraftDoc(null); setGestureDoc(null);
+    setPathPaint(null); setMeshEdit(false); setSelectedMeshVertex(null);
+    setPlayback(p => ({ ...p, playing: false }));
+  };
+  const renameSelectedSkin = (name: string) => {
+    if (!doc || !skin) return;
+    const next = renameSkin(doc, skin.id, name);
+    if (next === doc) return;
+    commitDoc(next); setGraphClipboard(null); selectSkin(skin.id);
+  };
+  const duplicateSelectedSkin = (name: string, copyKeys: boolean) => {
+    if (!doc || !skin) return;
+    const result = duplicateSkin(doc, skin.id, name, copyKeys);
+    commitDoc(result.doc); selectSkin(result.skin.id);
+  };
+  const deleteSelectedSkin = () => {
+    if (!doc || !skin) return;
+    const next = removeSkin(doc, skin.id);
+    commitDoc(next); setGraphClipboard(null); selectSkin(next.skins[0].id);
+  };
+
+  // Structure edits throw on dependency conflicts; the action panels show the message in place.
+  const duplicateBranch = (id: Id) => {
+    if (!doc) return;
+    const result = duplicateBoneSubtree(doc, id);
+    commitDoc(result.doc); setGraphClipboard(null); selectBone(result.bone.id);
+  };
+  const deleteBranch = (id: Id) => {
+    if (!doc) return;
+    const parentId = doc.bones.find(b => b.id === id)?.parentId ?? null;
+    commitDoc(removeBoneSubtree(doc, id)); setGraphClipboard(null); selectBone(parentId);
+  };
+  const renameSelectedSlot = (name: string) => {
+    if (!doc || !selectedSlotId) return;
+    const next = renameSlot(doc, selectedSlotId, name);
+    if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
+  };
+  const deleteSelectedSlot = () => {
+    if (!doc || !selectedSlotId) return;
+    const boneId = doc.slots.find(s => s.id === selectedSlotId)?.boneId ?? null;
+    commitDoc(removeSlot(doc, selectedSlotId)); setGraphClipboard(null); selectBone(boneId);
+  };
+  const renameSlotAttachment = (key: string, name: string) => {
+    if (!doc || !selectedSlotId) return;
+    const next = renameAttachment(doc, selectedSlotId, key, name);
+    if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
+  };
+  const deleteSlotAttachment = (skinId: Id, key: string) => {
+    if (!doc || !selectedSlotId) return;
+    commitDoc(removeAttachment(doc, skinId, selectedSlotId, key)); setGraphClipboard(null);
+    setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+  };
+
+  const keyBone = (channel: BoneChannel, patch: Partial<LocalTransform> = {}) => {
+    if (!doc || !animation || !selectedBoneId || !animatedLocal) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setBonePoseKey(draftDoc ?? doc, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const previewBone = (channel: BoneChannel, patch: Partial<LocalTransform>) => {
+    if (!doc || !animation || !selectedBoneId || !animatedLocal) return;
+    try {
+      const source = draftDoc ?? doc, time = Math.round(playback.time * doc.fps) / doc.fps;
+      setDraftDoc(setBonePoseKey(source, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
+      setPlayback(p => ({ ...p, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const deleteBoneKey = (channel: BoneChannel, time: number) => {
+    if (!doc || !animation || !selectedBoneId) return;
+    try {
+      commitDoc(removeBonePoseKey(doc, animation.id, selectedBoneId, channel, time));
+      if (selectedCurveKey?.boneId === selectedBoneId && selectedCurveKey.channel === channel && selectedCurveKey.time === time) setSelectedCurveKey(null);
+    }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const moveBoneKey = (boneId: Id, channel: BoneChannel, fromTime: number, toTime: number) => {
+    if (!doc || !animation) return;
+    try {
+      commitDoc(moveBonePoseKey(doc, animation.id, boneId, channel, fromTime, toTime));
+      setPlayback(p => ({ ...p, time: toTime, playing: false }));
+      setSelectedCurveKey({ boneId, channel, time: toTime });
+      setSelectedColorCurveKey(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const changeCurve = (curve: Curve) => {
+    if (!doc || !animation || !selectedCurveKey) return;
+    try { commitDoc(setBoneKeyCurve(doc, animation.id, selectedCurveKey.boneId, selectedCurveKey.channel, selectedCurveKey.time, curve)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeColorCurve = (curve: Curve) => {
+    if (!doc || !animation || !selectedColorCurveKey) return;
+    try { commitDoc(setSlotColorKeyCurve(doc, animation.id, selectedColorCurveKey.slotId, selectedColorCurveKey.time, curve)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeGraphKey = (track: GraphTrack, keyTime: number, value: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(setGraphTrackKeyValue(doc, animation.id, track.target, keyTime, value)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editGraphKeys = (changes: { track: GraphTrack; fromTime: number; toTime: number; value: number }[], preview = false) => {
+    if (!doc || !animation) return false;
+    try {
+      const next = moveGraphKeys(doc, animation.id, changes.map(({ track, ...change }) => ({ ...change, target: track.target })));
+      if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); } return true;
+    } catch (e) { if (!preview) setError(e instanceof Error ? e.message : String(e)); else setGestureDoc(null); return false; }
+  };
+  const changeGraphCurve = (track: GraphTrack, keyTime: number, curve: Curve, preview = false) => {
+    if (!doc || !animation) return;
+    try {
+      const next = setGraphTrackKeyCurve(doc, animation.id, track.target, keyTime, curve);
+      if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); }
+    }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const copySelectedGraphKeys = (selection: GraphKeySelection[]) => {
+    if (!doc || !animation || !selection.length) return 0;
+    try {
+      const clipboard = copyGraphKeys(doc, animation.id, selection);
+      setGraphClipboard(clipboard);
+      setError(null);
+      return clipboard.items.length;
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); return 0; }
+  };
+  const deleteSelectedGraphKeys = (selection: GraphKeySelection[]) => {
+    if (!doc || !animation || !selection.length) return false;
+    try { commitDoc(deleteGraphKeys(doc, animation.id, selection)); return true; }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
+  };
+  const pasteSelectedGraphKeys = (atTime: number, mode: GraphPasteMode): GraphKeySelection[] | null => {
+    if (!doc || !animation || !graphClipboard) return null;
+    try {
+      const result = pasteGraphKeys(doc, animation.id, graphClipboard, atTime, mode);
+      commitDoc(result.doc);
+      return result.selection;
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); return null; }
+  };
+
+  const selectBone = (id: Id | null) => { setSelectedBoneId(id); setSelectedBoneIds(id ? [id] : []); setSelectedSlotId(null); setSelectedCurveKey(null);
+    setSelectedColorCurveKey(null); setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null); };
+  const toggleBoneSelection = (id: Id) => {
+    const next = selectedBoneIds.includes(id) ? selectedBoneIds.filter(item => item !== id) : [...selectedBoneIds, id];
+    setSelectedBoneIds(next); setSelectedBoneId(next.at(-1) ?? null); setSelectedSlotId(null);
+  };
+  const selectSlot = (id: Id) => {
+    const slot = doc?.slots.find(s => s.id === id);
+    if (!slot) return;
+    setSelectedSlotId(id);
+    setSelectedBoneId(slot.boneId);
+    setSelectedBoneIds([slot.boneId]);
+    setSelectedCurveKey(null);
+    setSelectedColorCurveKey(null);
+    setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+  };
+  const editSlotSetup = (patch: { attachmentName?: string | null; blend?: BlendMode; color?: RGBA }) => {
+    if (!doc || !selectedSlotId || animation) return;
+    try { commitDoc(changeSlotSetup(doc, selectedSlotId, patch));
+      if (patch.attachmentName !== undefined) { setPathPaint(null); setMeshEdit(false); setSelectedMeshVertex(null); } }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeSlotColor = (color: RGBA) => {
+    if (!doc || !selectedSlotId) return;
+    try {
+      if (animation) {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setSlotColorKey(doc, animation.id, selectedSlotId, time, color));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } else commitDoc(changeSlotSetup(doc, selectedSlotId, { color }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keySlotColor = () => { if (activeSlotColor) changeSlotColor(activeSlotColor); };
+  const deleteColorKey = (time: number) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try { commitDoc(removeSlotColorKey(doc, animation.id, selectedSlotId, time));
+      if (selectedColorCurveKey?.slotId === selectedSlotId && selectedColorCurveKey.time === time) setSelectedColorCurveKey(null); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const moveColorKey = (slotId: Id, fromTime: number, toTime: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(moveSlotColorKey(doc, animation.id, slotId, fromTime, toTime));
+      setPlayback(p => ({ ...p, time: toTime, playing: false })); setSelectedColorCurveKey({ slotId, time: toTime }); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const moveSlotOrder = (slotId: Id, direction: -1 | 1) => {
+    if (!doc) return;
+    try {
+      if (animation) {
+        const order = currentDrawOrder.slice();
+        const at = order.indexOf(slotId), to = at + direction;
+        if (at < 0 || to < 0 || to >= order.length) return;
+        [order[at], order[to]] = [order[to], order[at]];
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setDrawOrderKey(doc, animation.id, time, order));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } else commitDoc(moveSlotInSetupOrder(doc, slotId, direction));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keyDrawOrder = () => {
+    if (!doc || !animation) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setDrawOrderKey(doc, animation.id, time, currentDrawOrder));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const addIk = (bones: Id[], target: Id) => {
+    if (!doc) return;
+    try { commitDoc(addIkConstraint(doc, bones, target)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeIk = (name: string, patch: Parameters<typeof changeIkConstraint>[2]) => {
+    if (!doc) return;
+    try { commitDoc(changeIkConstraint(doc, name, patch)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const removeIk = (name: string) => {
+    if (!doc) return;
+    try { commitDoc(removeIkConstraint(doc, name)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keyIk = (name: string, values: IkPoseValues) => {
+    if (!doc || !animation) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setIkKey(doc, animation.id, name, time, values));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteIkKey = (name: string, time: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(removeIkMixKey(doc, animation.id, name, time)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keyDeform = (skinId: Id, key: string) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setDeformKey(doc, animation.id, skinId, selectedSlotId, key, time));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editDeformVertex = (skinId: Id, key: string, vertex: number, x: number, y: number) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setUnweightedDeformVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, x, y));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteDeformKey = (skinId: Id, key: string, time: number) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try { commitDoc(removeDeformKey(doc, animation.id, skinId, selectedSlotId, key, time)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const addEventDef = () => {
+    if (!doc) return;
+    try { commitDoc(addEvent(doc).doc); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeEventDef = (name: string, patch: Partial<EventValues>) => {
+    if (!doc) return;
+    try { commitDoc(changeEvent(doc, name, patch)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const removeEventDef = (name: string) => {
+    if (!doc) return;
+    try { commitDoc(removeEvent(doc, name)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keyEvent = (name: string, patch: Partial<EventValues> = {}) => {
+    if (!doc || !animation) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setEventKey(doc, animation.id, name, time, patch));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteEventKey = (name: string, time: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(removeEventKey(doc, animation.id, name, time)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const createLinkedMesh = (sourceSkinId: Id, sourceKey: string, key: string, image: string, inheritDeform: boolean) => {
+    if (!doc || !skin || !selectedSlotId || animation) return;
+    try { commitDoc(addLinkedMesh(doc, sourceSkinId, skin.id, selectedSlotId, sourceKey, key, image, inheritDeform)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editWeight = (fn: () => SkeletonDoc) => {
+    try { commitDoc(fn()); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const isPathAttachment = (skinId: Id, key: string): boolean => {
+    const attachment = doc?.skins.find(item => item.id === skinId)?.entries
+      .find(entry => entry.slotId === selectedSlotId && entry.key === key)?.attachment;
+    return attachment?.type === 'preserved' && attachment.spineType === 'path';
+  };
+  const isPolygonAttachment = (skinId: Id, key: string): boolean => {
+    const attachment = doc?.skins.find(item => item.id === skinId)?.entries
+      .find(entry => entry.slotId === selectedSlotId && entry.key === key)?.attachment;
+    return attachment?.type === 'preserved' && ['clipping', 'boundingbox'].includes(attachment.spineType);
+  };
+  const bindMesh = (skinId: Id, key: string, boneId: Id) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => isPathAttachment(skinId, key)
+      ? bindPathToBone(doc, skinId, selectedSlotId, key, boneId) : isPolygonAttachment(skinId, key)
+        ? bindPolygonToBone(doc, skinId, selectedSlotId, key, boneId) : bindMeshToBone(doc, skinId, selectedSlotId, key, boneId));
+  };
+  const addInfluence = (skinId: Id, key: string, vertex: number, boneId: Id) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => isPathAttachment(skinId, key)
+      ? addPathInfluence(doc, skinId, selectedSlotId, key, vertex, boneId) : isPolygonAttachment(skinId, key)
+        ? addPolygonInfluence(doc, skinId, selectedSlotId, key, vertex, boneId) : addVertexInfluence(doc, skinId, selectedSlotId, key, vertex, boneId));
+  };
+  const changeInfluence = (skinId: Id, key: string, vertex: number, boneId: Id,
+    patch: { weight?: number; x?: number; y?: number }) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => isPathAttachment(skinId, key)
+      ? changePathInfluence(doc, skinId, selectedSlotId, key, vertex, boneId, patch)
+      : isPolygonAttachment(skinId, key) ? changePolygonInfluence(doc, skinId, selectedSlotId, key, vertex, boneId, patch)
+        : changeVertexInfluence(doc, skinId, selectedSlotId, key, vertex, boneId, patch));
+  };
+  const removeInfluence = (skinId: Id, key: string, vertex: number, boneId: Id) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => isPathAttachment(skinId, key)
+      ? removePathInfluence(doc, skinId, selectedSlotId, key, vertex, boneId)
+      : isPolygonAttachment(skinId, key) ? removePolygonInfluence(doc, skinId, selectedSlotId, key, vertex, boneId)
+        : removeVertexInfluence(doc, skinId, selectedSlotId, key, vertex, boneId));
+  };
+  const paintPath = (skinId: Id, key: string, options: PathPaintOptions, changes: { vertex: number; amount: number }[]) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => paintPathWeights(doc, skinId, selectedSlotId, key,
+      options.boneId, options.mode, changes));
+  };
+  const addTransform = (targetId: Id) => {
+    if (doc && selectedBoneId && !animation) editWeight(() => addTransformConstraint(doc, [selectedBoneId], targetId));
+  };
+  const changeTransform = (name: string, patch: Parameters<typeof changeTransformConstraint>[2]) => {
+    if (doc && !animation) editWeight(() => changeTransformConstraint(doc, name, patch));
+  };
+  const removeTransform = (name: string) => {
+    if (doc && !animation) editWeight(() => removeTransformConstraint(doc, name));
+  };
+  const keyTransform = (name: string, mix: Record<TransformMix, number>) => {
+    if (!doc || !animation) return;
+    const time = Math.round(playback.time * doc.fps) / doc.fps;
+    editWeight(() => setTransformMixKey(doc, animation.id, name, time, mix));
+    setPlayback(p => ({ ...p, time, playing: false }));
+  };
+  const deleteTransformKey = (name: string, time: number) => {
+    if (doc && animation) editWeight(() => removeTransformMixKey(doc, animation.id, name, time));
+  };
+  const createPathSlot = (closed: boolean) => {
+    if (!doc || !selectedBoneId || animation) return;
+    const selected = doc.bones.find(b => b.id === selectedBoneId);
+    editWeight(() => addPathSlot(doc, selected?.parentId ?? selectedBoneId, closed));
+  };
+  const createPolygon = (type: 'clipping' | 'boundingbox') => {
+    if (!doc || !selectedBoneId || animation) return;
+    try { const next = addPolygonSlot(doc, selectedBoneId, type); commitDoc(next);
+      setSelectedSlotId(next.slots[next.slots.length - 1].id); setMeshEdit(true); setSelectedMeshVertex(0); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changePolygonEnd = (skinId: Id, key: string, end: string) => {
+    if (doc && selectedSlotId && !animation) editWeight(() => editPolygon(doc, skinId, selectedSlotId, key, { end }));
+  };
+  const addPath = (targetSlotId: Id) => {
+    if (doc && selectedBoneId && !animation) editWeight(() => addPathConstraint(doc, [selectedBoneId], targetSlotId));
+  };
+  const changePath = (name: string, patch: Parameters<typeof changePathConstraint>[2]) => {
+    if (doc && !animation) editWeight(() => changePathConstraint(doc, name, patch));
+  };
+  const removePath = (name: string) => {
+    if (doc && !animation) editWeight(() => removePathConstraint(doc, name));
+  };
+  const keyPath = (name: string, channel: PathKeyChannel, values: Raw) => {
+    if (!doc || !animation) return;
+    const time = Math.round(playback.time * doc.fps) / doc.fps;
+    editWeight(() => setPathConstraintKey(doc, animation.id, name, channel, time, values));
+    setPlayback(p => ({ ...p, time, playing: false }));
+  };
+  const deletePathKey = (name: string, channel: PathKeyChannel, time: number) => {
+    if (doc && animation) editWeight(() => removePathConstraintKey(doc, animation.id, name, channel, time));
+  };
+  const deleteOrderKey = (time: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(removeDrawOrderKey(doc, animation.id, time)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const moveOrderKey = (fromTime: number, toTime: number) => {
+    if (!doc || !animation) return;
+    try { commitDoc(moveDrawOrderKey(doc, animation.id, fromTime, toTime)); setPlayback(p => ({ ...p, time: toTime, playing: false })); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editRegion = (skinId: Id, key: string,
+    patch: Partial<Pick<RegionAttachment, 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'width' | 'height'>>) => {
+    if (!doc || !selectedSlotId || animation) return;
+    try { commitDoc(changeRegion(doc, skinId, selectedSlotId, key, patch)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const convertMesh = (skinId: Id, key: string) => {
+    if (!doc || !selectedSlotId || animation) return;
+    try { commitDoc(convertRegionToMesh(doc, skinId, selectedSlotId, key)); setMeshEdit(true); setSelectedMeshVertex(0); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editMeshVertex = (skinId: Id, key: string, vertex: number, x: number, y: number) => {
+    if (!doc || !selectedSlotId || animation) return;
+    try { commitDoc(moveMeshVertex(doc, skinId, selectedSlotId, key, vertex, x, y)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const editPathVertex = (skinId: Id, key: string, vertex: number, x: number, y: number) => {
+    if (!doc || !selectedSlotId || animation) return;
+    try {
+      const att = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
+      if (att?.type === 'preserved' && ['clipping', 'boundingbox'].includes(att.spineType)) {
+        const polygon = deformAttachment(doc, att);
+        if (polygon?.vertices.weighted) {
+          const slot = doc.slots.find(item => item.id === selectedSlotId);
+          const world = slot && poseAt(doc, null, 0, skin).world[doc.bones.findIndex(bone => bone.id === slot.boneId)];
+          if (!world) throw new Error('Polygon slot bone no longer exists.');
+          const [wx, wy] = transformPoint(world, x, y);
+          commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy));
+        } else commitDoc(editPolygon(doc, skinId, selectedSlotId, key, { vertex, x, y }));
+      } else commitDoc(movePathVertex(doc, skinId, selectedSlotId, key, vertex, x, y));
+    }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const dragPathVertex = (skinId: Id, key: string, vertex: number, wx: number, wy: number) => {
+    if (!doc || !selectedSlotId) return;
+    try {
+      const att = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
+      if (animation && att?.type === 'preserved' && ['clipping', 'boundingbox', 'path'].includes(att.spineType)
+        && deformAttachment(doc, att)?.vertices.weighted) {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, skin?.id));
+        setPlayback(p => ({ ...p, time, playing: false }));
+        return;
+      }
+      if (!animation && att?.type === 'preserved' && ['clipping', 'boundingbox'].includes(att.spineType)
+        && deformAttachment(doc, att)?.vertices.weighted) {
+        commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy));
+        return;
+      }
+      const slot = doc.slots.find(s => s.id === selectedSlotId);
+      const world = slot && poseAt(doc, animation, playback.time, skin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
+      if (!world) throw new Error('Path slot bone no longer exists.');
+      const [x, y] = inverseTransformPoint(world, wx, wy);
+      if (animation) editDeformVertex(skinId, key, vertex, x, y);
+      else editPathVertex(skinId, key, vertex, x, y);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const dragMeshVertex = (skinId: Id, key: string, vertex: number, wx: number, wy: number) => {
+    if (!doc || !selectedSlotId) return;
+    const slot = doc.slots.find(s => s.id === selectedSlotId);
+    const attachment = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
+    if (animation && attachment?.type === 'mesh' && attachment.vertices.weighted) {
+      try {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, skin?.id));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      return;
+    }
+    const world = slot && poseAt(doc, animation, playback.time, skin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
+    if (!world) return;
+    try { const [x, y] = inverseTransformPoint(world, wx, wy);
+      if (animation) editDeformVertex(skinId, key, vertex, x, y); else editMeshVertex(skinId, key, vertex, x, y); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const insertVertex = (skinId: Id, key: string) => {
+    if (!doc || !selectedSlotId || animation) return;
+    const att = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
+    const polygon = att?.type === 'preserved' && ['clipping', 'boundingbox'].includes(att.spineType);
+    const path = att?.type === 'preserved' && att.spineType === 'path';
+    if (!polygon && !path && selectedMeshVertex === null) return;
+    const index = selectedMeshVertex ?? (path ? 1 : 0);
+    try { commitDoc(path ? changePathTopology(doc, skinId, selectedSlotId, key, index, 'insert')
+      : polygon ? changePolygonTopology(doc, skinId, selectedSlotId, key, index, 'insert')
+      : insertMeshVertex(doc, skinId, selectedSlotId, key, index)); setSelectedMeshVertex(path ? index + 3 : index + 1); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteVertex = (skinId: Id, key: string) => {
+    if (!doc || !selectedSlotId || animation) return;
+    const att = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
+    const polygon = att?.type === 'preserved' && ['clipping', 'boundingbox'].includes(att.spineType);
+    const path = att?.type === 'preserved' && att.spineType === 'path';
+    if (!polygon && !path && selectedMeshVertex === null) return;
+    try { commitDoc(path ? changePathTopology(doc, skinId, selectedSlotId, key, selectedMeshVertex ?? 1, 'delete')
+      : polygon ? changePolygonTopology(doc, skinId, selectedSlotId, key, selectedMeshVertex ?? 0, 'delete')
+      : deleteMeshVertex(doc, skinId, selectedSlotId, key, selectedMeshVertex!)); setSelectedMeshVertex(null); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const keySlotAttachment = (name: string | null) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      commitDoc(setSlotAttachmentKey(doc, animation.id, selectedSlotId, time, name));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteSlotKey = (time: number) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try { commitDoc(removeSlotAttachmentKey(doc, animation.id, selectedSlotId, time)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const moveSlotKey = (slotId: Id, fromTime: number, toTime: number) => {
+    if (!doc || !animation) return;
+    try {
+      commitDoc(moveSlotAttachmentKey(doc, animation.id, slotId, fromTime, toTime));
+      setPlayback(p => ({ ...p, time: toTime, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const importPngs = async () => {
+    if (!doc || !loaded) return;
+    try {
+      const paths = await window.bonework.imageDialog();
+      if (!paths.length) return;
+      const images = new Map(loaded.images);
+      let next = doc;
+      const boneId = selectedBoneId && doc.bones.some(b => b.id === selectedBoneId) ? selectedBoneId : doc.bones[0].id;
+      for (const path of paths) {
+        const base = basenamePath(path).replace(/\.png$/i, '');
+        let name = base, suffix = 2;
+        while (images.has(name) || next.slots.some(s => s.name === name)) name = `${base}${suffix++}`;
+        const image = decodePng(await rendererFs().readBytes(path));
+        next = selectedSlotId && next.slots.some(s => s.id === selectedSlotId) && skin
+          ? addRegionToSlot(next, skin.id, selectedSlotId, name, image.width, image.height)
+          : addImageSlot(next, boneId, name, image.width, image.height);
+        images.set(name, image);
+      }
+      commitDoc(next, images);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const replaceSkinImage = async () => {
+    if (!doc || !loaded || !skin || skin.id === doc.skins[0]?.id || !selectedSlotId) return;
+    const key = doc.slots.find(slot => slot.id === selectedSlotId)?.attachmentName;
+    if (!key) { setError('Choose a visible slot image before replacing it in this skin.'); return; }
+    try {
+      const paths = await window.bonework.imageDialog();
+      if (!paths.length) return;
+      const path = paths[0];
+      const base = basenamePath(path).replace(/\.png$/i, '');
+      let name = base, suffix = 2;
+      while (loaded.images.has(name)) name = `${base}${suffix++}`;
+      const image = decodePng(await rendererFs().readBytes(path));
+      const next = overrideSkinRegion(doc, skin.id, selectedSlotId, key, name, image.width, image.height);
+      const images = new Map(loaded.images);
+      images.set(name, image);
+      commitDoc(next, images);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
 
   const chooseAndOpen = useCallback(async () => {
     const path = await window.bonework.openDialog();
@@ -83,18 +1021,41 @@ export function App() {
 
   const togglePlay = useCallback(() => {
     if (!animation) return;
-    setPlayback(p => (!p.playing && !p.loop && p.time >= duration ? { ...p, time: 0, playing: true } : { ...p, playing: !p.playing }));
+    setPlayback(p => (!p.playing && !p.loop && p.time >= duration ? { ...p, time: 0, direction: 1, playing: true } : { ...p, direction: 1, playing: !p.playing }));
   }, [animation, duration]);
+  const playReverse = () => {
+    if (!animation) return;
+    setPlayback(p => ({ ...p, time: p.time <= 0 ? duration : p.time, direction: -1, playing: p.playing && p.direction === -1 ? false : true }));
+  };
+  const stop = () => setPlayback(p => ({ ...p, time: 0, playing: false }));
+  const changeFps = (fps: number) => {
+    if (!doc || ![60, 24, 25, 30].includes(fps) || fps === doc.fps) return;
+    const frame = Math.round(playback.time * doc.fps);
+    commitDoc({ ...doc, fps });
+    setPlayback(p => ({ ...p, time: frame / fps, playing: false }));
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (openingRef.current) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return; }
       if (isTextEntry(e.target as HTMLInputElement | null)) return;
-      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoEdit() : undoEdit(); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redoEdit(); return; }
+      if (e.code === 'Space' && doc) { e.preventDefault();
+        setSelectedBoneIds(doc.bones.map(b => b.id)); setSelectedBoneId(selectedBoneId ?? doc.bones[0]?.id ?? null);
+        setSelectedSlotId(null); setSelectedCurveKey(null); setSelectedColorCurveKey(null); }
+      else if (e.code === 'Enter') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'f' || e.key === 'F') setFitToken(t => t + 1);
+      else if ((e.key === 'b' || e.key === 'B') && doc && !animation) setTool('create');
+      else if ((e.key === 'v' || e.key === 'V') && doc) setTool('select');
+      else if ((e.key === 'r' || e.key === 'R') && doc) { setMeshEdit(false); setPathPaint(null); setTool('rotate'); }
+      else if ((e.key === 's' || e.key === 'S') && doc && !e.ctrlKey && !e.metaKey) { setMeshEdit(false); setPathPaint(null); setTool('scale'); }
+      else if ((e.key === 'k' || e.key === 'K') && animation && selectedBoneId) { e.preventDefault(); keyBone(tool === 'rotate' ? 'rotate' : tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' ? 'scale' : tool === 'shear' ? 'shear' : 'translate'); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay]);
+  }, [togglePlay, save, undo, redo, loaded, doc, animation, selectedBoneId, animatedLocal, playback.time, tool]);
 
   // Read-only hooks for end-to-end tests and diagnostics.
   const latest = useRef({ loaded, error, skin, animation, playback });
@@ -115,52 +1076,226 @@ export function App() {
   // A draw error belongs to what was shown; choosing something else clears it (and redraws, which may report again).
   const selectAnimation = (id: Id | null) => {
     setError(null);
+    setDraftDoc(null);
     setAnimId(id);
-    setPlayback(p => ({ ...p, time: 0 }));
+    setSelectedCurveKey(null);
+    setSelectedColorCurveKey(null);
+    setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+    setPlayback(p => ({ ...p, time: 0, playing: false }));
+    setFrameExportOpen(false);
+    if (id !== null) setTool('select');
   };
 
   return (
-    <div className="app">
+    <div className="app" aria-busy={opening}>
+      {opening && !skeletonChoice && <div role="status" className="document-loading">Opening project…</div>}
+      {skeletonChoice && <SpineSkeletonPicker skeletons={skeletonChoice.skeletons} onChoose={choice => {
+        skeletonChoice.resolve(choice); setSkeletonChoice(null);
+      }} />}
+      <div className="app-content" inert={opening}>
+      <div className="app-title-spacer" aria-hidden="true">Bonework</div>
       <header className="toolbar">
+        <div className="toolbar-main">
+        <div className="brand"><span className="brand-mark" aria-hidden="true">B</span><span>Bonework</span></div>
+        <div className="toolbar-group file-actions" aria-label="Project actions">
+        <button onClick={newProject}>New</button>
         <button onClick={() => void chooseAndOpen()}>Open…</button>
-        <span className="filename">{loaded?.name ?? ''}</span>
+        <button onClick={() => void save()} disabled={!doc}>Save</button>
+        <details className="toolbar-dropdown"><summary>Export ▾</summary><div className="dropdown-menu">
+          <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); void exportSpine(); }} disabled={!doc}>Spine JSON + atlas + images…</button>
+          {(['png', 'gif', 'mp4', 'mov'] as const).map(format => <button key={format} disabled={!animation}
+            onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFrameFormat(format); setFrameStart(0); setFrameEnd(Math.ceil(duration * doc!.fps));
+              setError(null); setFrameExportOpen(true); }}>
+            {format === 'png' ? 'PNG frames…' : `${format.toUpperCase()}…`}</button>)}
+        </div></details>
+        <button onClick={() => void importPngs()} disabled={!doc}>Add PNGs…</button>
+        <button onClick={undoEdit} disabled={!undo.length}>Undo</button>
+        <button onClick={redoEdit} disabled={!redo.length}>Redo</button>
+        <details className="toolbar-dropdown"><summary>Window ▾</summary><div className="dropdown-menu">
+          <label><input type="checkbox" checked={showTree} onChange={e => setShowTree(e.target.checked)} /> Tree</label>
+          <label><input type="checkbox" checked={showTransform} onChange={e => setShowTransform(e.target.checked)} /> Transform</label>
+          <label><input type="checkbox" checked={showDopesheet} onChange={e => { setShowDopesheet(e.target.checked); if (e.target.checked) setBottomTab('dopesheet'); else if (showGraph) setBottomTab('graph'); }} /> Dopesheet</label>
+          <label><input type="checkbox" checked={showGraph} onChange={e => { setShowGraph(e.target.checked); if (e.target.checked) setBottomTab('graph'); else if (showDopesheet) setBottomTab('dopesheet'); }} /> Graph</label>
+        </div></details>
+        </div>
+        <span className="filename" title={loaded?.path || loaded?.name || 'No project'}>{loaded?.name ?? 'No project'}{dirty ? ' *' : ''}</span>
+        </div>
         {doc && (
-          <>
+          <div className="toolbar-tools">
+            <div className="toolbar-view" aria-label="View options">
             <label>Skin{' '}
-              <select value={skin?.name ?? ''} onChange={e => { setError(null); setSkinName(e.target.value); }} aria-label="Skin">
+              <select value={skin?.name ?? ''} onChange={e => { const selected = doc.skins.find(s => s.name === e.target.value);
+                if (selected) selectSkin(selected.id); }} aria-label="Skin">
                 {doc.skins.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
               </select>
             </label>
-            <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
-            <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
-            <button onClick={() => setFitToken(t => t + 1)}>Fit</button>
-          </>
+            <button onClick={createSkinVariant}>+ Skin</button>
+            <details className="toolbar-dropdown"><summary>View ▾</summary><div className="dropdown-menu">
+              <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
+              <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
+              <label><input type="checkbox" checked={showImages} onChange={e => setShowImages(e.target.checked)} /> Images</label>
+              <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFitToken(t => t + 1); }}>Fit to content (F)</button>
+            </div></details>
+            </div>
+          </div>
         )}
       </header>
       <main className="workspace">
+        {doc && <nav className="tool-rail" aria-label="Bone tools">
+          {([['select', '↖', 'Translate (V)'], ['rotate', '⟳', 'Rotate (R)'], ['scale', '⤢', 'Scale (S)'],
+            ['shear', '▱', 'Shear'], ['create', '🦴', 'Create bone (B)']] as const).map(([id, icon, label]) =>
+            <button key={id} className={tool === id ? 'tool-active' : ''} title={label} aria-label={label}
+              disabled={id === 'create' && animation !== null} onClick={() => { setMeshEdit(false); setPathPaint(null); setTool(id); }}>{icon}</button>)}
+          <div className="tool-rail-divider" />
+          <button className={tool === 'scaleX' ? 'tool-active' : ''} title="Scale X" aria-label="Scale X" onClick={() => setTool('scaleX')}>X</button>
+          <button className={tool === 'scaleY' ? 'tool-active' : ''} title="Scale Y" aria-label="Scale Y" onClick={() => setTool('scaleY')}>Y</button>
+        </nav>}
         <section className="stage">
           {doc && skin ? (
             <ErrorBoundary resetKey={`${openCount}|${skin.id}|${animId ?? ''}`} onError={setError}>
               <Viewport
-                doc={doc} images={loaded!.images} skin={skin} animation={animation} time={playback.time}
-                showBones={showBones} showGrid={showGrid} fitToken={fitToken}
+                doc={renderDoc!} images={loaded!.images} skin={skin} animation={renderAnimation} time={playback.time}
+                showBones={showBones} showGrid={showGrid} showImages={showImages} axes={axes} fitToken={fitToken}
+                selectedBoneId={selectedBoneId} selectedBoneIds={selectedBoneIds} tool={tool} onSelectBone={selectBone} onToggleBone={toggleBoneSelection} onCreateBone={createBone}
+                onDragBone={dragBone} onPreviewBone={(id, x, y) => dragBone(id, x, y, true)} onCancelBonePreview={() => setGestureDoc(null)}
+                onRotateBone={rotateBone}
+                onScaleBone={scaleBone}
+                onShearBone={shearBone}
+                selectedSlotId={selectedSlotId} meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex}
+                onSelectMeshVertex={setSelectedMeshVertex} onDragMeshVertex={dragMeshVertex} onDragPathVertex={dragPathVertex}
+                pathPaint={!animation ? pathPaint : null} onPaintPath={paintPath}
                 onStats={s => { statsRef.current = s; }} onError={setError}
               />
             </ErrorBoundary>
-          ) : !error && <div className="empty">Open a Spine .json or a .bonework project</div>}
+          ) : !error && <div className="empty">Open a Spine .json, .spine or .bonework project</div>}
+          {doc && <div className="axes-switch" role="group" aria-label="Axes">
+            {([['local', '⌖', 'Local axes'], ['parent', '⊞', 'Parent axes'], ['world', '⊕', 'World axes']] as const).map(([id, icon, label]) =>
+              <button key={id} aria-label={label} title={label} className={axes === id ? 'active' : ''} onClick={() => setAxes(id)}>{icon}</button>)}
+          </div>}
+          {doc && <div className="stage-hud"><button className={`mode-switch ${animation ? 'animate' : ''}`}
+            aria-label="Switch Setup / Animate mode" title="Switch Setup / Animate mode" onClick={() => {
+              if (animation) selectAnimation(null);
+              else if (doc.animations.length) selectAnimation(doc.animations[0].id);
+              else createAnimation();
+            }}>{animation ? 'Animate ▾' : 'Setup ▾'}</button><span>{axes.toUpperCase()}</span>
+            <strong>{selectedSlotId ? doc.slots.find(slot => slot.id === selectedSlotId)?.name
+              : doc.bones.find(bone => bone.id === selectedBoneId)?.name ?? 'No selection'}</strong>
+            <span className="stage-hud-hint">{meshEdit ? 'Drag a point to edit it' : tool === 'create' ? 'Drag to create a bone' : tool === 'rotate' ? 'Drag around the bone to rotate'
+              : tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' ? 'Drag away from the bone to scale' : 'Drag a bone origin to move it'}</span>
+          </div>}
           {error && <div className="error" role="alert">{error}</div>}
+          {notice && !error && <div className="notice" role="status">{notice}</div>}
+          {frameExportOpen && animation && <div className="frame-export" role="dialog" aria-label={`Export ${frameFormat === 'png' ? 'PNG sequence' : frameFormat.toUpperCase()}`}>
+            <h2>Export {frameFormat === 'png' ? 'PNG sequence' : frameFormat.toUpperCase()}</h2>
+            <p>{frameFormat === 'mp4' ? 'Opaque video' : 'Transparent frames'} · {doc!.fps} fps · fixed crop across the range</p>
+            <div className="frame-export-fields">
+              <label>Width<input aria-label="Export width" type="number" min="1" max="2048" value={frameWidth}
+                onChange={e => setFrameWidth(Number(e.target.value))} disabled={frameExportBusy} /></label>
+              <label>Height<input aria-label="Export height" type="number" min="1" max="2048" value={frameHeight}
+                onChange={e => setFrameHeight(Number(e.target.value))} disabled={frameExportBusy} /></label>
+              <label>Start frame<input aria-label="Export start frame" type="number" min="0" value={frameStart}
+                onChange={e => setFrameStart(Number(e.target.value))} disabled={frameExportBusy} /></label>
+              <label>End frame<input aria-label="Export end frame" type="number" min="0" value={frameEnd}
+                onChange={e => setFrameEnd(Number(e.target.value))} disabled={frameExportBusy} /></label>
+            </div>
+            <div className="frame-export-actions"><button disabled={frameExportBusy} onClick={() => setFrameExportOpen(false)}>Cancel</button>
+              <button disabled={frameExportBusy} onClick={() => void exportFrames()}>Choose location and export</button></div>
+            {frameExportProgress && <p role="status">{frameExportProgress}</p>}
+          </div>}
         </section>
-        {doc && <Sidebar animations={doc.animations} selected={animId} onSelect={selectAnimation} warnings={loaded!.warnings} />}
+        {doc && skin && <div className="right-dock">
+          <nav className="panel-rail" aria-label="Right panels">
+            <button aria-label="Toggle Tree" title="Tree" className={showTree ? 'active' : ''} onClick={() => setShowTree(v => !v)}>☷</button>
+            <button aria-label="Toggle Transform" title="Transform" className={showTransform ? 'active' : ''} onClick={() => setShowTransform(v => !v)}>⤢</button>
+          </nav>
+          <Sidebar doc={gestureDoc ?? doc} skin={skin} animations={doc.animations} selected={animId} onSelect={selectAnimation} warnings={loaded!.warnings}
+          onSelectSkin={selectSkin} onRenameSkin={renameSelectedSkin} onDuplicateSkin={duplicateSelectedSkin} onDeleteSkin={deleteSelectedSkin}
+          onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameSlot={renameSelectedSlot} onDeleteSlot={deleteSelectedSlot}
+          onRenameAttachment={renameSlotAttachment} onDeleteAttachment={deleteSlotAttachment}
+          showTree={showTree} showTransform={showTransform} selectedBoneIds={selectedBoneIds} onToggleBone={toggleBoneSelection} autoKey={autoKey}
+          selectedBoneId={selectedBoneId} onSelectBone={selectBone} onChangeBone={editBone} onReparentBone={changeBoneParent}
+          selectedSlotId={selectedSlotId} onSelectSlot={selectSlot} onChangeSlotSetup={editSlotSetup} onChangeRegion={editRegion}
+          activeAttachmentKey={activeAttachmentKey} onKeySlotAttachment={keySlotAttachment} onDeleteSlotKey={deleteSlotKey}
+          activeSlotColor={activeSlotColor} onChangeSlotColor={changeSlotColor} onKeySlotColor={keySlotColor} onDeleteSlotColorKey={deleteColorKey}
+          drawOrder={currentDrawOrder} onMoveSlotOrder={moveSlotOrder} onKeyDrawOrder={keyDrawOrder} onDeleteDrawOrderKey={deleteOrderKey}
+          onReplaceSkinImage={() => void replaceSkinImage()}
+          meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex} onSelectMeshVertex={setSelectedMeshVertex} onToggleMeshEdit={() => { setTool('select'); setMeshEdit(v => !v); setPathPaint(null); setSelectedMeshVertex(null); setPlayback(p => ({ ...p, playing: false })); }}
+          pathPaint={pathPaint} onPathPaintChange={options => { setPathPaint(options); if (options) setMeshEdit(false); }}
+          onConvertMesh={convertMesh} onMoveMeshVertex={editMeshVertex} onMovePathVertex={editPathVertex} onInsertMeshVertex={insertVertex} onDeleteMeshVertex={deleteVertex}
+          onAddIk={addIk} onChangeIk={changeIk} onRemoveIk={removeIk} onKeyIk={keyIk} onDeleteIkKey={deleteIkKey}
+          onKeyDeform={keyDeform} onEditDeformVertex={editDeformVertex} onDeleteDeformKey={deleteDeformKey}
+          onAddEvent={addEventDef} onChangeEvent={changeEventDef} onRemoveEvent={removeEventDef}
+          onKeyEvent={keyEvent} onDeleteEventKey={deleteEventKey}
+          onCreateLinkedMesh={createLinkedMesh}
+          onBindMesh={bindMesh} onAddInfluence={addInfluence} onChangeInfluence={changeInfluence} onRemoveInfluence={removeInfluence}
+          onAddTransform={addTransform} onChangeTransform={changeTransform} onRemoveTransform={removeTransform}
+          onKeyTransform={keyTransform} onDeleteTransformKey={deleteTransformKey}
+          onAddPolygon={createPolygon} onChangePolygonEnd={changePolygonEnd}
+          onAddPathSlot={createPathSlot} onAddPath={addPath} onChangePath={changePath} onRemovePath={removePath}
+          onKeyPath={keyPath} onDeletePathKey={deletePathKey}
+          selectedCurveKey={selectedCurveKey} onChangeCurve={changeCurve}
+          selectedColorCurveKey={selectedColorCurveKey} onChangeColorCurve={changeColorCurve}
+          animatedLocal={animatedLocal} time={playback.time} onCreateAnimation={createAnimation}
+          onRenameAnimation={renameSelectedAnimation} onDuplicateAnimation={duplicateSelectedAnimation}
+          onDeleteAnimation={deleteSelectedAnimation}
+          onChangeSkinMembership={commitDoc}
+          onKeyBone={keyBone} onPreviewBone={previewBone} onDeleteBoneKey={deleteBoneKey}
+          onSeekKey={time => setPlayback(p => ({ ...p, time, playing: false }))} />
+        </div>}
       </main>
+      {doc && (showDopesheet || showGraph) && <section className={`bottom-dock ${timelineCollapsed ? 'collapsed' : ''}`} aria-label="Animation editors" style={{ flexBasis: timelineCollapsed ? 32 : dockHeight }}>
+        <div className="timeline-resize" role="separator" aria-label="Resize animation editors" aria-orientation="horizontal"
+          aria-valuenow={dockHeight} aria-valuemin={240} aria-valuemax={Math.max(240, window.innerHeight - 220)} tabIndex={0}
+          onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault();
+            setDockHeight(h => Math.max(240, Math.min(window.innerHeight - 220, h + (e.key === 'ArrowUp' ? 20 : -20)))); } }}
+          onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); dockResize.current = { y: e.clientY, height: dockHeight }; }}
+          onPointerMove={e => { const start = dockResize.current; if (start) setDockHeight(Math.max(240, Math.min(window.innerHeight - 220, start.height + start.y - e.clientY))); }}
+          onPointerUp={e => { dockResize.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
+          onPointerCancel={() => { dockResize.current = null; }} />
+        <button className="timeline-fold" aria-label={timelineCollapsed ? 'Expand animation editors' : 'Collapse animation editors'}
+          aria-expanded={!timelineCollapsed} title={timelineCollapsed ? 'Expand Dopesheet / Graph' : 'Collapse Dopesheet / Graph'}
+          onClick={() => setTimelineCollapsed(value => !value)}>{timelineCollapsed ? '▴' : '▾'}</button>
+        <div className="selecting-panel"><span>Selecting</span>{selectedBoneIds.length ? selectedBoneIds.map(id =>
+          <span className="selection-chip" key={id}>{doc.bones.find(b => b.id === id)?.name ?? id}</span>) : <em>No bones selected</em>}</div>
+        <div className="bottom-tabs" role="tablist" aria-label="Animation editors">
+          {showDopesheet && <button role="tab" disabled={!animation} aria-selected={bottomTab === 'dopesheet' || !showGraph} className={bottomTab === 'dopesheet' || !showGraph ? 'active' : ''} onClick={() => setBottomTab('dopesheet')}>Dopesheet</button>}
+          {showGraph && <button role="tab" disabled={!animation} aria-selected={bottomTab === 'graph' || !showDopesheet} className={bottomTab === 'graph' || !showDopesheet ? 'active' : ''} onClick={() => setBottomTab('graph')}>Graph</button>}
+          <span className="bottom-tabs-spacer" />
+          {draftDoc && <span className="manual-pose-notice">Unkeyed pose · press K</span>}
+          <button aria-label="Key selected bone" title="Key selected transform (K)" disabled={!animation || !selectedBoneId}
+            onClick={() => keyBone(tool === 'rotate' ? 'rotate' : tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' ? 'scale' : tool === 'shear' ? 'shear' : 'translate')}>◆ Key</button>
+          <label title="Key changes made with viewport tools and transform fields"><input type="checkbox" checked={autoKey} onChange={e => setAutoKey(e.target.checked)} /> Auto Key</label>
+        </div>
+        {!animation ? <div className="timeline-setup-hint">Switch to Animate mode to edit keys.</div>
+        : (bottomTab === 'dopesheet' || !showGraph) && showDopesheet ? <Dopesheet doc={doc} animation={animation} selectedBoneId={selectedBoneId} selectedSlotId={selectedSlotId}
+        time={playback.time} onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))}
+        onSelectBone={selectBone} onMoveKey={moveBoneKey} onSelectKey={(boneId, channel, time) => {
+          setSelectedColorCurveKey(null); setSelectedCurveKey({ boneId, channel, time }); }}
+        selectedCurveKey={selectedCurveKey} onSelectSlot={selectSlot} onMoveSlotKey={moveSlotKey}
+        onMoveSlotColorKey={moveColorKey} onMoveDrawOrderKey={moveOrderKey}
+        selectedColorCurveKey={selectedColorCurveKey}
+        onSelectSlotColorKey={(slotId, time) => { selectSlot(slotId); setSelectedColorCurveKey({ slotId, time }); }} />
+        : <GraphPanel key={`${openCount}-${animation.id}`} tracks={allGraphTracks} canPaste={!!graphClipboard}
+          pasteMode={graphPasteMode} onPasteMode={setGraphPasteMode}
+          deformVertexCount={graphDeformVertexCount(doc, skin!, selectedSlotId, activeAttachmentKey)}
+          deformVertex={graphVertex} onDeformVertex={setGraphVertex} fps={doc.fps} time={playback.time}
+          onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))} onChange={changeGraphKey} onCurve={changeGraphCurve} onEditKeys={editGraphKeys}
+          onCopyKeys={copySelectedGraphKeys} onDeleteKeys={deleteSelectedGraphKeys} onPasteKeys={pasteSelectedGraphKeys}
+          onPreviewCurve={edit => { if (edit) changeGraphCurve(edit.track, edit.time, edit.curve, true); else setGestureDoc(null); }}
+          onPreviewKeys={changes => { if (changes) editGraphKeys(changes, true); else setGestureDoc(null); }} />}
+      </section>}
       {doc && (
         <PlaybackBar
           playback={playback} duration={duration} fps={doc.fps} enabled={animation !== null}
           onToggle={togglePlay}
+          onReverse={playReverse} onStop={stop}
           onLoop={loop => setPlayback(p => ({ ...p, loop }))}
           onSpeed={speed => setPlayback(p => ({ ...p, speed }))}
-          onSeek={time => setPlayback(p => seek(p, time, duration))}
+          onFrame={frame => setPlayback(p => ({ ...p, time: Math.max(0, Math.round(frame)) / doc.fps, playing: false }))}
+          onFps={changeFps}
         />
       )}
+      </div>
     </div>
   );
 }

@@ -14,7 +14,7 @@ test('opens from argv in a Vietnamese folder, plays, switches animation', async 
   await expect(page).toHaveTitle('hero — Bonework');
   expect(await state(page)).toMatchObject({ skin: 'default', animation: null, error: null, warnings: [] });
   await page.getByRole('listitem').filter({ hasText: 'move' }).click();
-  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
   await page.waitForTimeout(400);
   const s = await state(page);
   expect(s.animation).toBe('move'); expect(s.playing).toBe(true); expect(s.time).toBeGreaterThan(0.1);
@@ -49,7 +49,7 @@ test('opening a second file resets playback and skin', async () => {
   const json = writeHeroFixture(dir);
   const { app, page } = await launchApp([json]);
   await page.getByRole('listitem').filter({ hasText: 'move' }).click();
-  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
   await page.waitForTimeout(200);
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('app:open-file', p), posix(json));
   await expect.poll(async () => (await state(page)).animation).toBeNull();
@@ -73,18 +73,19 @@ test('an animation that cannot be posed shows an error instead of blanking the a
   await app.close();
 });
 
-test('Space plays even after clicking Loop or the scrubber, and does not also toggle them', async () => {
+test('Enter plays even after clicking Loop or focusing Stop, and does not activate them', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bonework-'));
   const { app, page } = await launchApp([writeHeroFixture(dir)]);
   await page.getByRole('listitem').filter({ hasText: 'move' }).click();
   const loop = page.getByRole('checkbox', { name: 'Loop' });
   await loop.click();
+  await loop.click();
   const looping = await loop.isChecked();
-  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).playing).toBe(true);
   expect(await loop.isChecked()).toBe(looping);
-  await page.getByRole('slider').focus();
-  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: 'Stop' }).focus();
+  await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).playing).toBe(false);
   await app.close();
 });

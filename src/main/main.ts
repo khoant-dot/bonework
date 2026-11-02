@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { createNodeFs } from '../cli/node-fs';
@@ -8,6 +9,9 @@ import { fileFromArgv } from './argv';
 import { registerFsHandlers } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAppUrl } from './navigation';
+import { importSpineProject } from './spine-import';
+import { MediaExportJobs } from './media-export';
+import type { MediaFormat } from '../shared/api';
 
 let mainWindow: BrowserWindow | null = null;
 let windowReady = false;
@@ -27,10 +31,80 @@ function sendOpenFile(path: string): void {
 async function chooseFile(): Promise<string | null> {
   const options = {
     properties: ['openFile' as const],
-    filters: [{ name: 'Spine JSON or Bonework project', extensions: ['json', 'bonework'] }],
+    filters: [{ name: 'Spine or Bonework project', extensions: ['json', 'spine', 'bonework'] }],
   };
   const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
   return result.canceled || result.filePaths.length === 0 ? null : toPosix(result.filePaths[0]);
+}
+
+async function importNativeSpine(projectPath: string) {
+  const configPath = join(app.getPath('userData'), 'spine-cli.json');
+  const environmentExecutable = process.env['SPINE_EXE'];
+  let executable = environmentExecutable;
+  if (!executable) {
+    try {
+      const config: unknown = JSON.parse(await readFile(configPath, 'utf8'));
+      if (config && typeof config === 'object' && 'executable' in config && typeof config.executable === 'string') executable = config.executable;
+    } catch { /* An absent or malformed setting opens the picker below. */ }
+  }
+  if (executable) {
+    try { if (!(await stat(executable)).isFile()) executable = undefined; }
+    catch { executable = undefined; }
+  }
+  if (!executable) {
+    const options = {
+      title: 'Select installed Spine.com to import .spine projects',
+      buttonLabel: 'Use Spine',
+      properties: ['openFile' as const],
+      filters: process.platform === 'win32' ? [{ name: 'Spine command-line executable', extensions: ['com'] }] : undefined,
+    };
+    const choice = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    executable = choice.filePaths[0];
+  }
+  try {
+    const result = await importSpineProject(executable, projectPath);
+    if (!environmentExecutable) {
+      await mkdir(app.getPath('userData'), { recursive: true });
+      await writeFile(configPath, JSON.stringify({ executable }), 'utf8');
+    }
+    return result;
+  } catch (error) {
+    // A failed saved choice must not trap the user into retrying the same installation.
+    if (!environmentExecutable) await rm(configPath, { force: true });
+    throw error;
+  }
+}
+
+async function chooseSavePath(defaultPath?: string): Promise<string | null> {
+  const options = { defaultPath, filters: [{ name: 'Bonework project', extensions: ['bonework'] }] };
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  return result.canceled || !result.filePath ? null : toPosix(result.filePath);
+}
+
+async function chooseImages(): Promise<string[]> {
+  const options = { properties: ['openFile' as const, 'multiSelections' as const], filters: [{ name: 'PNG images', extensions: ['png'] }] };
+  const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  return result.canceled ? [] : result.filePaths.map(toPosix);
+}
+
+async function chooseExportPath(defaultPath?: string): Promise<string | null> {
+  const options = { defaultPath, filters: [{ name: 'Spine skeleton JSON', extensions: ['json'] }] };
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  return result.canceled || !result.filePath ? null : toPosix(result.filePath);
+}
+
+async function chooseFramesPath(defaultPath?: string): Promise<string | null> {
+  const options = { defaultPath, filters: [{ name: 'PNG sequence prefix', extensions: ['png'] }] };
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  return result.canceled || !result.filePath ? null : toPosix(result.filePath);
+}
+
+async function chooseMediaPath(format: MediaFormat, defaultPath?: string): Promise<string | null> {
+  if (!['gif', 'mp4', 'mov'].includes(format)) throw new Error('Unsupported media format.');
+  const options = { defaultPath, filters: [{ name: `${format.toUpperCase()} animation`, extensions: [format] }] };
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  return result.canceled || !result.filePath ? null : toPosix(result.filePath);
 }
 
 function createWindow(): BrowserWindow {
@@ -74,13 +148,50 @@ app.on('open-file', (event, path) => {
 });
 
 void app.whenReady().then(() => {
+  const mediaJobs = new MediaExportJobs(app.isPackaged ? join(process.resourcesPath, 'ffmpeg.exe')
+    : join(import.meta.dirname, '../../node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'));
   registerFsHandlers(ipcMain, createNodeFs(), event => isAppUrl(event.senderFrame?.url ?? '', appBase));
   ipcMain.handle(CHANNELS.openDialog, () => chooseFile());
-  Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate(process.platform, {
+  ipcMain.handle(CHANNELS.importSpineProject, (event, projectPath: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked Spine import from an untrusted page.');
+    if (typeof projectPath !== 'string' || !/\.spine$/i.test(projectPath)) throw new Error('Choose a .spine project.');
+    return importNativeSpine(resolve(projectPath));
+  });
+  ipcMain.handle(CHANNELS.saveDialog, (event, defaultPath?: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked save dialog from an untrusted page.');
+    return chooseSavePath(defaultPath);
+  });
+  ipcMain.handle(CHANNELS.imageDialog, event => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked image dialog from an untrusted page.');
+    return chooseImages();
+  });
+  ipcMain.handle(CHANNELS.exportDialog, (event, defaultPath?: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked export dialog from an untrusted page.');
+    return chooseExportPath(defaultPath);
+  });
+  ipcMain.handle(CHANNELS.framesDialog, (event, defaultPath?: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked frame export dialog from an untrusted page.');
+    return chooseFramesPath(defaultPath);
+  });
+  ipcMain.handle(CHANNELS.mediaDialog, async (event, format: MediaFormat, defaultPath?: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked media dialog from an untrusted page.');
+    const path = await chooseMediaPath(format, defaultPath);
+    return path ? mediaJobs.create(format, path) : null;
+  });
+  ipcMain.handle(CHANNELS.encodeMedia, (event, id: string, startFrame: number, fps: number) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked media export from an untrusted page.');
+    return mediaJobs.encode(id, startFrame, fps);
+  });
+  ipcMain.handle(CHANNELS.cancelMedia, (event, id: string) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked media export from an untrusted page.');
+    return mediaJobs.cancel(id);
+  });
+  if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate(process.platform, {
     open: () => {
       void chooseFile().then(path => { if (path) sendOpenFile(path); });
     },
   })));
+  else Menu.setApplicationMenu(null);
   mainWindow = createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();

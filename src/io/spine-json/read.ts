@@ -103,7 +103,7 @@ function readBones(raw: unknown[], warnings: string[]): { list: Bone[]; byName: 
     const mode = optString(o, 'transform', path) ?? bone.transformMode;
     if (!isTransformMode(mode)) fail(`Invalid transform mode '${mode}' at ${path}.transform`);
     bone.transformMode = mode;
-    if (mode !== 'normal') warnings.push(`Bone '${name}' uses transform mode '${mode}'; it is shown as 'normal' but kept on export.`);
+    if (mode !== 'normal') warnings.push(`Bone '${name}' uses transform mode '${mode}'; constraint interactions may not preview exactly.`);
     bone.skinRequired = optBoolean(o, 'skin', path);
     bone.color = optColor(o, 'color', path) ?? bone.color;
     list.push(bone);
@@ -162,7 +162,7 @@ function readSkins(raw: unknown, names: SkeletonNames, boneIds: readonly Id[], w
       const rest = Object.entries(o).filter(([key]) => key !== 'name' && key !== 'attachments');   // bones, ik, transform, path
       if (rest.length > 0) {
         skin.preserved = Object.fromEntries(rest);
-        warnings.push(`Skin '${skin.name}' bones/constraints ${ARE_KEPT}`);
+        warnings.push(`Skin '${skin.name}' bones/constraints are preserved; skin-dependent constraints preview where supported.`);
       }
       skins.push(skin);
     });
@@ -208,7 +208,13 @@ function readAttachment(
     case 'region': return readRegion(key, o, path);
     case 'mesh': return readMesh(key, o, path, boneIds);
     default:
-      warnings.push(`Attachment '${key}' (${type}) in slot '${slotName}' is kept on export but cannot be edited in this version.`);
+      warnings.push(type === 'linkedmesh'
+        ? `Attachment '${key}' (linkedmesh) in slot '${slotName}' is preserved and rendered when its source mesh is available.`
+        : type === 'path'
+          ? `Attachment '${key}' (path) in slot '${slotName}' is preserved; compatible path points can be edited in setup.`
+        : type === 'clipping' || type === 'boundingbox'
+          ? `Attachment '${key}' (${type}) in slot '${slotName}' is preserved; unweighted polygon points can be edited in setup.`
+        : `Attachment '${key}' (${type}) in slot '${slotName}' is kept on export but cannot be edited in this version.`);
       return { type: 'preserved', spineType: type, raw: o };
   }
 }
@@ -256,7 +262,9 @@ function readExtras(root: JsonObject, warnings: string[]): PreservedData {
     const list = asArray(raw, key);
     if (list.length > 0) {
       extras[key] = list;
-      warnings.push(`${label} ${ARE_KEPT}`);
+      warnings.push(key === 'ik'
+        ? 'IK constraints are preserved; supported one/two bone IK can be previewed and edited.'
+        : `${label} are preserved; supported constraints can be previewed and edited.`);
     }
   }
   const events = field(root, 'events');
@@ -264,7 +272,7 @@ function readExtras(root: JsonObject, warnings: string[]): PreservedData {
     const byName = asObject(events, 'events');
     if (Object.keys(byName).length > 0) {
       extras.events = byName;
-      warnings.push(`Events ${ARE_KEPT}`);
+      warnings.push('Events are preserved and can be edited in the Events panel.');
     }
   }
   return extras;

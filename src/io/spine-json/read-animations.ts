@@ -36,7 +36,15 @@ function readAnimation(name: string, def: JsonObject, names: SkeletonNames, warn
       case 'drawOrder': anim.drawOrder = readDrawOrder(name, value, `${path}.drawOrder`, names, warnings); break;
       default:
         preserved.push([section, value]);
-        warnings.push(`Animation '${name}': ${section} timelines are kept on export but cannot be edited in this version.`);
+        warnings.push(section === 'deform'
+          ? `Animation '${name}': deform timelines are preserved; mesh deformation previews and unweighted vertex keys can be edited.`
+          : section === 'ik'
+            ? `Animation '${name}': IK timelines are preserved; supported IK mix and bend keys can be edited.`
+            : section === 'events'
+              ? `Animation '${name}': event timelines are preserved and can be edited.`
+              : section === 'transform' || section === 'path'
+                ? `Animation '${name}': ${section} timelines are preserved; supported constraint keys can be edited.`
+            : `Animation '${name}': ${section} timelines are kept on export but cannot be edited in this version.`);
     }
   }
   anim.preserved = Object.fromEntries(preserved);

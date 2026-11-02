@@ -25,7 +25,7 @@ test('reads a 3.8 skeleton', () => {
   expect(findAttachment(doc, def, doc.slots[1].id, 'box')).toMatchObject({ type: 'preserved', spineType: 'boundingbox' });
   expect(red.preserved).toEqual({ bones: ['constructor'] });
   expect(doc.extras.ik).toHaveLength(1); expect(doc.extras.events).toEqual({ hit: { int: 1 } });
-  for (const w of ['noScale', 'IK constraints', 'Events', "'box' (boundingbox)", "Skin 'red'", 'deform timelines', 'events timelines'])
+  for (const w of ['noScale', 'IK constraints', 'Events', "'box' (boundingbox)", "Skin 'red'", 'deform timelines', 'event timelines'])
     expect(warnings.some(x => x.includes(w)), w).toBe(true);
 });
 test('reads 3.8 keys with defaults and curves', () => {
@@ -88,14 +88,14 @@ const withMesh = (mesh: Record<string, unknown>) => file({
 
 test('the 3.8 fixture produces exactly the documented warnings', () => {
   expect([...readSpineJson(fx('mini-38.json')).warnings].sort()).toEqual([
-    "Animation 'idle': deform timelines are kept on export but cannot be edited in this version.",
-    "Animation 'idle': events timelines are kept on export but cannot be edited in this version.",
+    "Animation 'idle': deform timelines are preserved; mesh deformation previews and unweighted vertex keys can be edited.",
+    "Animation 'idle': event timelines are preserved and can be edited.",
     "Animation 'idle': twoColor timelines on slot 'arm' are kept on export but cannot be edited in this version.",
-    "Attachment 'box' (boundingbox) in slot 'arm' is kept on export but cannot be edited in this version.",
-    "Bone 'arm' uses transform mode 'noScale'; it is shown as 'normal' but kept on export.",
-    'Events are kept on export but cannot be edited in this version.',
-    'IK constraints are kept on export but cannot be edited in this version.',
-    "Skin 'red' bones/constraints are kept on export but cannot be edited in this version.",
+    "Attachment 'box' (boundingbox) in slot 'arm' is preserved; unweighted polygon points can be edited in setup.",
+    "Bone 'arm' uses transform mode 'noScale'; constraint interactions may not preview exactly.",
+    'Events are preserved and can be edited in the Events panel.',
+    'IK constraints are preserved; supported one/two bone IK can be previewed and edited.',
+    "Skin 'red' bones/constraints are preserved; skin-dependent constraints preview where supported.",
   ].sort());
   expect(readSpineJson(fx('mini-36.json')).warnings).toEqual([]);
 });
@@ -260,19 +260,19 @@ test('preserved attachments and skin sections warn once each', () => {
   expect(doc.skins[0].preserved).toEqual({ ik: ['x'], transform: ['y'], path: ['z'] });
   expect(doc.skins[0].entries.map(e => [e.key, e.attachment.type === 'preserved' && e.attachment.spineType])).toEqual([['clip', 'clipping'], ['lm', 'linkedmesh']]);
   expect([...warnings].sort()).toEqual([
-    "Attachment 'clip' (clipping) in slot 's' is kept on export but cannot be edited in this version.",
-    "Attachment 'lm' (linkedmesh) in slot 's' is kept on export but cannot be edited in this version.",
-    "Skin 'default' bones/constraints are kept on export but cannot be edited in this version.",
+    "Attachment 'clip' (clipping) in slot 's' is preserved; unweighted polygon points can be edited in setup.",
+    "Attachment 'lm' (linkedmesh) in slot 's' is preserved and rendered when its source mesh is available.",
+    "Skin 'default' bones/constraints are preserved; skin-dependent constraints preview where supported.",
   ]);
 });
 test('root-level sections are preserved with one warning each; empty ones are dropped', () => {
   const { doc, warnings } = readSpineJson(file({ ik: [{ name: 'i' }], transform: [{ name: 't' }], path: [{ name: 'p' }], events: { e: {} } }));
   expect(doc.extras).toEqual({ ik: [{ name: 'i' }], transform: [{ name: 't' }], path: [{ name: 'p' }], events: { e: {} } });
   expect(warnings).toEqual([
-    'IK constraints are kept on export but cannot be edited in this version.',
-    'Transform constraints are kept on export but cannot be edited in this version.',
-    'Path constraints are kept on export but cannot be edited in this version.',
-    'Events are kept on export but cannot be edited in this version.']);
+    'IK constraints are preserved; supported one/two bone IK can be previewed and edited.',
+    'Transform constraints are preserved; supported constraints can be previewed and edited.',
+    'Path constraints are preserved; supported constraints can be previewed and edited.',
+    'Events are preserved and can be edited in the Events panel.']);
   const empty = readSpineJson(file({ ik: [], transform: [], path: [], events: {} }));
   expect(empty.doc.extras).toEqual({}); expect(empty.warnings).toEqual([]);
   expect(thrown(file({ ik: {} }))).toMatchObject({ message: 'Expected an array at ik' });

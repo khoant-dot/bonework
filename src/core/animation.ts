@@ -1,8 +1,12 @@
 import { lerpColor, type RGBA } from './color';
 import { curvePercent } from './curve';
 import { getIndex, type DocIndex } from './lookup';
+import { applyIkConstraint, ikConstraints } from './ik';
+import { applyTransformConstraint, transformConstraints } from './transform-constraint';
+import { applyPathConstraint, pathConstraints } from './path-constraint';
 import { wrapDeg } from './math';
-import type { Animation, Bone, BoneTimelines, ColorKey, Curve, DrawOrderKey, RotateKey, SkeletonDoc, SlotTimelines, Vec2Key } from './model';
+import { isSlotActive } from './skin-activation';
+import type { Animation, Bone, BoneTimelines, ColorKey, Curve, DrawOrderKey, RotateKey, SkeletonDoc, Skin, SlotTimelines, Vec2Key } from './model';
 import { createSetupPose, updateWorldTransforms, type LocalTransform, type Pose, type SlotState } from './pose';
 
 // Keys are sorted by time (the reader guarantees it). The key on the left of `time` is the last key with
@@ -96,11 +100,11 @@ export function applyAnimation(doc: SkeletonDoc, pose: Pose, anim: Animation, ti
   const ix = getIndex(doc);
   for (const [boneId, tl] of Object.entries(anim.bones)) {
     const i = ix.boneIndex.get(boneId);
-    if (i !== undefined) applyBone(doc.bones[i], pose.locals[i], tl, time);
+    if (i !== undefined && pose.activeBones[i]) applyBone(doc.bones[i], pose.locals[i], tl, time);
   }
   for (const [slotId, tl] of Object.entries(anim.slots)) {
     const i = ix.slotIndex.get(slotId);
-    if (i !== undefined) applySlot(pose.slots[i], tl, time);
+    if (i !== undefined && isSlotActive(doc, pose, i)) applySlot(pose.slots[i], tl, time);
   }
   if (anim.drawOrder) applyDrawOrder(ix, pose, anim.drawOrder, time);
 }
@@ -154,9 +158,16 @@ export function animationDuration(anim: Animation): number {
 }
 
 /** A new pose: the setup pose, `anim` applied at `time` when there is one, then world transforms. The doc is not modified. */
-export function poseAt(doc: SkeletonDoc, anim: Animation | null, time: number): Pose {
-  const pose = createSetupPose(doc);
-  if (anim !== null) applyAnimation(doc, pose, anim, time);
+export function poseAt(doc: SkeletonDoc, anim: Animation | null, time: number, skin: Skin | null = null): Pose {
+  const activeSkin = skin ?? doc.skins[0] ?? null;
+  const pose = createSetupPose(doc, activeSkin);
+  if (anim !== null) { applyAnimation(doc, pose, anim, time); pose.deformContext = { animation: anim, time }; }
   updateWorldTransforms(doc, pose);
+  const constraints = [
+    ...ikConstraints(doc).map(info => ({ order: info.order, apply: () => applyIkConstraint(doc, pose, anim, time, info, activeSkin) })),
+    ...transformConstraints(doc).map(info => ({ order: info.order, apply: () => applyTransformConstraint(doc, pose, anim, time, info, activeSkin) })),
+    ...pathConstraints(doc).map(info => ({ order: info.order, apply: () => { if (activeSkin) applyPathConstraint(doc, pose, anim, time, info, activeSkin); } })),
+  ];
+  constraints.sort((a, b) => a.order - b.order).forEach(c => c.apply());
   return pose;
 }

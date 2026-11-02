@@ -4,7 +4,7 @@ import { frameOf, initialPlayback, seek, SPEEDS, tick } from '../../src/ui/playb
 const playing = { ...initialPlayback(), playing: true };
 
 test('initial state and speeds', () => {
-  expect(initialPlayback()).toEqual({ time: 0, playing: false, loop: true, speed: 1 });
+  expect(initialPlayback()).toEqual({ time: 0, playing: false, loop: true, speed: 1, direction: 1 });
   expect(SPEEDS).toEqual([0.25, 0.5, 1, 1.5, 2]);
 });
 
@@ -17,6 +17,12 @@ test('tick stops at the end without loop, ignores paused, handles empty animatio
   expect(tick({ ...playing, loop: false, time: 1.9 }, 0.2, 2)).toMatchObject({ time: 2, playing: false });
   expect(tick({ ...initialPlayback(), time: 0.3 }, 1, 2).time).toBe(0.3);
   expect(tick({ ...playing, time: 0.3 }, 1, 0).time).toBe(0);
+});
+
+test('reverse playback wraps or stops at frame zero', () => {
+  expect(tick({ ...playing, direction: -1, time: 0.1 }, 0.2, 2).time).toBeCloseTo(1.9, 9);
+  expect(tick({ ...playing, direction: -1, loop: false, time: 0.1 }, 0.2, 2))
+    .toMatchObject({ time: 0, playing: false });
 });
 
 test('seek clamps; frameOf rounds', () => {

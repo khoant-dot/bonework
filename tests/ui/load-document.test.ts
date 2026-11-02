@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { createProject, saveProject } from '../../src/io/project';
 import { writeSpineJson } from '../../src/io/spine-json/write';
-import { loadDocument } from '../../src/ui/load-document';
+import { loadDocument, loadImportedSpine } from '../../src/ui/load-document';
 import { heroDoc, heroImages } from '../helpers/hero';
 import { MemoryFs } from '../helpers/memory-fs';
 
@@ -15,6 +15,18 @@ test('opens a Spine json with decoded images', async () => {
   expect(d.name).toBe('hero'); expect(d.path).toBe('/p/hero.json');
   expect([...d.images.keys()].sort()).toEqual(['a', 'b']);
   expect(d.images.get('b')).toMatchObject({ width: 4, height: 4 }); expect(d.warnings).toEqual([]);
+});
+
+test('native import uses exported text, keeps source path, and reads adjacent images without writing JSON', async () => {
+  const fs = withImages();
+  const before = fs.text('/p/hero.json');
+  const d = await loadImportedSpine(fs, '/p/original.SPINE', { name: 'hero', json: writeSpineJson(heroDoc()) });
+  expect(d.path).toBe('/p/original.SPINE');
+  expect(d.name).toBe('hero');
+  expect(d.images.size).toBe(2);
+  expect(d.warnings).toEqual([]);
+  expect(fs.text('/p/hero.json')).toBe(before);
+  expect(fs.has('/p/original.SPINE')).toBe(false);
 });
 
 test('opens a .bonework project', async () => {

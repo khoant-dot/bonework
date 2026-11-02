@@ -12,6 +12,19 @@ const file = (name: string): DirEntry => ({ name, isDirectory: () => false, isFi
 const folder = (name: string): DirEntry => ({ name, isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false });
 const failure = (code: string) => Object.assign(new Error(`${code}: simulated`), { code });
 
+test('rename retries temporary file locks but surfaces persistent and unrelated failures', async () => {
+  let attempts = 0; const delays: number[] = [];
+  const fs = createNodeFs({ rename: async () => { if (++attempts < 3) throw failure('EPERM'); },
+    retryDelay: async ms => { delays.push(ms); } });
+  await fs.rename('from', 'to');
+  expect(attempts).toBe(3); expect(delays).toEqual([30, 60]);
+  let failures = 0;
+  const locked = createNodeFs({ rename: async () => { failures++; throw failure('EBUSY'); }, retryDelay: async () => {} });
+  await expect(locked.rename('from', 'to')).rejects.toThrow('EBUSY'); expect(failures).toBe(6);
+  const missing = createNodeFs({ rename: async () => { throw failure('ENOENT'); }, retryDelay: async () => { throw new Error('should not retry'); } });
+  await expect(missing.rename('from', 'to')).rejects.toThrow('ENOENT');
+});
+
 /** A disk of `tree` (path -> entries or an error code), which records what was asked of it. */
 function fakeDisk(tree: Record<string, DirEntry[] | string>) {
   const asked: string[] = [];

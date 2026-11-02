@@ -11,13 +11,42 @@ export type FsMethod = (typeof FS_METHODS)[number];
 export const CHANNELS = {
   fs: (m: FsMethod) => `fs:${m}`,
   openDialog: 'dialog:open',
+  importSpineProject: 'spine:import-project',
+  saveDialog: 'dialog:save',
+  imageDialog: 'dialog:images',
+  exportDialog: 'dialog:export',
+  framesDialog: 'dialog:frames',
+  mediaDialog: 'dialog:media',
+  encodeMedia: 'media:encode',
+  cancelMedia: 'media:cancel',
   openFile: 'app:open-file',
 } as const;
+
+/** Private JSON export from a user's Spine installation, with an absolute image directory. */
+export interface ImportedSpineSkeleton {
+  name: string; json: string; boneCount: number; animationCount: number;
+}
+export interface ImportedSpineProject { skeletons: ImportedSpineSkeleton[] }
+export type MediaFormat = 'gif' | 'mp4' | 'mov';
+export interface MediaJob { id: string; framePrefix: string; outputPath: string }
 
 export interface BoneworkApi {
   fs: FileAccess;
   /** The chosen path, or null when the user cancels. */
   openDialog(): Promise<string | null>;
+  /** Convert a native Spine project; null when choosing the installed executable is canceled. */
+  importSpineProject(path: string): Promise<ImportedSpineProject | null>;
+  /** Pick a .bonework project path without writing it yet. */
+  saveDialog(defaultPath?: string): Promise<string | null>;
+  /** Pick PNG files to add to the current project. */
+  imageDialog(): Promise<string[]>;
+  /** Pick the output Spine JSON path; atlas and pages will be written beside it. */
+  exportDialog(defaultPath?: string): Promise<string | null>;
+  /** Pick a PNG name used as the prefix for an animation sequence. */
+  framesDialog(defaultPath?: string): Promise<string | null>;
+  mediaDialog(format: MediaFormat, defaultPath?: string): Promise<MediaJob | null>;
+  encodeMedia(id: string, startFrame: number, fps: number): Promise<string>;
+  cancelMedia(id: string): Promise<void>;
   /** Called when main asks to open a file (menu, command line, Finder). Returns a function that unsubscribes. */
   onOpenFile(cb: (path: string) => void): () => void;
   /** Where a dropped file lives on disk (forward slashes), or '' for a file that exists only in memory. */

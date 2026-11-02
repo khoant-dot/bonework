@@ -7,9 +7,12 @@ import { pngSize } from '../../src/io/png';
 import { findSpineJsonFiles } from '../helpers/find-skeletons';
 
 // Exports into memory only: the files are inspected and never written anywhere.
-const roots = (process.env.BONEWORK_USER_FIXTURES ?? '').split(';').filter(Boolean);
+const roots = (process.env.BONEWORK_USER_FIXTURES ?? '').split(';').map(root => root.trim()).filter(Boolean);
 describe.skipIf(roots.length === 0)('export of real files', () => {
   const files = roots.length ? findSpineJsonFiles(roots) : [];
+  test('finds skeleton JSON in every configured fixture root', () => {
+    for (const root of roots) expect(findSpineJsonFiles([root]).length, `No skeleton JSON found in ${root}`).toBeGreaterThan(0);
+  });
   test.each(files)('%s', async (file) => {
     const loaded = await loadSpineSkeleton(createNodeFs(), file, { atlasPremultiplied: true });
     const loadImage = async (name: string) => loaded.images.get(name) ?? null;

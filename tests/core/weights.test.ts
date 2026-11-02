@@ -1,0 +1,38 @@
+import { expect, test } from 'vitest';
+import { addImageSlot } from '../../src/core/edit-attachments';
+import { addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, removeVertexInfluence } from '../../src/core/edit-mesh';
+import { createBone, createDoc } from '../../src/core/model';
+import { poseAt } from '../../src/core/animation';
+import { attachmentWorldVertices } from '../../src/core/vertices';
+import { readSpineJson } from '../../src/io/spine-json/read';
+import { writeSpineJson } from '../../src/io/spine-json/write';
+
+test('binding and adding a weight preserve mesh shape and export valid weighted vertices', () => {
+  const base = createDoc();
+  const arm = createBone('arm', base.bones[0].id, { x: 15, rotation: 30 });
+  base.bones.push(arm);
+  const image = addImageSlot(base, base.bones[0].id, 'flag', 20, 20);
+  const mesh = convertRegionToMesh(image, image.skins[0].id, image.slots[0].id, 'flag');
+  const ids = [mesh.skins[0].id, mesh.slots[0].id] as const;
+  const before = attachmentWorldVertices(mesh, poseAt(mesh, null, 0), 0, mesh.skins[0].entries[0].attachment)!;
+  const bound = bindMeshToBone(mesh, ...ids, 'flag', arm.id);
+  const afterBind = attachmentWorldVertices(bound, poseAt(bound, null, 0), 0, bound.skins[0].entries[0].attachment)!;
+  [...afterBind].forEach((value, i) => expect(value).toBeCloseTo(before[i]));
+  const added = addVertexInfluence(bound, ...ids, 'flag', 0, base.bones[0].id, 0.25);
+  const afterAdd = attachmentWorldVertices(added, poseAt(added, null, 0), 0, added.skins[0].entries[0].attachment)!;
+  [...afterAdd].forEach((value, i) => expect(value).toBeCloseTo(before[i]));
+  const changed = changeVertexInfluence(added, ...ids, 'flag', 0, base.bones[0].id, { weight: 0.6 });
+  const attachment = changed.skins[0].entries[0].attachment;
+  if (attachment.type !== 'mesh' || !attachment.vertices.weighted) throw new Error('Expected weighted mesh');
+  expect(attachment.vertices.influences[0].weights[0]).toBeCloseTo(0.4);
+  expect(attachment.vertices.influences[0].weights[1]).toBeCloseTo(0.6);
+  const reopened = readSpineJson(writeSpineJson(changed)).doc;
+  const imported = reopened.skins[0].entries[0].attachment;
+  expect(imported.type).toBe('mesh');
+  if (imported.type !== 'mesh') return;
+  expect(imported.vertices.weighted).toBe(true);
+  const removed = removeVertexInfluence(changed, ...ids, 'flag', 0, base.bones[0].id);
+  const result = removed.skins[0].entries[0].attachment;
+  if (result.type !== 'mesh' || !result.vertices.weighted) throw new Error('Expected weighted mesh');
+  expect(result.vertices.influences[0].weights).toEqual([1]);
+});

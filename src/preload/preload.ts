@@ -8,6 +8,14 @@ const fs = Object.fromEntries(
 const api: BoneworkApi = {
   fs,
   openDialog: () => ipcRenderer.invoke(CHANNELS.openDialog),
+  importSpineProject: path => ipcRenderer.invoke(CHANNELS.importSpineProject, path),
+  saveDialog: defaultPath => ipcRenderer.invoke(CHANNELS.saveDialog, defaultPath),
+  imageDialog: () => ipcRenderer.invoke(CHANNELS.imageDialog),
+  exportDialog: defaultPath => ipcRenderer.invoke(CHANNELS.exportDialog, defaultPath),
+  framesDialog: defaultPath => ipcRenderer.invoke(CHANNELS.framesDialog, defaultPath),
+  mediaDialog: (format, defaultPath) => ipcRenderer.invoke(CHANNELS.mediaDialog, format, defaultPath),
+  encodeMedia: (id, startFrame, fps) => ipcRenderer.invoke(CHANNELS.encodeMedia, id, startFrame, fps),
+  cancelMedia: id => ipcRenderer.invoke(CHANNELS.cancelMedia, id),
   onOpenFile(cb) {
     const listener = (_e: IpcRendererEvent, path: string) => cb(path);
     ipcRenderer.on(CHANNELS.openFile, listener);

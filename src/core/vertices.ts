@@ -35,12 +35,13 @@ export function regionWorldVertices(att: RegionAttachment, bone: BoneWorld): Flo
  * space. A weighted vertex is the weighted sum of its points, each taken through its own bone; an influence
  * on a bone that is not in the doc adds nothing.
  */
-export function meshWorldVertices(doc: SkeletonDoc, pose: Pose, att: MeshAttachment, slotBone: BoneWorld): Float64Array {
+export function meshWorldVertices(doc: SkeletonDoc, pose: Pose, att: MeshAttachment, slotBone: BoneWorld,
+  deform?: readonly number[]): Float64Array {
   const v = att.vertices;
   if (!v.weighted) {
     const out = new Float64Array(v.xy.length);
     for (let i = 0; i + 1 < v.xy.length; i += 2) {
-      const [wx, wy] = transformPoint(slotBone, v.xy[i], v.xy[i + 1]);
+      const [wx, wy] = transformPoint(slotBone, v.xy[i] + (deform?.[i] ?? 0), v.xy[i + 1] + (deform?.[i + 1] ?? 0));
       out[i] = wx;
       out[i + 1] = wy;
     }
@@ -48,15 +49,18 @@ export function meshWorldVertices(doc: SkeletonDoc, pose: Pose, att: MeshAttachm
   }
   const { boneIndex } = getIndex(doc);
   const out = new Float64Array(v.influences.length * 2);
+  let offset = 0;
   v.influences.forEach((vertex, i) => {
     let x = 0;
     let y = 0;
     vertex.boneIds.forEach((boneId, k) => {
       const bi = boneIndex.get(boneId);
-      if (bi === undefined) return;
-      const [wx, wy] = transformPoint(pose.world[bi], vertex.xs[k], vertex.ys[k]);
+      if (bi === undefined) { offset += 2; return; }
+      const [wx, wy] = transformPoint(pose.world[bi], vertex.xs[k] + (deform?.[offset] ?? 0),
+        vertex.ys[k] + (deform?.[offset + 1] ?? 0));
       x += wx * vertex.weights[k];
       y += wy * vertex.weights[k];
+      offset += 2;
     });
     out[i * 2] = x;
     out[i * 2 + 1] = y;

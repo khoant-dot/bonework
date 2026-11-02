@@ -148,9 +148,14 @@ async function cutFromAtlases(
  * only a JSON that cannot be read throws.
  */
 export async function loadSpineSkeleton(fs: FileAccess, jsonPath: string, opts: LoadOptions): Promise<LoadedSkeleton> {
+  return loadSpineSkeletonFromJson(fs, jsonPath, await fs.readText(jsonPath), opts);
+}
+
+/** Loads exported text without writing a JSON beside the source project. jsonPath supplies asset context only. */
+export async function loadSpineSkeletonFromJson(fs: FileAccess, jsonPath: string, json: string, opts: LoadOptions): Promise<LoadedSkeleton> {
   const name = basenamePath(jsonPath, '.json');
   const jsonDir = dirnamePath(jsonPath);
-  const read = readSpineJson(await fs.readText(jsonPath));
+  const read = readSpineJson(json);
   const warnings = [...read.warnings];
   const needed = neededImages(read.doc);
   const found = new Map<string, Uint8Array>();

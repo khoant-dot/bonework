@@ -2,7 +2,6 @@
  * Editor overlay drawn with Canvas 2D on top of the WebGL view: grid, world axes and bones.
  * Geometry is computed in CSS pixels by pure functions; drawOverlay only paints.
  */
-import { formatColor } from '../core/color';
 import type { SkeletonDoc } from '../core/model';
 import { transformPoint, type BoneWorld, type Pose } from '../core/pose';
 import { screenToWorld, worldToScreen, type Camera, type Viewport } from './camera';
@@ -26,6 +25,24 @@ export function boneOutline(w: BoneWorld, length: number, c: Camera, v: Viewport
   return [o, [px + uy * half, py - ux * half], t, [px - uy * half, py + ux * half]];
 }
 
+/** Pick the nearest visible bone in screen pixels; later bones win equal-distance ties. */
+export function boneAt(doc: SkeletonDoc, pose: Pose, c: Camera, v: Viewport, sx: number, sy: number, radius = 10): number | null {
+  let best: number | null = null;
+  let bestDistance = radius;
+  doc.bones.forEach((bone, i) => {
+    const w = pose.world[i];
+    if (!w || !pose.activeBones[i]) return;
+    const [ox, oy] = worldToScreen(c, v, w.worldX, w.worldY);
+    const [tx, ty] = transformPoint(w, bone.length, 0);
+    const [ex, ey] = worldToScreen(c, v, tx, ty);
+    const dx = ex - ox, dy = ey - oy;
+    const t = dx * dx + dy * dy > 0 ? Math.min(1, Math.max(0, ((sx - ox) * dx + (sy - oy) * dy) / (dx * dx + dy * dy))) : 0;
+    const d = Math.hypot(sx - (ox + t * dx), sy - (oy + t * dy));
+    if (d <= bestDistance) { best = i; bestDistance = d; }
+  });
+  return best;
+}
+
 /** Grid line positions on screen, with the world step: 1, 2 or 5 × 10^k, at least `targetSpacingPx` apart. */
 export function gridLines(c: Camera, v: Viewport, targetSpacingPx = 50): { x: number[]; y: number[]; step: number } {
   const raw = targetSpacingPx / c.zoom;
@@ -43,6 +60,7 @@ export interface OverlayOptions {
   showBones: boolean;
   showGrid: boolean;
   selectedBone: number | null;
+  selectedBones?: readonly number[];
 }
 
 /** Paints the overlay. `ctx` is expected to be scaled so that one unit is one CSS pixel. */
@@ -66,24 +84,92 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
   if (!o.showBones) return;
   doc.bones.forEach((bone, i) => {
     const w = pose.world[i];
-    if (!w) return;
-    const selected = o.selectedBone === i;
+    if (!w || !pose.activeBones[i]) return;
+    const selected = o.selectedBone === i || !!o.selectedBones?.includes(i);
     const outline = boneOutline(w, bone.length, c, v);
     if (outline) {
+      const [origin, , tip] = outline;
+      const dx = tip[0] - origin[0], dy = tip[1] - origin[1];
+      const length = Math.hypot(dx, dy);
+      const nx = -dy / length, ny = dx / length;
+      const base = Math.min(10, length * 0.25), half = Math.min(5, length * 0.15);
       ctx.beginPath();
-      ctx.moveTo(outline[0][0], outline[0][1]);
-      for (let k = 1; k < outline.length; k++) ctx.lineTo(outline[k][0], outline[k][1]);
+      ctx.moveTo(origin[0] + dx / length * base + nx * half, origin[1] + dy / length * base + ny * half);
+      ctx.lineTo(tip[0] - dx / length * Math.min(7, length * 0.1), tip[1] - dy / length * Math.min(7, length * 0.1));
+      ctx.lineTo(origin[0] + dx / length * base - nx * half, origin[1] + dy / length * base - ny * half);
       ctx.closePath();
-      ctx.fillStyle = `#${formatColor({ ...bone.color, a: 0.35 })}`;
+      ctx.fillStyle = selected ? 'rgba(79,195,247,0.24)' : 'rgba(224,224,224,0.12)';
       ctx.fill();
       ctx.strokeStyle = selected ? '#4fc3f7' : '#e0e0e0';
-      ctx.lineWidth = selected ? 2 : 1;
+      ctx.lineWidth = 1;
       ctx.stroke();
+      ctx.beginPath(); ctx.arc(tip[0], tip[1], 5.5, 0, Math.PI * 2); ctx.stroke();
     }
     const [jx, jy] = worldToScreen(c, v, w.worldX, w.worldY);
     ctx.beginPath();
-    ctx.arc(jx, jy, 3, 0, Math.PI * 2);
+    ctx.arc(jx, jy, selected ? 8 : 7, 0, Math.PI * 2);
+    ctx.strokeStyle = selected ? '#4fc3f7' : '#e0e0e0'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.arc(jx, jy, 2.5, 0, Math.PI * 2);
     ctx.fillStyle = selected ? '#4fc3f7' : '#e0e0e0';
     ctx.fill();
+  });
+}
+
+/** Highlight an editable unweighted mesh in world coordinates. */
+export function drawMeshOverlay(ctx: CanvasRenderingContext2D, world: ArrayLike<number>, triangles: readonly number[], c: Camera, v: Viewport, selected: number | null): void {
+  const points: Point[] = [];
+  for (let i = 0; i < world.length; i += 2) points.push(worldToScreen(c, v, world[i], world[i + 1]));
+  ctx.strokeStyle = '#f7c560';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = points[triangles[i]], b = points[triangles[i + 1]], d = points[triangles[i + 2]];
+    if (!a || !b || !d) continue;
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.lineTo(...d); ctx.closePath(); ctx.stroke();
+  }
+  points.forEach(([x, y], index) => {
+    ctx.beginPath(); ctx.arc(x, y, index === selected ? 6 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = index === selected ? '#ffffff' : '#f7c560'; ctx.fill();
+    ctx.strokeStyle = '#303030'; ctx.stroke();
+  });
+}
+
+/** Draw cubic path knots and handles in world space. */
+export function drawPolygonOverlay(ctx: CanvasRenderingContext2D, world: ArrayLike<number>, c: Camera, v: Viewport, selected: number | null): void {
+  const points: Point[] = [];
+  for (let i = 0; i + 1 < world.length; i += 2) points.push(worldToScreen(c, v, world[i], world[i + 1]));
+  if (points.length < 3) return;
+  ctx.strokeStyle = '#f7c560'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(...points[0]);
+  for (const point of points.slice(1)) ctx.lineTo(...point);
+  ctx.closePath(); ctx.stroke();
+  points.forEach(([x, y], index) => { ctx.beginPath(); ctx.arc(x, y, selected === index ? 6 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = selected === index ? '#fff' : '#f7c560'; ctx.fill(); });
+}
+
+export function drawPathOverlay(ctx: CanvasRenderingContext2D, world: ArrayLike<number>, closed: boolean,
+  c: Camera, v: Viewport, selected: number | null, paintWeights?: readonly number[]): void {
+  const points: Point[] = [];
+  for (let i = 0; i + 1 < world.length; i += 2) points.push(worldToScreen(c, v, world[i], world[i + 1]));
+  if (points.length < 6) return;
+  const count = points.length;
+  const ordered = Array.from({ length: closed ? count + 1 : count - 2 }, (_, i) => points[(i + 1) % count]);
+  ctx.strokeStyle = '#54c9cb'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(...ordered[0]);
+  for (let i = 0; i + 3 < ordered.length; i += 3) {
+    ctx.bezierCurveTo(...ordered[i + 1], ...ordered[i + 2], ...ordered[i + 3]);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#779597'; ctx.lineWidth = 1;
+  for (let i = 0; i + 3 < ordered.length; i += 3) {
+    ctx.beginPath(); ctx.moveTo(...ordered[i]); ctx.lineTo(...ordered[i + 1]);
+    ctx.moveTo(...ordered[i + 2]); ctx.lineTo(...ordered[i + 3]); ctx.stroke();
+  }
+  points.forEach(([x, y], index) => {
+    if (!closed && (index === 0 || index === count - 1)) return;
+    const knot = index % 3 === 1;
+    ctx.beginPath(); ctx.arc(x, y, index === selected ? 6 : knot ? 5 : 3.5, 0, Math.PI * 2);
+    const weight = paintWeights?.[index];
+    ctx.fillStyle = weight !== undefined ? `rgb(${Math.round(75 + 180 * weight)}, ${Math.round(200 - 130 * weight)}, ${Math.round(205 - 140 * weight)})`
+      : index === selected ? '#ffffff' : knot ? '#54c9cb' : '#aacacb'; ctx.fill();
+    ctx.strokeStyle = '#303030'; ctx.stroke();
   });
 }

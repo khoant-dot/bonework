@@ -10,6 +10,8 @@ export interface DirEntry { name: string; isDirectory(): boolean; isFile(): bool
 export interface NodeFsOptions {
   readdir?: (dir: string) => Promise<DirEntry[]>;
   realpath?: (path: string) => Promise<string>;
+  rename?: (from: string, to: string) => Promise<void>;
+  retryDelay?: (ms: number) => Promise<void>;
 }
 
 /** Posix form without trailing slashes, except that a root stays a root: `C:/` is not `C:` (the current folder of drive C), `/` is not ''. */
@@ -33,6 +35,8 @@ function isPermissionError(e: unknown): boolean {
 export function createNodeFs(options: NodeFsOptions = {}): FileAccess {
   const readEntries = options.readdir ?? (dir => readdir(dir, { withFileTypes: true }));
   const realOf = options.realpath ?? realpath;
+  const renameFile = options.rename ?? rename;
+  const retryDelay = options.retryDelay ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
   /** Whether an entry is a folder or a file; a link counts as what it points at, and a broken link as neither. */
   async function kindOf(dir: string, entry: DirEntry): Promise<'dir' | 'file' | 'other'> {
@@ -96,6 +100,16 @@ export function createNodeFs(options: NodeFsOptions = {}): FileAccess {
       return names.sort();
     },
     async mkdirp(path) { await mkdir(toPosix(path), { recursive: true }); },
-    async rename(from, to) { await rename(toPosix(from), toPosix(to)); },
+    async rename(from, to) {
+      const delays = [30, 60, 120, 240, 480];
+      for (let attempt = 0; ; attempt++) {
+        try { await renameFile(toPosix(from), toPosix(to)); return; }
+        catch (error) {
+          const code = (error as { code?: unknown } | null)?.code;
+          if (attempt >= delays.length || !['EPERM', 'EACCES', 'EBUSY'].includes(String(code))) throw error;
+          await retryDelay(delays[attempt]);
+        }
+      }
+    },
   };
 }
