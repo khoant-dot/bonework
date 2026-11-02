@@ -13,6 +13,8 @@ import { SkinActions } from './SkinActions';
 import { activeBoneFlags } from '../core/skin-activation';
 import { BoneTree } from './BoneTree';
 import { BoneActions } from './BoneActions';
+import { AttachmentIcon, SlotIcon } from './icons';
+import { slotNodes } from '../core/slot-tree';
 import { ConstraintPanel } from './ConstraintPanel';
 import type { PathKeyChannel } from '../core/path-constraint';
 import type { Raw } from '../core/constraint-values';
@@ -123,6 +125,10 @@ interface Props {
   onDeleteSlot(): void;
   onRenameAttachment(key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
+  /** The attachment chosen for editing on the selected slot (null when the slot's shown image is the target). */
+  selectedAttachmentKey: string | null;
+  onSelectAttachment(slotId: Id, key: string): void;
+  onToggleAttachmentVisible(slotId: Id, key: string): void;
 }
 
 const numericFields = ['x', 'y', 'length', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY'] as const;
@@ -151,11 +157,17 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
-  onDuplicateBone, onDeleteBone, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
+  onDuplicateBone, onDeleteBone, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment,
+  selectedAttachmentKey, onSelectAttachment, onToggleAttachmentVisible }: Props) {
   const bone = doc.bones.find(b => b.id === selectedBoneId);
   const activeBones = activeBoneFlags(doc, skin);
   const animation = animations.find(a => a.id === selected);
   const slotById = new Map(doc.slots.map(slot => [slot.id, slot]));
+  const slotsByBone = new Map(doc.bones.map(b => [b.id, slotNodes(doc, skin, b.id)]));
+  const visibleKind = new Map([...slotsByBone.values()].flat().flatMap(node => {
+    const shown = node.attachments.find(attachment => attachment.visible);
+    return shown ? [[node.slot.id, shown.kind] as const] : [];
+  }));
   const timelines = bone && animation ? animation.bones?.[bone.id] : undefined;
   const curveKeys = selectedCurveKey && bone?.id === selectedCurveKey.boneId ? timelines?.[selectedCurveKey.channel] : undefined;
   const curveIndex = curveKeys?.findIndex(key => Math.abs(key.time - selectedCurveKey!.time) < 1e-8) ?? -1;
@@ -178,7 +190,9 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
           onDuplicate={onDuplicateBone} onDelete={onDeleteBone} />}
       </div>
       <BoneTree bones={doc.bones} activeBones={activeBones} selectedIds={selectedBoneIds} setup={selected === null}
-        onSelect={onSelectBone} onToggle={onToggleBone} onReparent={onReparentBone} />
+        slotsByBone={slotsByBone} selectedSlotId={selectedSlotId} selectedAttachmentKey={selectedAttachmentKey}
+        onSelect={onSelectBone} onToggle={onToggleBone} onReparent={onReparentBone}
+        onSelectSlot={onSelectSlot} onSelectAttachment={onSelectAttachment} onToggleAttachment={onToggleAttachmentVisible} />
       </section>}
       {showTransform && <section className="floating-transform-panel" aria-label="Transform panel">
       {bone && selected === null && !selectedSlotId && (
@@ -251,7 +265,8 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
       <div className="draw-order-panel">
         <h2>Draw order <span>(back → front)</span></h2>
         {drawOrder.map((slotId, index) => <div className="draw-order-row" key={slotId}>
-          <button className={selectedSlotId === slotId ? 'active' : ''} onClick={() => onSelectSlot(slotId)}>{slotById.get(slotId)?.name ?? '?'}</button>
+          <button className={`draw-order-slot ${selectedSlotId === slotId ? 'active' : ''}`} onClick={() => onSelectSlot(slotId)}>
+            <SlotIcon />{visibleKind.has(slotId) && <AttachmentIcon kind={visibleKind.get(slotId)!} />}<span>{slotById.get(slotId)?.name ?? '?'}</span></button>
           <button aria-label={`Move ${slotById.get(slotId)?.name} toward back`} disabled={index === 0}
             onClick={() => onMoveSlotOrder(slotId, -1)}>↓</button>
           <button aria-label={`Move ${slotById.get(slotId)?.name} toward front`} disabled={index === drawOrder.length - 1}
@@ -274,7 +289,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
         curve={colorCurveKeys[colorCurveIndex].curve} frame={Math.round(selectedColorCurveKey!.time * doc.fps)}
         nextFrame={colorCurveIndex + 1 < colorCurveKeys.length ? Math.round(colorCurveKeys[colorCurveIndex + 1].time * doc.fps) : null}
         onChange={onChangeColorCurve} />}
-      <SlotPanel doc={doc} skin={skin} slotId={selectedSlotId} animation={animation ?? null} time={time}
+      <SlotPanel doc={doc} skin={skin} slotId={selectedSlotId} animation={animation ?? null} time={time} focusKey={selectedAttachmentKey}
         activeAttachmentKey={activeAttachmentKey} onChangeSlotSetup={onChangeSlotSetup} onChangeRegion={onChangeRegion}
         onKeyAttachment={onKeySlotAttachment} onDeleteKey={onDeleteSlotKey} onSeekKey={onSeekKey}
         activeSlotColor={activeSlotColor} onChangeSlotColor={onChangeSlotColor} onKeySlotColor={onKeySlotColor}

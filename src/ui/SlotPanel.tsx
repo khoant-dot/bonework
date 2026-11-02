@@ -13,6 +13,8 @@ interface Props {
   doc: SkeletonDoc;
   skin: Skin;
   slotId: Id | null;
+  /** An attachment picked in the Tree to edit; ignored while animating. */
+  focusKey: string | null;
   animation: Animation | null;
   time: number;
   activeAttachmentKey: string | null;
@@ -56,7 +58,7 @@ interface Props {
 const regionFields = ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height'] as const;
 const blends: BlendMode[] = ['normal', 'additive', 'multiply', 'screen'];
 
-export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachmentKey,
+export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, activeAttachmentKey,
   onChangeSlotSetup, onChangeRegion, onKeyAttachment, onDeleteKey, onSeekKey,
   activeSlotColor, onChangeSlotColor, onKeySlotColor, onDeleteSlotColorKey, onReplaceSkinImage, meshEdit, pathPaint, onPathPaintChange, selectedMeshVertex,
   onSelectMeshVertex, onToggleMeshEdit, onConvertMesh, onMoveMeshVertex, onMovePathVertex, onChangePolygonEnd, onInsertMeshVertex, onDeleteMeshVertex,
@@ -80,7 +82,12 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
       entries.set(entry.key, { skinId: source.id, attachment: entry.attachment });
     }
   }
-  const active = animation ? activeAttachmentKey : slot.attachmentName;
+  const shown = animation ? activeAttachmentKey : slot.attachmentName;
+  // In Setup, an attachment picked in the Tree is the edit target even when it is not the one drawn.
+  const picked = !animation && focusKey !== null && entries.has(focusKey) ? focusKey : null;
+  const active = picked ?? shown;
+  // The canvas always edits the drawn attachment, so canvas tools wait until the picked one is the drawn one.
+  const canvasEditable = active === shown;
   const region = active !== null ? entries.get(active) : undefined;
   const regionAttachment = region?.attachment.type === 'region' ? region.attachment : null;
   const mesh = region?.attachment.type === 'mesh' ? region.attachment : null;
@@ -116,11 +123,13 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
 
   return <div className="bone-properties slot-properties" key={`${slot.id}-${skin.id}`}>
     <h2>{animation ? 'Animate slot' : 'Slot setup'}: {slot.name}</h2>
-    <label>Image<select aria-label="Slot image" value={active ?? ''}
+    <label>Image<select aria-label="Slot image" value={shown ?? ''}
       onChange={e => animation ? onKeyAttachment(e.target.value || null) : onChangeSlotSetup({ attachmentName: e.target.value || null })}>
       <option value="">None (hidden)</option>
       {[...entries.keys()].map(key => <option key={key} value={key}>{key}</option>)}
     </select></label>
+    {!canvasEditable && <p className="panel-help picked-hint">“{active}” is not drawn in the setup pose. Numbers and weights can be edited here;
+      click its eye in the Tree to draw it and edit points on the canvas.</p>}
     <label>Tint<input aria-label="Slot tint" type="color" value={`#${formatColor(color, false)}`}
       onChange={e => onChangeSlotColor({ ...parseColor(e.target.value.slice(1)), a: color.a })} /></label>
     <label>Opacity<input aria-label="Slot opacity" type="number" min="0" max="1" step="0.01"
@@ -177,7 +186,7 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
       <label>Blend<select aria-label="Slot blend" value={slot.blend} onChange={e => onChangeSlotSetup({ blend: e.target.value as BlendMode })}>
         {blends.map(blend => <option key={blend} value={blend}>{blend}</option>)}
       </select></label>
-      {skin.id !== doc.skins[0]?.id && active !== null &&
+      {skin.id !== doc.skins[0]?.id && shown !== null &&
         <button onClick={onReplaceSkinImage}>Replace active image in this skin…</button>}
       {regionAttachment && region && <div className="region-properties" key={`${region.skinId}-${active}`}>
         <h2>Region: {active}</h2>
@@ -194,7 +203,7 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
             onChange={e => onChangePolygonEnd(region.skinId, active!, e.target.value)}>
             <option value="">End of draw order</option>{doc.slots.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
           </select></label>}
-          {polygon ? <><button className={meshEdit ? 'has-key' : ''} onClick={onToggleMeshEdit}>
+          {polygon ? <><button className={meshEdit ? 'has-key' : ''} disabled={!canvasEditable} onClick={onToggleMeshEdit}>
             {meshEdit ? 'Finish polygon edit' : 'Edit polygon'}</button>
             {meshEdit && (() => {
               const index = selectedMeshVertex !== null && selectedMeshVertex < polygon.length / 2 ? selectedMeshVertex : 0;
@@ -246,7 +255,7 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
       {region?.attachment.type === 'preserved' && region.attachment.spineType === 'path' && <div className="region-properties path-properties">
         <h2>Path: {active}</h2>
         {path ? <>
-          <button className={meshEdit ? 'has-key' : ''} onClick={onToggleMeshEdit}>
+          <button className={meshEdit ? 'has-key' : ''} disabled={!canvasEditable} onClick={onToggleMeshEdit}>
             {meshEdit ? 'Finish path edit' : 'Edit path points'}
           </button>
           <div className="weight-editor path-weight-editor">
@@ -278,7 +287,7 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
                 </div>)}
                 <button disabled={influence.boneIds.includes(pathWeightBone || slot.boneId)}
                   onClick={() => onAddInfluence(region.skinId, active!, index, pathWeightBone || slot.boneId)}>Add path influence</button>
-                <button className={pathPaint ? 'has-key' : ''} onClick={() => onPathPaintChange(pathPaint ? null
+                <button className={pathPaint ? 'has-key' : ''} disabled={!canvasEditable} onClick={() => onPathPaintChange(pathPaint ? null
                   : { boneId: pathWeightBone || slot.boneId, radius: 36, strength: 0.25, mode: 'add' })}>
                   {pathPaint ? 'Finish weight painting' : 'Paint path weights'}
                 </button>
@@ -334,7 +343,7 @@ export function SlotPanel({ doc, skin, slotId, animation, time, activeAttachment
           onChange={e => setInheritDeform(e.target.checked)} /></label>
         <button disabled={!linkedKey.trim() || !linkedImage.trim()}
           onClick={() => { onCreateLinkedMesh(region.skinId, active!, linkedKey, linkedImage, inheritDeform); setLinkedKey(''); }}>Create linked mesh</button>
-        <button className={meshEdit ? 'has-key' : ''} disabled={mesh.vertices.weighted} onClick={onToggleMeshEdit}>
+        <button className={meshEdit ? 'has-key' : ''} disabled={mesh.vertices.weighted || !canvasEditable} onClick={onToggleMeshEdit}>
           {meshEdit ? 'Finish mesh edit' : 'Edit vertices'}
         </button>
         <label>Weight bone<select aria-label="Weight bone" value={weightBoneId || slot.boneId}

@@ -72,6 +72,9 @@ button:disabled { opacity: 0.5; }
 .floating-tree-panel, .floating-transform-panel { min-height: 0; overflow: auto; flex: 1 1 auto; }
 .floating-tree-panel { flex: 1 1 45%; max-height: 48%; display: flex; flex-direction: column; overflow: hidden; border-bottom: 1px solid var(--border); }
 .floating-tree-panel:only-child { max-height: none; }
+/* With nothing to show in the Transform panel (a slot is selected, or nothing is), the Tree may use the free height. */
+.floating-transform-panel:empty { display: none; }
+.inspector-popover:has(.floating-transform-panel:empty) .floating-tree-panel { max-height: none; flex-basis: auto; }
 .floating-transform-panel { flex-basis: 55%; }
 .floating-tree-panel .tree-heading, .floating-tree-panel .bone-tree-search { flex-shrink: 0; }
 .floating-tree-panel .bone-list { min-height: 0; overflow: auto; padding-bottom: 4px; }
@@ -260,6 +263,17 @@ button:disabled { opacity: 0.5; }
 .graph-channel-list button { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 4px; font-size: 10px; }
 .graph-channel-list button.active { background: #2d5366; }
 .graph-channel-list i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 2px; }
+.graph-channel-tools { position: sticky; top: -4px; z-index: 1; display: flex; gap: 3px; padding: 4px; margin-top: -4px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.graph-channel-list .graph-channel-tools button { width: auto; justify-content: center; padding: 2px 7px; border: 1px solid var(--border); border-radius: 3px; font-size: 11px; }
+.graph-channel-list .graph-channel-tools button[aria-pressed="true"] { background: #2d5366; }
+.graph-channel-group-header { display: flex; align-items: center; background: rgba(255, 255, 255, .04); border-top: 1px solid rgba(255, 255, 255, .05); }
+.graph-channel-group-header input { width: 12px; height: 12px; flex-shrink: 0; margin: 4px; }
+.graph-channel-list .graph-channel-disclosure { width: 18px; flex: 0 0 18px; justify-content: center; padding: 4px 0; font-size: 11px; }
+.graph-channel-list .graph-channel-group-name { flex: 1; min-width: 0; justify-content: space-between; font-weight: 600; }
+.graph-channel-group-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-channel-group-name small { flex-shrink: 0; color: var(--muted); font-weight: 400; }
+.graph-channel-group-header.has-active .graph-channel-group-name span { color: var(--accent); }
+.graph-channel-group .graph-channel-row { padding-left: 16px; }
 .graph-canvas-area { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .bottom-dock .maya-graph .graph-canvas-area svg { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; }
 .graph-panel svg .graph-tangent line { stroke: #d5e2ed; stroke-dasharray: 3 2; }
@@ -336,6 +350,33 @@ button:disabled { opacity: 0.5; }
 .skin-membership input[type="checkbox"] { width: auto; min-width: auto; }
 .skin-membership select { min-width: 0; max-width: 140px; }
 .bone-row.skin-inactive { opacity: 0.5; font-style: italic; }
+
+/* Slots and attachments under their bones in the Tree. Each kind has its own icon shape and colour. */
+.tree-icon { flex: 0 0 15px; width: 15px; height: 15px; }
+.icon-slot { color: #e8b45e; }
+.icon-region { color: #84d796; }
+.icon-mesh { color: #b99af5; }
+.icon-linkedmesh { color: #e19be9; }
+.icon-clipping { color: #f48771; }
+.icon-boundingbox { color: #f1a45f; }
+.icon-path { color: #62d3e3; }
+.icon-point, .icon-other { color: #a4afb9; }
+.tree-item-row { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; text-align: left; border: 0; border-radius: 3px; background: transparent; padding: 4px 6px; font-size: 12px; }
+.tree-item-row:hover { background: #2a2d2e; }
+.tree-item-row.active { background: #27546a; }
+.tree-item-row.slot-selected:not(.active) { box-shadow: inset 2px 0 0 #e8b45e; }
+.tree-item-row small { margin-left: auto; flex-shrink: 0; color: var(--muted); font-size: 10px; }
+.tree-item-row small.skin-badge { padding: 0 4px; border: 1px solid #5d4a82; border-radius: 3px; color: #c9b4f2; }
+.attachment-eye { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 22px; padding: 0; border: 0; background: transparent; color: #6f7a85; }
+.attachment-eye:hover { background: #2a2d2e; color: var(--text); }
+.attachment-eye.on { color: var(--accent); }
+.attachment-eye.static { pointer-events: none; }
+.attachment-eye .tree-icon { width: 16px; height: 16px; color: inherit; }
+.bone-tree-search button.tree-toggle-on { background: #2d5366; border-color: var(--accent); }
+.bone-tree-search button .tree-icon { width: 16px; height: 16px; }
+.draw-order-row button.draw-order-slot { display: flex; align-items: center; gap: 5px; }
+.draw-order-slot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picked-hint { color: #e8b45e; }
 .graph-navigation { display: flex; align-items: center; gap: 5px; min-height: 27px; flex-shrink: 0; font-size: 10px; overflow-x: auto; white-space: nowrap; }
 .graph-navigation button { font-size: 11px; padding: 3px 7px; }
 .graph-navigation label { display: flex; align-items: center; gap: 3px; }

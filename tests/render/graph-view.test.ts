@@ -1,5 +1,27 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { fitGraph, graphTicks, zoomGraph } from '../../src/ui/graph-view';
+import { fitGraph, graphTicks, groupGraphTracks, zoomGraph } from '../../src/ui/graph-view';
+import type { GraphTrack } from '../../src/core/graph-tracks';
+
+const track = (label: string): GraphTrack => ({ id: label, label, target: { kind: 'slot', slotId: label, field: 'a' }, keys: [] });
+
+describe('graph channel groups', () => {
+  it('groups channels by owner, keeps first-appearance order and shortens the labels', () => {
+    const groups = groupGraphTracks([track('confetti-1 / x'), track('arm / rotation'), track('confetti-1 / scaleX'), track('confetti-1 / y')]);
+    expect(groups.map(g => g.name)).toEqual(['confetti-1', 'arm']);
+    expect(groups[0].items.map(i => i.label)).toEqual(['x', 'scaleX', 'y']);
+    expect(groups[0].items.map(i => i.track.id)).toEqual(['confetti-1 / x', 'confetti-1 / scaleX', 'confetti-1 / y']);
+    expect(groups[1].items.map(i => i.label)).toEqual(['rotation']);
+  });
+  it('keeps only the owner out of deeper labels and tolerates labels without a separator', () => {
+    const groups = groupGraphTracks([track('quad / deform vertex 1 / x'), track('IK ik / softness'), track('lonely')]);
+    expect(groups.map(g => [g.name, g.items[0].label])).toEqual([['quad', 'deform vertex 1 / x'], ['IK ik', 'softness'], ['lonely', 'lonely']]);
+  });
+  it('does not merge differently named owners, is safe for names that shadow Object properties, and handles no tracks', () => {
+    expect(groupGraphTracks([track('__proto__ / x'), track('constructor / x'), track('__proto__ / y')]).map(g => [g.name, g.items.length]))
+      .toEqual([['__proto__', 2], ['constructor', 1]]);
+    expect(groupGraphTracks([])).toEqual([]);
+  });
+});
 
 describe('graph navigation', () => {
   it('keeps the cursor anchor fixed while independently zooming either axis', () => {

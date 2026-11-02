@@ -2,7 +2,7 @@
 import type { Curve } from '../core/model';
 import type { GraphTrack } from '../core/graph-tracks';
 import type { GraphKeySelection, GraphPasteMode } from '../core/graph-clipboard';
-import { fitGraph, graphTicks, zoomGraph, type GraphView } from './graph-view';
+import { fitGraph, graphTicks, groupGraphTracks, zoomGraph, type GraphView } from './graph-view';
 import { CurvePanel } from './CurvePanel';
 
 export interface GraphKeyEdit { track: GraphTrack; fromTime: number; toTime: number; value: number }
@@ -40,8 +40,9 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
   const [curvePreview, setCurvePreview] = useState<{ time: number; curve: Bezier } | null>(null);
   const [size, setSize] = useState({ width: 1000, height: 220 });
   const [view, setView] = useState<GraphView | null>(null);
-  const [isolated, setIsolated] = useState(false);
-  const [hidden, setHidden] = useState<string[]>([]);
+  // Ids of the curves drawn; null means every keyed channel of the selection (the state after selecting bones).
+  const [shown, setShown] = useState<string[] | null>(null);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
   const [easing, setEasing] = useState(false);
   const [curveSide, setCurveSide] = useState<'in' | 'out'>('out');
   const [boxZoom, setBoxZoom] = useState<{ x: number; y: number; endX: number; endY: number } | null>(null);
@@ -58,7 +59,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
   const keyedTracks = tracks.filter(item => item.keys.length > 0);
   const track = tracks.find(item => item.id === chosenId) ?? keyedTracks[0] ?? tracks[0];
   const selectionSignature = tracks.map(t => t.id).join('|');
-  useEffect(() => { setView(null); setSelectedTime(null); setSelectedKeys([]); setHidden([]); }, [selectionSignature]);
+  useEffect(() => { setView(null); setSelectedTime(null); setSelectedKeys([]); setShown(null); }, [selectionSignature]);
   useEffect(() => { setSelectedKeys(current => { const valid = current.filter(ref => tracks.some(t => t.id === ref.trackId && t.keys.some(k => Math.abs(k.time - ref.time) < 1e-8))); return valid.length === current.length ? current : valid; }); }, [tracks]);
   useEffect(() => {
     const host = area.current; if (!host) return;
@@ -70,7 +71,25 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
     return () => { observer.disconnect(); host.removeEventListener('wheel', wheel); };
   }, [!!track]);
   if (!track) return <div className="graph-panel graph-empty">Select a bone to see its curves. Space selects all bones.</div>;
-  const visibleTracks = keyedTracks.filter(item => !hidden.includes(item.id) && (!isolated || item.id === track.id));
+  const isShown = (id: string) => shown === null || shown.includes(id);
+  const visibleTracks = keyedTracks.filter(item => isShown(item.id));
+  const groups = groupGraphTracks(keyedTracks);
+  const setVisibility = (ids: readonly string[], on: boolean) => {
+    const base = shown ?? keyedTracks.map(item => item.id);
+    setShown(on ? [...base, ...ids.filter(id => !base.includes(id))] : base.filter(id => !ids.includes(id)));
+  };
+  /** Click shows only this channel (and frames it); Ctrl/Shift-click adds it to, or removes it from, what is drawn. */
+  const chooseChannel = (item: GraphTrack, additive: boolean) => {
+    if (additive) {
+      const on = isShown(item.id); setVisibility([item.id], !on);
+      if (!on) selectTrack(item.id);
+    } else { setShown([item.id]); selectTrack(item.id); setView(null); }
+  };
+  /** Click on a group shows all of its curves; Ctrl/Shift-click adds the group to what is drawn. */
+  const chooseGroup = (ids: readonly string[], additive: boolean) => {
+    if (additive) setVisibility(ids, true); else { setShown([...ids]); setView(null); }
+    selectTrack(ids[0]);
+  };
   const selectedTargets = (): GraphKeySelection[] => selectedKeys.flatMap(ref => {
     const item = tracks.find(candidate => candidate.id === ref.trackId);
     return item ? [{ target: item.target, time: ref.time }] : [];
@@ -244,7 +263,6 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
       <button title="Focus selected key (F)" disabled={selectedTime === null} onClick={focusKey}>Focus key</button>
       <button aria-label="Zoom graph in" onClick={() => setView(zoomGraph(bounds, .5, .5, .75, .75))}>+</button>
       <button aria-label="Zoom graph out" onClick={() => setView(zoomGraph(bounds, .5, .5, 1.333, 1.333))}>−</button>
-      <label><input type="checkbox" checked={isolated} onChange={e => setIsolated(e.target.checked)} />Isolate channel</label>
       <button aria-pressed={easing} onClick={() => setEasing(v => !v)}>Easing handles</button>
       <span>Drag: select keys | Shift: add | Alt+Shift-drag: box zoom</span>
     </div>
@@ -282,10 +300,33 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
     </div>
     <div className="graph-body">
       <div className="graph-channel-list" aria-label="Graph channels">
-        {keyedTracks.map((item, index) => <div className="graph-channel-row" key={item.id}>
-          <input type="checkbox" aria-label={`Show ${item.label} curve`} checked={!hidden.includes(item.id)} onChange={e => setHidden(ids => e.target.checked ? ids.filter(id => id !== item.id) : [...ids, item.id])} />
-          <button className={item.id === track.id ? 'active' : ''} onClick={() => selectTrack(item.id)}>
-            <i style={{ background: `hsl(${(index * 47 + 38) % 360} 80% 66%)` }} />{item.label}</button></div>)}
+        <div className="graph-channel-tools">
+          <button aria-label="Show all curves" title="Draw every curve of the selection" aria-pressed={shown === null}
+            onClick={() => { setShown(null); setView(null); }}>All</button>
+          <button aria-label="Fold all channel groups" title="Fold all" onClick={() => setCollapsed(groups.map(group => group.name))}>⊟</button>
+          <button aria-label="Unfold all channel groups" title="Unfold all" onClick={() => setCollapsed([])}>⊞</button>
+        </div>
+        {groups.map(group => {
+          const ids = group.items.map(({ track: item }) => item.id), open = !collapsed.includes(group.name);
+          const drawn = ids.filter(isShown).length, holdsActive = ids.includes(track.id);
+          return <div className="graph-channel-group" key={group.name} role="group" aria-label={`${group.name} channels`}>
+            <div className={`graph-channel-group-header${holdsActive ? ' has-active' : ''}`}>
+              <button className="graph-channel-disclosure" aria-label={`${open ? 'Fold' : 'Unfold'} ${group.name}`} aria-expanded={open}
+                onClick={() => setCollapsed(names => names.includes(group.name) ? names.filter(name => name !== group.name) : [...names, group.name])}>{open ? '▾' : '▸'}</button>
+              <input type="checkbox" aria-label={`Show ${group.name} curves`} checked={drawn === ids.length}
+                ref={el => { if (el) el.indeterminate = drawn > 0 && drawn < ids.length; }}
+                onChange={e => setVisibility(ids, e.target.checked)} />
+              <button className="graph-channel-group-name" title={`Show only the ${group.name} curves (Ctrl/Shift-click adds them)`}
+                onClick={e => chooseGroup(ids, e.ctrlKey || e.metaKey || e.shiftKey)}>
+                <span>{group.name}</span><small>{drawn === ids.length ? ids.length : `${drawn}/${ids.length}`}</small></button>
+            </div>
+            {open && group.items.map(({ track: item, label }) => <div className="graph-channel-row" key={item.id}>
+              <input type="checkbox" aria-label={`Show ${item.label} curve`} checked={isShown(item.id)} onChange={e => setVisibility([item.id], e.target.checked)} />
+              <button className={item.id === track.id ? 'active' : ''} aria-pressed={item.id === track.id} title={`${item.label} — click to show only this curve (Ctrl/Shift-click adds it)`}
+                onClick={e => chooseChannel(item, e.ctrlKey || e.metaKey || e.shiftKey)}>
+                <i style={{ background: colorFor(item) }} />{label}</button></div>)}
+          </div>;
+        })}
       </div>
       <div className="graph-canvas-area" ref={area}>
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Selected bone value curves" data-view={JSON.stringify(bounds)}
@@ -346,7 +387,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
             style={{ stroke: colorFor(item) }} onClick={() => selectTrack(item.id)} />)}
           <line className="graph-playhead-hit" aria-label="Drag current frame" x1={sx(time)} x2={sx(time)} y1={PAD} y2={H - PAD} onPointerDown={beginScrub} />
           <line className="graph-playhead" x1={sx(time)} x2={sx(time)} y1={PAD} y2={H - PAD} />
-          {!preview.length && !hidden.includes(track.id) && handles.map(({ handle, a, b, curve }) => {
+          {!preview.length && isShown(track.id) && handles.map(({ handle, a, b, curve }) => {
             const cx = handle === 1 ? curve.cx1 : curve.cx2, cy = handle === 1 ? curve.cy1 : curve.cy2;
             const key = handle === 1 ? a : b, hx = sx(a.time + (b.time - a.time) * cx), hy = sy(a.value + (b.value - a.value) * cy);
             return <g key={handle} className="graph-tangent"><line x1={sx(key.time)} y1={sy(key.value)} x2={hx} y2={hy} />

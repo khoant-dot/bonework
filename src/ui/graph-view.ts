@@ -17,6 +17,25 @@ export function zoomGraph(v: GraphView, x: number, y: number, factorX: number, f
   const time = v.left + x * (v.right - v.left), value = v.high - y * (v.high - v.low);
   return { left: time - x * width, right: time + (1 - x) * width, low: value - (1 - y) * height, high: value + y * height };
 }
+export interface GraphTrackGroup { name: string; items: { track: GraphTrack; label: string }[] }
+
+/**
+ * Group tracks by the thing they belong to: the text before the first " / " of the label (a bone or slot name).
+ * Each item keeps the rest as its short label, e.g. "confetti-1 / scaleX" becomes group "confetti-1", item "scaleX".
+ * Groups and items keep the order in which they first appear.
+ */
+export function groupGraphTracks(tracks: readonly GraphTrack[]): GraphTrackGroup[] {
+  const groups = new Map<string, GraphTrackGroup>();
+  for (const track of tracks) {
+    const cut = track.label.indexOf(' / ');
+    const name = cut < 0 ? track.label : track.label.slice(0, cut);
+    let group = groups.get(name);
+    if (!group) groups.set(name, group = { name, items: [] });
+    group.items.push({ track, label: cut < 0 ? track.label : track.label.slice(cut + 3) });
+  }
+  return [...groups.values()];
+}
+
 export function graphTicks(low: number, high: number, count: number): number[] {
   const raw = (high - low) / count, power = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].find(n => n * power >= raw)! * power;

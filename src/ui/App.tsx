@@ -101,6 +101,8 @@ export function App() {
   const [selectedBoneId, setSelectedBoneId] = useState<Id | null>(null);
   const [selectedBoneIds, setSelectedBoneIds] = useState<Id[]>([]);
   const [selectedSlotId, setSelectedSlotId] = useState<Id | null>(null);
+  // An attachment picked in the Tree to edit; it applies only while its slot stays selected.
+  const [selectedAttachment, setSelectedAttachment] = useState<{ slotId: Id; key: string } | null>(null);
   const [meshEdit, setMeshEdit] = useState(false);
   const [pathPaint, setPathPaint] = useState<PathPaintOptions | null>(null);
   const [selectedMeshVertex, setSelectedMeshVertex] = useState<number | null>(null);
@@ -483,7 +485,10 @@ export function App() {
   const renameSlotAttachment = (key: string, name: string) => {
     if (!doc || !selectedSlotId) return;
     const next = renameAttachment(doc, selectedSlotId, key, name);
-    if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
+    if (next !== doc) {
+      commitDoc(next); setGraphClipboard(null);
+      setSelectedAttachment(pick => pick && pick.slotId === selectedSlotId && pick.key === key ? { slotId: pick.slotId, key: name.trim() } : pick);
+    }
   };
   const deleteSlotAttachment = (skinId: Id, key: string) => {
     if (!doc || !selectedSlotId) return;
@@ -591,6 +596,7 @@ export function App() {
     const slot = doc?.slots.find(s => s.id === id);
     if (!slot) return;
     setSelectedSlotId(id);
+    setSelectedAttachment(null);
     setSelectedBoneId(slot.boneId);
     setSelectedBoneIds([slot.boneId]);
     setSelectedCurveKey(null);
@@ -602,6 +608,18 @@ export function App() {
     try { commitDoc(changeSlotSetup(doc, selectedSlotId, patch));
       if (patch.attachmentName !== undefined) { setPathPaint(null); setMeshEdit(false); setSelectedMeshVertex(null); } }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const selectAttachment = (slotId: Id, key: string) => { selectSlot(slotId); setSelectedAttachment({ slotId, key }); };
+  /** The Tree eye: draw this attachment in the setup pose, or hide the slot again when it is already the drawn one. */
+  const toggleAttachmentVisible = (slotId: Id, key: string) => {
+    if (!doc || animation) return;
+    const slot = doc.slots.find(item => item.id === slotId);
+    if (!slot) return;
+    const show = slot.attachmentName !== key;
+    try {
+      commitDoc(changeSlotSetup(doc, slotId, { attachmentName: show ? key : null }));
+      selectSlot(slotId); if (show) setSelectedAttachment({ slotId, key });
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const changeSlotColor = (color: RGBA) => {
     if (!doc || !selectedSlotId) return;
@@ -1212,6 +1230,8 @@ export function App() {
           onSelectSkin={selectSkin} onRenameSkin={renameSelectedSkin} onDuplicateSkin={duplicateSelectedSkin} onDeleteSkin={deleteSelectedSkin}
           onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameSlot={renameSelectedSlot} onDeleteSlot={deleteSelectedSlot}
           onRenameAttachment={renameSlotAttachment} onDeleteAttachment={deleteSlotAttachment}
+          selectedAttachmentKey={selectedAttachment && selectedAttachment.slotId === selectedSlotId ? selectedAttachment.key : null}
+          onSelectAttachment={selectAttachment} onToggleAttachmentVisible={toggleAttachmentVisible}
           showTree={showTree} showTransform={showTransform} selectedBoneIds={selectedBoneIds} onToggleBone={toggleBoneSelection} autoKey={autoKey}
           selectedBoneId={selectedBoneId} onSelectBone={selectBone} onChangeBone={editBone} onReparentBone={changeBoneParent}
           selectedSlotId={selectedSlotId} onSelectSlot={selectSlot} onChangeSlotSetup={editSlotSetup} onChangeRegion={editRegion}
