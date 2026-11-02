@@ -1,6 +1,7 @@
 # Slots, images and attachments compared with Spine
 
-Date: 2026-11-02. Scope: Bonework only. Not yet in a packaged build (the last EXE is 0.28.8).
+Date: 2026-11-02. Scope: Bonework only. Shipped in 0.28.9.
+Artifact: `dist/Bonework-0.28.9-portable.exe`, 459,825,284 bytes, SHA256 `67E8DEDDF84DA33168E36622CBFC993EA4772D7E9A90534D421A8914805140B4` (unsigned, default Electron icon). The packaged app reports 0.28.9 and passed a smoke run (`work/smoke-0289.mjs`); the portable EXE opened the fixture window. Release record: `work/release-0.28.9.json`.
 
 How to read this: the "found in Bonework" column was checked by reading and searching the code in this change. The Spine side is described from Spine's published documentation as I know it; it was **not** re-checked against the installed 3.8.75 editor in this session (REA on the installed editor can do that if a point matters).
 

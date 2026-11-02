@@ -1,6 +1,6 @@
 {
   "name": "bonework",
-  "version": "0.28.8",
+  "version": "0.28.9",
   "description": "Bonework: a 2D skeletal animation editor that exports Spine 3.8 data.",
   "main": "out/main/index.js",
   "scripts": {

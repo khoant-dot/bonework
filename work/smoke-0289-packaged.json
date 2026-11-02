@@ -1,0 +1,12 @@
+{
+  "version": "0.28.9",
+  "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-0289-package-aadiZ6\\rig.bonework",
+  "treeSlotsAndAttachments": true,
+  "attachmentIcons": true,
+  "eyeDrawsAttachment": true,
+  "pickedAttachmentNotDrawn": true,
+  "undo": true,
+  "graphChannelGroups": true,
+  "singleCurveOnClick": true,
+  "foldKeepsCurve": true
+}

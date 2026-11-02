@@ -1,0 +1,31 @@
+{
+  "version": "0.28.9",
+  "package": "C:\\Users\\LENOVO\\Documents\\Skills\\bonework\\dist\\Bonework-0.28.9-portable.exe",
+  "bytes": 459825284,
+  "sha256": "67E8DEDDF84DA33168E36622CBFC993EA4772D7E9A90534D421A8914805140B4",
+  "portableWindowTitle": "rig — Bonework",
+  "packagedTreeGraphSmoke": {
+    "version": "0.28.9",
+    "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-0289-package-aadiZ6\\rig.bonework",
+    "treeSlotsAndAttachments": true,
+    "attachmentIcons": true,
+    "eyeDrawsAttachment": true,
+    "pickedAttachmentNotDrawn": true,
+    "undo": true,
+    "graphChannelGroups": true,
+    "singleCurveOnClick": true,
+    "foldKeepsCurve": true
+  },
+  "validation": {
+    "typecheck": "passed",
+    "unitIntegrationPassed": 535,
+    "unitIntegrationSkipped": 6,
+    "electronUniquePassed": 79,
+    "electronOptionalSkipped": 4,
+    "electronNote": "The 79 Playwright tests ran on the same source before the version number changed from 0.28.8 to 0.28.9; after the bump only typecheck, the unit suite and the packaged-app smoke test (work/smoke-0289.mjs) were rerun.",
+    "smokeScripts": [
+      "work/smoke-0289.mjs",
+      "work/smoke-0289-portable.ps1"
+    ]
+  }
+}

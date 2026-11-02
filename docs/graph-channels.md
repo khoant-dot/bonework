@@ -1,6 +1,7 @@
 # Graph channel list: groups and single-curve view
 
-Date: 2026-11-02. Scope: Bonework only. Not yet in a packaged build (the last EXE is 0.28.8).
+Date: 2026-11-02. Scope: Bonework only. Shipped in 0.28.9.
+Artifact: `dist/Bonework-0.28.9-portable.exe`, 459,825,284 bytes, SHA256 `67E8DEDDF84DA33168E36622CBFC993EA4772D7E9A90534D421A8914805140B4` (unsigned, default Electron icon). The packaged app reports 0.28.9 and passed a smoke run (`work/smoke-0289.mjs`); the portable EXE opened the fixture window. Release record: `work/release-0.28.9.json`.
 
 ## What changed
 
