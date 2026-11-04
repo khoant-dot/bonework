@@ -1,6 +1,6 @@
 # Compact UI and mesh weights
 
-Date: 2026-11-04. Scope: Bonework only. Not packaged or committed yet.
+Date: 2026-11-04. Scope: Bonework only. Shipped in 0.28.11. Artifact: `dist/Bonework-0.28.11-portable.exe`, 459898893 bytes, SHA256 `A6CCDE93850F3FD6604E8EC7AA7CF4170446FCF62BF55E38B177D7F45E058EA5` (unsigned). Release record: `work/release-0.28.11.json`.
 
 ## Less text, more icons (Spine-like)
 

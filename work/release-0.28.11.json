@@ -1,0 +1,22 @@
+{
+  "version": "0.28.11",
+  "artifact": "dist/Bonework-0.28.11-portable.exe",
+  "bytes": 459898893,
+  "sha256": "A6CCDE93850F3FD6604E8EC7AA7CF4170446FCF62BF55E38B177D7F45E058EA5",
+  "signed": false,
+  "commit": "b1643ea",
+  "validation": {
+    "typecheck": "clean",
+    "unitTests": "547 passed, 6 skipped",
+    "e2e": "83 passed, 4 skipped, 0 failed; mesh-weights spec passed 3/3 alone",
+    "packagedSmoke": {
+      "version": "0.28.11",
+      "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-02811-package-zLfOtv\\rig.bonework",
+      "iconToolbar": true,
+      "multiBoneBind": true,
+      "interiorVertex": true,
+      "weightBrush": true,
+      "saved": true
+    }
+  }
+}
