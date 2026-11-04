@@ -55,12 +55,14 @@ interface Props {
   onDragPathVertex(skinId: Id, key: string, vertex: number, wx: number, wy: number): void;
   pathPaint: PathPaintOptions | null;
   onPaintPath(skinId: Id, key: string, options: PathPaintOptions, changes: { vertex: number; amount: number }[]): void;
+  /** Double-click inside the edited mesh: add an interior vertex at a world point. */
+  onAddMeshVertex(skinId: Id, key: string, wx: number, wy: number): void;
   onStats(stats: FrameStats): void;
   onError(message: string): void;
 }
 
 export function Viewport({ doc, images, skin, animation, time, showBones, showGrid, showImages, axes, fitToken, selectedBoneId, selectedBoneIds, tool, onSelectBone, onToggleBone, onCreateBone, onDragBone, onPreviewBone, onCancelBonePreview, onRotateBone, onScaleBone, onShearBone,
-  selectedSlotId, meshEdit, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onStats, onError }: Props) {
+  selectedSlotId, meshEdit, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onAddMeshVertex, onStats, onError }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -98,7 +100,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
   }, [doc, animation, time, skin, selectedBoneId, tool, meshEdit, pathPaint, showBones, axes, camera, size]);
   const slot = doc.slots.find(s => s.id === selectedSlotId);
   const key = slot?.attachmentName;
-  let meshInfo: { skinId: Id; key: string; attachment: Extract<Skin['entries'][number]['attachment'], { type: 'mesh' }>; deform?: number[] } | null = null;
+  let meshInfo: { skinId: Id; key: string; attachment: Extract<Skin['entries'][number]['attachment'], { type: 'mesh' }>; deform?: number[]; weights?: number[] } | null = null;
   let pathInfo: { skinId: Id; key: string; xy: number[]; closed: boolean; polygon?: boolean; world?: boolean; weights?: number[] } | null = null;
   if ((meshEdit || pathPaint) && !animation && slot && key) {
     let setupPose = null;
@@ -107,8 +109,12 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       if (!setupPose || !isSlotActive(doc, setupPose, doc.slots.findIndex(item => item.id === slot.id))) break;
       const entry = source?.entries.find(e => e.slotId === slot.id && e.key === key);
       if (entry) { meshInfo = null; pathInfo = null; }
-      if (entry?.attachment.type === 'mesh' && !entry.attachment.vertices.weighted) {
-        meshInfo = { skinId: source.id, key, attachment: entry.attachment };
+      if (entry?.attachment.type === 'mesh' && (!pathPaint || entry.attachment.vertices.weighted)) {
+        const influences = pathPaint && entry.attachment.vertices.weighted ? entry.attachment.vertices.influences : null;
+        meshInfo = { skinId: source.id, key, attachment: entry.attachment, weights: influences?.map(item => {
+          const sum = item.weights.reduce((total, weight) => total + weight, 0);
+          return sum > 0 ? item.boneIds.reduce((total, boneId, i) => total + (boneId === pathPaint?.boneId ? item.weights[i] : 0), 0) / sum : 0;
+        }) };
       }
       const path = setupPose ? pathEditorData(doc, slot.id, entry?.attachment, setupPose) : null;
       const polygon = setupPose ? polygonEditorData(doc, slot.id, entry?.attachment, setupPose) : null;
@@ -219,7 +225,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
             world[meshPreview.vertex * 2] = meshPreview.wx;
             world[meshPreview.vertex * 2 + 1] = meshPreview.wy;
           }
-          drawMeshOverlay(ctx, world, meshInfo.attachment.triangles, camera, size, selectedMeshVertex);
+          drawMeshOverlay(ctx, world, meshInfo.attachment.triangles, camera, size, selectedMeshVertex, meshInfo.weights, meshInfo.attachment.hull);
         }
       }
       if (pathInfo && slot) {
@@ -245,7 +251,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
         const a = worldToScreen(camera, size, ...rotationPreview.origin), b = worldToScreen(camera, size, ...rotationPreview.point);
         ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.strokeStyle = '#f7c560'; ctx.lineWidth = 2; ctx.stroke();
       }
-      if (pathPaint && pathInfo && paintCursor) {
+      if (pathPaint && (pathInfo || meshInfo) && paintCursor) {
         ctx.beginPath(); ctx.arc(paintCursor[0], paintCursor[1], pathPaint.radius, 0, Math.PI * 2);
         ctx.strokeStyle = pathPaint.mode === 'add' ? '#ffce69' : '#ff7c8d'; ctx.lineWidth = 1.5; ctx.stroke();
       }
@@ -272,9 +278,20 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
   };
   const paintAt = (x: number, y: number) => {
     const stroke = paintRef.current;
-    if (!stroke || !pathInfo || !slot) return;
+    if (!stroke || !slot) return;
     const pose = poseAt(doc, null, 0, skin), bone = pose.world[doc.bones.findIndex(item => item.id === slot.boneId)];
     if (!bone) return;
+    const brush = (i: number, wx: number, wy: number) => {
+      const [sx, sy] = worldToScreen(camera, size, wx, wy), distance = Math.hypot(sx - x, sy - y);
+      if (distance >= stroke.options.radius) return;
+      stroke.points.set(i, Math.max(stroke.points.get(i) ?? 0, stroke.options.strength * (1 - distance / stroke.options.radius)));
+    };
+    if (meshInfo) {
+      const world = meshWorldVertices(doc, pose, meshInfo.attachment, bone);
+      for (let i = 0; i + 1 < world.length; i += 2) brush(i / 2, world[i], world[i + 1]);
+      return;
+    }
+    if (!pathInfo) return;
     const count = pathInfo.xy.length / 2;
     for (let i = pathInfo.closed ? 0 : 1; i < (pathInfo.closed ? count : count - 1); i++) {
       const [wx, wy] = transformPoint(bone, pathInfo.xy[i * 2], pathInfo.xy[i * 2 + 1]);
@@ -307,9 +324,10 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
         } catch (err) { onError(err instanceof Error ? err.message : String(err)); }
         return;
       }
-      if (pathPaint && pathInfo && slot) {
+      const paintTarget = meshInfo ?? pathInfo;
+      if (pathPaint && paintTarget && slot) {
         e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
-        paintRef.current = { pointerId: e.pointerId, skinId: pathInfo.skinId, key: pathInfo.key,
+        paintRef.current = { pointerId: e.pointerId, skinId: paintTarget.skinId, key: paintTarget.key,
           options: { ...pathPaint }, points: new Map() };
         setPaintCursor([x, y]);
         try {
@@ -471,7 +489,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       setRotationPreview({ origin: rotation.origin, point: screenToWorld(camera, size, e.clientX - r.left, e.clientY - r.top) });
       return;
     }
-    if (pathPaint && pathInfo) {
+    if (pathPaint && (pathInfo || meshInfo)) {
       const r = hostRef.current!.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
       setPaintCursor([x, y]);
       if (paintRef.current?.pointerId === e.pointerId) {
@@ -497,6 +515,9 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     <div className={`viewport ${panning ? 'panning' : ''}`} ref={hostRef} onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
       onPointerUp={onPointerUp} onPointerLeave={() => { if (!paintRef.current) setPaintCursor(null); }}
       onAuxClick={e => e.preventDefault()}
+      onDoubleClick={e => { if (!meshEdit || pathPaint || animation || !meshInfo) return;
+        const r = hostRef.current!.getBoundingClientRect();
+        onAddMeshVertex(meshInfo.skinId, meshInfo.key, ...screenToWorld(camera, size, e.clientX - r.left, e.clientY - r.top)); }}
       onPointerCancel={() => { onCancelBonePreview(); panRef.current = null; gizmoDragRef.current = null; setPanning(false); drawStartRef.current = null; meshDragRef.current = null; boneDragRef.current = null; rotationDragRef.current = null; setRotationPreview(null); paintRef.current = null;
         setMeshPreview(null); setBonePreview(null); setPaintCursor(null); }} onContextMenu={e => e.preventDefault()}>
       <canvas ref={glRef} className="layer" />

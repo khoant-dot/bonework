@@ -105,7 +105,6 @@ test('slot and attachment rename/delete follow references, are blocked by animat
     const slotButton = (name: string) => page.locator('.draw-order-panel').getByRole('button', { name, exact: true });
     await slotButton('c').click();
     await expect(page.getByRole('heading', { name: 'Slot setup: c' })).toBeVisible();
-    await page.locator('.slot-manager > summary').click();
 
     // Rename the slot, then the attachment (which every skin, the setup image and the animation key follow).
     await page.getByRole('textbox', { name: 'Slot name', exact: true }).fill('palm');

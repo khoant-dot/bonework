@@ -1,4 +1,5 @@
 import { frameOf, SPEEDS, type Playback } from './playback';
+import { UiIcon } from './icons';
 
 interface Props {
   playback: Playback;
@@ -17,12 +18,12 @@ interface Props {
 export function PlaybackBar({ playback, duration, fps, enabled, onToggle, onReverse, onStop, onLoop, onSpeed, onFrame, onFps }: Props) {
   return (
     <footer className="playback">
-      <button aria-label="Play reverse" title="Play reverse" disabled={!enabled} onClick={onReverse}>◀</button>
-      <button aria-label={playback.playing ? 'Pause' : 'Play'} title={playback.playing ? 'Pause' : 'Play'} disabled={!enabled} onClick={onToggle}>{playback.playing ? 'Ⅱ' : '▶'}</button>
-      <button aria-label="Stop" title="Stop and return to frame 0" disabled={!enabled} onClick={onStop}>■</button>
-      <button aria-label="Previous frame" disabled={!enabled || frameOf(playback.time, fps) <= 0}
-        onClick={() => onFrame(Math.max(0, frameOf(playback.time, fps) - 1))}>Prev</button>
-      <button aria-label="Next frame" disabled={!enabled} onClick={() => onFrame(frameOf(playback.time, fps) + 1)}>Next</button>
+      <button aria-label="Play reverse" title="Play reverse" disabled={!enabled} onClick={onReverse} className="icon-btn flip-x"><UiIcon name="play" /></button>
+      <button aria-label={playback.playing ? 'Pause' : 'Play'} title={playback.playing ? 'Pause' : 'Play'} disabled={!enabled} onClick={onToggle} className="icon-btn"><UiIcon name={playback.playing ? 'pause' : 'play'} /></button>
+      <button aria-label="Stop" title="Stop and return to frame 0" disabled={!enabled} onClick={onStop} className="icon-btn"><UiIcon name="stop" /></button>
+      <button aria-label="Previous frame" title="Previous frame" className="icon-btn" disabled={!enabled || frameOf(playback.time, fps) <= 0}
+        onClick={() => onFrame(Math.max(0, frameOf(playback.time, fps) - 1))}><UiIcon name="prev" /></button>
+      <button aria-label="Next frame" title="Next frame" className="icon-btn" disabled={!enabled} onClick={() => onFrame(frameOf(playback.time, fps) + 1)}><UiIcon name="next" /></button>
       <label><input type="checkbox" checked={playback.loop} onChange={e => onLoop(e.target.checked)} /> Loop</label>
       <select value={playback.speed} onChange={e => onSpeed(Number(e.target.value))} aria-label="Speed">
         {SPEEDS.map(s => <option key={s} value={s}>{s}×</option>)}

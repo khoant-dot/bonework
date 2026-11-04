@@ -44,8 +44,8 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
         {doc.bones.filter(b => b.id !== selectedBoneId).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></label>
       <button disabled={!selectedBoneId || !targetBoneId} onClick={() => onAddTransform(targetBoneId)}>+ Transform</button>
-      {!selectedBoneId ? <p className="panel-help">Select the bone that should follow a target first.</p>
-        : !transforms.length && <p className="panel-help">No transform constraints yet. The selected bone will copy parts of its target's transform.</p>}
+      {!selectedBoneId ? <p className="panel-help">Select a bone</p>
+        : null}
     </>
     {transforms.map(info => {
       const mix = transformMixAt(info, animation, time);
@@ -87,8 +87,8 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
         {pathSlots.map(slot => <option key={slot.id} value={slot.id}>{slot.name}</option>)}
       </select></label>
       <button disabled={!selectedBoneId || !targetSlotId} onClick={() => onAddPath(targetSlotId)}>+ Path constraint</button>
-      {!selectedBoneId ? <p className="panel-help">Select the bone to move along a path first.</p>
-        : !paths.length && <p className="panel-help">No path constraints yet. Add a path slot, then constrain the selected bone to it.</p>}
+      {!selectedBoneId ? <p className="panel-help">Select a bone</p>
+        : null}
     </>
     {paths.map(info => {
       const values = pathValuesAt(info, animation, time);

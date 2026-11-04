@@ -5,6 +5,7 @@
 import type { SkeletonDoc } from '../core/model';
 import { transformPoint, type BoneWorld, type Pose } from '../core/pose';
 import { screenToWorld, worldToScreen, type Camera, type Viewport } from './camera';
+import { heatColor } from './weight-colors';
 
 export const BONE_HALF_WIDTH_PX = 5;
 
@@ -115,20 +116,40 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
   });
 }
 
-/** Highlight an editable unweighted mesh in world coordinates. */
-export function drawMeshOverlay(ctx: CanvasRenderingContext2D, world: ArrayLike<number>, triangles: readonly number[], c: Camera, v: Viewport, selected: number | null): void {
+/**
+ * Draw a mesh's triangles and vertices. With `weights` (one bone's weight per vertex) the triangles are filled
+ * with a heat map, as Spine's weights view does. Outline (hull) edges are drawn brighter than interior edges.
+ */
+export function drawMeshOverlay(ctx: CanvasRenderingContext2D, world: ArrayLike<number>, triangles: readonly number[], c: Camera, v: Viewport,
+  selected: number | null, weights?: readonly number[], hull = 0): void {
   const points: Point[] = [];
   for (let i = 0; i < world.length; i += 2) points.push(worldToScreen(c, v, world[i], world[i + 1]));
-  ctx.strokeStyle = '#f7c560';
+  const tri = (i: number) => [points[triangles[i]], points[triangles[i + 1]], points[triangles[i + 2]]] as const;
+  if (weights) for (let i = 0; i < triangles.length; i += 3) {
+    const [a, b, d] = tri(i);
+    if (!a || !b || !d) continue;
+    const average = ((weights[triangles[i]] ?? 0) + (weights[triangles[i + 1]] ?? 0) + (weights[triangles[i + 2]] ?? 0)) / 3;
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.lineTo(...d); ctx.closePath();
+    ctx.fillStyle = heatColor(average, 0.5); ctx.fill();
+  }
+  ctx.strokeStyle = weights ? '#ffffff55' : '#f7c56088';
   ctx.lineWidth = 1;
   for (let i = 0; i < triangles.length; i += 3) {
-    const a = points[triangles[i]], b = points[triangles[i + 1]], d = points[triangles[i + 2]];
+    const [a, b, d] = tri(i);
     if (!a || !b || !d) continue;
     ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.lineTo(...d); ctx.closePath(); ctx.stroke();
   }
+  if (hull >= 3 && points.length >= hull) {
+    ctx.strokeStyle = weights ? '#ffffffaa' : '#f7c560'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(...points[0]);
+    for (let i = 1; i < hull; i++) ctx.lineTo(...points[i]);
+    ctx.closePath(); ctx.stroke();
+  }
+  ctx.lineWidth = 1;
   points.forEach(([x, y], index) => {
-    ctx.beginPath(); ctx.arc(x, y, index === selected ? 6 : 4, 0, Math.PI * 2);
-    ctx.fillStyle = index === selected ? '#ffffff' : '#f7c560'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, index === selected ? 6 : index < hull || !hull ? 4 : 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = index === selected ? '#ffffff' : weights ? heatColor(weights[index] ?? 0) : index < hull || !hull ? '#f7c560' : '#c9a24a';
+    ctx.fill();
     ctx.strokeStyle = '#303030'; ctx.stroke();
   });
 }

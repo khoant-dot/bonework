@@ -75,7 +75,6 @@ test('the Animations list has icons and frame counts, and constraints and events
     await page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true }).click();
     const badge = (heading: string) => page.locator('h2.icon-heading').filter({ hasText: heading }).locator('.count-badge');
     await expect(badge('IK constraints')).toHaveText('0');
-    await expect(page.locator('.ik-panel')).toContainText('No IK constraints yet');
     await expect(page.locator('svg.icon-ik')).toHaveCount(1);
     await expect(page.locator('svg.icon-transform')).toHaveCount(1);
     await expect(page.locator('.constraint-panel svg.icon-path')).toHaveCount(1);

@@ -82,3 +82,50 @@ export type GraphIconName = keyof typeof GRAPH_ICONS;
 export function GraphIcon({ name }: { name: GraphIconName }) {
   return <Icon className={`graph-icon graph-icon-${name}`}>{GRAPH_ICONS[name]}</Icon>;
 }
+
+/** General UI icons for icon-only buttons; the button's hidden label carries the name. */
+const UI_ICONS = {
+  newFile: <><path d="M5 2.5h6.5L15 6v11.5H5Z" /><path d="M11.5 2.5V6H15M10 9v5M7.5 11.5h5" /></>,
+  open: <path d="M2.5 15.5V4.5h5l1.5 2h7.5v2M2.5 15.5l2.5-7h13l-2.5 7Z" />,
+  save: <><path d="M3.5 3.5h10l3 3v10h-13Z" /><path d="M6.5 3.5v4h6v-4M6 16.5v-5h8v5" /></>,
+  export: <><path d="M10 12.5V3M6.5 6.5 10 3l3.5 3.5" /><path d="M4 11v5.5h12V11" /></>,
+  addImage: <><rect x="2.5" y="4" width="11" height="10" rx="1.2" /><path d="M2.5 12 6 8.5l2.5 2.5 2-1.5 3 3" /><path d="M16 9v7M12.5 12.5h7" /></>,
+  undo: <path d="M7.5 5 3.5 9l4 4M3.5 9H12a4.5 4.5 0 0 1 0 9H9" />,
+  redo: <path d="M12.5 5l4 4-4 4M16.5 9H8a4.5 4.5 0 0 0 0 9h3" />,
+  window: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.2" /><path d="M2.5 7h15M8 7v9.5" /></>,
+  view: <><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10Z" /><circle cx="10" cy="10" r="2.3" /></>,
+  plus: <path d="M10 4v12M4 10h12" />,
+  key: <path d="M10 3.5 16.5 10 10 16.5 3.5 10Z" />,
+  rename: <path d="M3.5 16.5 4.5 13 13 4.5l2.5 2.5L7 15.5ZM11.5 6l2.5 2.5" />,
+  trash: <path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6M8.5 9v4.5M11.5 9v4.5" />,
+  duplicate: <><rect x="7" y="7" width="10" height="10" rx="1.5" /><path d="M13 7V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H7" /></>,
+  play: <path d="M6 4v12l10-6Z" />,
+  pause: <path d="M6.5 4v12M13.5 4v12" />,
+  stop: <rect x="5" y="5" width="10" height="10" rx="1" />,
+  prev: <path d="M5 4v12M15 4 7 10l8 6Z" />,
+  next: <path d="M15 4v12M5 4l8 6-8 6Z" />,
+  translate: <path d="M10 2.5v15M2.5 10h15M10 2.5 8 4.5M10 2.5l2 2M10 17.5l-2-2M10 17.5l2-2M2.5 10l2-2M2.5 10l2 2M17.5 10l-2-2M17.5 10l-2 2" />,
+  rotate: <><path d="M15.5 6.5A6.5 6.5 0 1 0 16.5 11" /><path d="M16 2.5v4h-4" /></>,
+  scale: <><rect x="3" y="9" width="8" height="8" /><path d="M9 3h8v8M17 3l-6.5 6.5" /></>,
+  shear: <path d="M6 4h11l-3 12H3Z" />,
+  bone: <><path d="M4 16 13 7" strokeWidth="2.4" /><circle cx="14.5" cy="5.5" r="2.5" /><circle cx="3.8" cy="16.2" r="1.4" /></>,
+  mesh: <path d="M3 15 8 4l9 5-4 7ZM8 4l5 12M3 15l14-6" />,
+  editMesh: <><path d="M3 15 8 4l9 5-4 7Z" /><circle cx="8" cy="4" r="1.6" fill="currentColor" /><circle cx="3" cy="15" r="1.6" fill="currentColor" /><circle cx="17" cy="9" r="1.6" fill="currentColor" /><circle cx="13" cy="16" r="1.6" fill="currentColor" /></>,
+  vertexAdd: <><path d="M3 15 8 4l9 5" /><circle cx="12" cy="13" r="1.8" fill="currentColor" /><path d="M16 14v5M13.5 16.5h5" /></>,
+  vertexDelete: <><path d="M3 15 8 4l9 5" /><circle cx="12" cy="13" r="1.8" fill="currentColor" /><path d="M13.5 16.5h5" /></>,
+  link: <path d="M8.5 11.5a3 3 0 0 0 4.2 0l3-3a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-3 3a3 3 0 0 0 4.2 4.2l1-1" />,
+  bind: <><circle cx="5" cy="15" r="2" /><path d="M6.5 13.5 13 7" /><circle cx="15" cy="5" r="2" /><path d="M3 4l3 3M17 13l-3 3" strokeDasharray="1.5 1.5" /></>,
+  unbind: <><circle cx="5" cy="15" r="2" /><path d="M6.5 13.5l2.5-2.5M11 9l2-2" /><circle cx="15" cy="5" r="2" /><path d="M8 7l4 6" /></>,
+  auto: <><path d="M4 16 13 7" /><path d="M14.5 2.5v3M13 4h3M16.5 8.5v2M15.5 9.5h2M10 2.5v1.5M9.25 3.25h1.5" /></>,
+  smooth: <path d="M2.5 13c2.5-5 5-5 7.5 0s5 5 7.5 0" />,
+  prune: <><circle cx="6" cy="6" r="2.2" /><circle cx="6" cy="14" r="2.2" /><path d="M7.8 7.3 17 15M7.8 12.7 17 5" /></>,
+  brush: <><path d="M16.5 3.5 9 11" /><path d="M9 11c-3-1-5.5 1-5 5.5C8 17 10 14 9 11Z" /></>,
+  weights: <><circle cx="10" cy="10" r="7" /><path d="M10 3v14" /><path d="M10 3a7 7 0 0 1 0 14" fill="currentColor" stroke="none" opacity=".45" /></>,
+  image: <><rect x="3" y="4" width="14" height="12" rx="1.5" /><circle cx="7.5" cy="8.5" r="1.4" /><path d="M3.5 14.5 8 10.5l3 2.5 2.5-2 3 3.5" /></>,
+  replace: <><path d="M4 7h10l-3-3M16 13H6l3 3" /></>,
+  more: <><circle cx="5" cy="10" r="1" fill="currentColor" /><circle cx="10" cy="10" r="1" fill="currentColor" /><circle cx="15" cy="10" r="1" fill="currentColor" /></>,
+} as const;
+export type UiIconName = keyof typeof UI_ICONS;
+export function UiIcon({ name }: { name: UiIconName }) {
+  return <Icon className={`ui-icon ui-icon-${name}`}>{UI_ICONS[name]}</Icon>;
+}

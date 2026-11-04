@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { IconButton } from './IconButton';
 import { suggestAnimationCopyName } from '../core/animation-management';
 import type { Animation } from '../core/model';
 
@@ -34,13 +35,12 @@ function AnimationActionForm({ animation, animations, onRename, onDuplicate, onD
   };
   return <div className="bone-properties animation-actions" role="group" aria-label="Animation actions">
     <form onSubmit={event => { event.preventDefault(); rename(); }}>
-      <label>Name<input aria-label="Animation name" value={name}
-        onChange={event => { setName(event.target.value); setError(''); }} /></label>
-      <div className="animation-action-buttons">
-        <button type="submit" aria-label="Rename animation" disabled={name === animation.name}>Rename</button>
-        <button type="button" aria-label="Duplicate animation"
-          onClick={() => perform(() => onDuplicate(suggestAnimationCopyName(animations, animation.name)))}>Duplicate</button>
-        <button type="button" aria-label="Delete animation" onClick={() => setConfirmDelete(true)}>Delete</button>
+      <div className="name-row"><input aria-label="Animation name" title="Animation name" value={name}
+        onChange={event => { setName(event.target.value); setError(''); }} />
+        <IconButton type="submit" icon="rename" label="Rename animation" disabled={name === animation.name} />
+        <IconButton icon="duplicate" label="Duplicate animation"
+          onClick={() => perform(() => onDuplicate(suggestAnimationCopyName(animations, animation.name)))} />
+        <IconButton icon="trash" label="Delete animation" onClick={() => setConfirmDelete(true)} />
       </div>
     </form>
     {error && <p role="alert">{error}</p>}

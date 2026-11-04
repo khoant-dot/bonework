@@ -36,8 +36,8 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
         {doc.bones.filter(b => b.id !== selectedBoneId && b.id !== childId).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select></label>
       <button disabled={!selectedBoneId || !targetId} onClick={() => selectedBoneId && onAdd(childId ? [selectedBoneId, childId] : [selectedBoneId], targetId)}>+ IK</button>
-      {!selectedBoneId ? <p className="panel-help">Select the bone to move first; its child can be the second bone.</p>
-        : !constraints.length && <p className="panel-help">No IK constraints yet. Pick a target and add one, then key its mix while animating.</p>}
+      {!selectedBoneId ? <p className="panel-help">Select a bone</p>
+        : null}
     </div>
     {raw.length > constraints.length && <p className="panel-help">Some imported IK constraints cannot be previewed or edited.</p>}
     {constraints.map(ik => {

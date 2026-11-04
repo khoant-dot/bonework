@@ -24,7 +24,7 @@ export function EventPanel({ doc, animation, time, onAdd, onChange, onRemove, on
   };
   return <div className="bone-properties event-panel">
     <div className="section-heading"><h2 className="icon-heading"><EventIcon />Events<span className="count-badge">{defs.length}</span></h2><button onClick={onAdd}>+ Event</button></div>
-    {!current && <p className="panel-help">No events yet. Add one, then key it at a frame while animating to fire it at that moment.</p>}
+
     {current && <>
       <label>Name<select aria-label="Event name" value={current.name} onChange={e => setChosen(e.target.value)}>
         {defs.map(def => <option key={def.name} value={def.name}>{def.name}</option>)}

@@ -6,8 +6,21 @@ import { pathEditorData, pathInfluences, type PathPaintOptions } from '../core/e
 import { polygonEditorData, polygonInfluences } from '../core/polygon-attachment';
 import { poseAt } from '../core/animation';
 import { SlotActions } from './SlotActions';
+import { IconButton } from './IconButton';
+import { AttachmentIcon, SlotIcon, UiIcon } from './icons';
+import { meshBoneUsage } from '../core/mesh-weights';
+import { setupOf, setupPositions, vertexCount } from '../core/mesh-weight-math';
+import { weightColor } from '../render/weight-colors';
 import { formatColor, parseColor, type RGBA } from '../core/color';
 import type { Animation, BlendMode, RegionAttachment, SkeletonDoc, Skin } from '../core/model';
+
+export interface MeshWeightActions {
+  auto(skinId: Id, key: string, boneIds: Id[]): void;
+  smooth(skinId: Id, key: string): void;
+  prune(skinId: Id, key: string): void;
+  unbind(skinId: Id, key: string): void;
+  removeBone(skinId: Id, key: string, boneId: Id): void;
+}
 
 interface Props {
   doc: SkeletonDoc;
@@ -49,6 +62,7 @@ interface Props {
   onAddInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
   onChangeInfluence(skinId: Id, key: string, vertex: number, boneId: Id, patch: { weight?: number; x?: number; y?: number }): void;
   onRemoveInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
+  onMeshWeights: MeshWeightActions;
   onRenameSlot(name: string): void;
   onDeleteSlot(): void;
   onRenameAttachment(key: string, name: string): void;
@@ -57,13 +71,17 @@ interface Props {
 
 const regionFields = ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height'] as const;
 const blends: BlendMode[] = ['normal', 'additive', 'multiply', 'screen'];
+const REGION_SHORT: Record<typeof regionFields[number], string> = { x: 'X', y: 'Y', rotation: 'R', scaleX: 'SX', scaleY: 'SY', width: 'W', height: 'H' };
+const BRUSH_LABEL = { add: 'Add', erase: 'Sub', replace: 'Set' } as const;
+const BRUSH_TITLE = { add: 'Add weight to the bone', erase: 'Remove weight from the bone', replace: 'Set the weight towards the strength' } as const;
+const round = (value: number) => Math.round(value * 100) / 100;
 
 export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, activeAttachmentKey,
   onChangeSlotSetup, onChangeRegion, onKeyAttachment, onDeleteKey, onSeekKey,
   activeSlotColor, onChangeSlotColor, onKeySlotColor, onDeleteSlotColorKey, onReplaceSkinImage, meshEdit, pathPaint, onPathPaintChange, selectedMeshVertex,
   onSelectMeshVertex, onToggleMeshEdit, onConvertMesh, onMoveMeshVertex, onMovePathVertex, onChangePolygonEnd, onInsertMeshVertex, onDeleteMeshVertex,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey, onCreateLinkedMesh,
-  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence,
+  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
   onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
   const [deformVertex, setDeformVertex] = useState(0);
   const [linkedKey, setLinkedKey] = useState('');
@@ -73,6 +91,7 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
   const [weightBoneId, setWeightBoneId] = useState('');
   const [pathWeightBone, setPathWeightBone] = useState('');
   const [polygonWeightBone, setPolygonWeightBone] = useState('');
+  const [pendingBones, setPendingBones] = useState<Id[]>([]);
   const slot = doc.slots.find(s => s.id === slotId);
   if (!slot) return null;
   const entries = new Map<string, { skinId: Id; attachment: typeof skin.entries[number]['attachment'] }>();
@@ -107,8 +126,19 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
   const deformMesh = deformAttachment(doc, region?.attachment);
   const meshXY = deformMesh && !deformMesh.vertices.weighted ? deformMesh.vertices.xy : null;
   const shownDeformVertex = meshEdit && selectedMeshVertex !== null ? selectedMeshVertex : deformVertex;
-  const vertex = mesh && !mesh.vertices.weighted && selectedMeshVertex !== null && selectedMeshVertex < mesh.vertices.xy.length / 2
-    ? [mesh.vertices.xy[selectedMeshVertex * 2], mesh.vertices.xy[selectedMeshVertex * 2 + 1]] : null;
+  const vertexTotal = mesh ? vertexCount(mesh) : 0;
+  let vertex: number[] | null = null;
+  if (mesh && selectedMeshVertex !== null && selectedMeshVertex < vertexTotal) {
+    if (!mesh.vertices.weighted) vertex = [mesh.vertices.xy[selectedMeshVertex * 2], mesh.vertices.xy[selectedMeshVertex * 2 + 1]];
+    else try {
+      const { pose, slotBone } = setupOf(doc, slot.id), { local } = setupPositions(doc, pose, slotBone, mesh);
+      vertex = [local[selectedMeshVertex * 2], local[selectedMeshVertex * 2 + 1]];
+    } catch { /* A zero-scale slot bone: no numeric fields. */ }
+  }
+  const usage = new Map(mesh ? meshBoneUsage(mesh).map(item => [item.boneId, item]) : []);
+  const pending = pendingBones.filter(id => doc.bones.some(bone => bone.id === id) && !usage.has(id));
+  const weightBones = mesh?.vertices.weighted ? [...usage.keys(), ...pending] : pending.length ? pending : [slot.boneId];
+  const paintBone = weightBones.includes(weightBoneId) ? weightBoneId : weightBones[0];
   const simpleMesh = mesh && !mesh.vertices.weighted && mesh.hull === mesh.vertices.xy.length / 2
     && mesh.triangles.length === 3 * (mesh.hull - 2);
   const keys = animation?.slots?.[slot.id]?.attachment ?? [];
@@ -122,22 +152,29 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
     slot.name, active!) : [];
 
   return <div className="bone-properties slot-properties" key={`${slot.id}-${skin.id}`}>
-    <h2>{animation ? 'Animate slot' : 'Slot setup'}: {slot.name}</h2>
-    <label>Image<select aria-label="Slot image" value={shown ?? ''}
+    <h2 className="icon-heading panel-title" aria-label={`${animation ? 'Animate slot' : 'Slot setup'}: ${slot.name}`}>
+      <SlotIcon />{slot.name}<span className={`mode-tag${animation ? ' animate' : ''}`}>{animation ? 'Animate' : 'Setup'}</span></h2>
+    <div className="prop-row"><UiIcon name="image" /><select aria-label="Slot image" title="Image shown by the slot" value={shown ?? ''}
       onChange={e => animation ? onKeyAttachment(e.target.value || null) : onChangeSlotSetup({ attachmentName: e.target.value || null })}>
-      <option value="">None (hidden)</option>
+      <option value="">None</option>
       {[...entries.keys()].map(key => <option key={key} value={key}>{key}</option>)}
-    </select></label>
-    {!canvasEditable && <p className="panel-help picked-hint">“{active}” is not drawn in the setup pose. Numbers and weights can be edited here;
-      click its eye in the Tree to draw it and edit points on the canvas.</p>}
-    <label>Tint<input aria-label="Slot tint" type="color" value={`#${formatColor(color, false)}`}
-      onChange={e => onChangeSlotColor({ ...parseColor(e.target.value.slice(1)), a: color.a })} /></label>
-    <label>Opacity<input aria-label="Slot opacity" type="number" min="0" max="1" step="0.01"
-      key={`opacity-${color.a}`} defaultValue={color.a}
-      onBlur={e => { if (e.target.value !== String(color.a)) onChangeSlotColor({ ...color, a: Number(e.target.value) }); }}
-      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>
+    </select>
+      {!animation && skin.id !== doc.skins[0]?.id && shown !== null &&
+        <IconButton icon="replace" label="Replace active image in this skin…" onClick={onReplaceSkinImage} />}</div>
+    {!canvasEditable && <p className="panel-help picked-hint">“{active}” is not drawn. Click its eye in the Tree to edit it on the canvas.</p>}
+    <div className="prop-row color-row">
+      <input aria-label="Slot tint" title="Tint" type="color" value={`#${formatColor(color, false)}`}
+        onChange={e => onChangeSlotColor({ ...parseColor(e.target.value.slice(1)), a: color.a })} />
+      <input aria-label="Slot opacity" title="Opacity (0–1)" type="number" min="0" max="1" step="0.01"
+        key={`opacity-${color.a}`} defaultValue={color.a}
+        onBlur={e => { if (e.target.value !== String(color.a)) onChangeSlotColor({ ...color, a: Number(e.target.value) }); }}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      {!animation && <select aria-label="Slot blend" title="Blend mode" value={slot.blend} onChange={e => onChangeSlotSetup({ blend: e.target.value as BlendMode })}>
+        {blends.map(blend => <option key={blend} value={blend}>{blend}</option>)}
+      </select>}
+      {animation && <IconButton icon="key" label="Key color" className={`key-btn${colorKeyedNow ? ' has-key' : ''}`} onClick={onKeySlotColor} />}
+    </div>
     {animation && <>
-      <button className={colorKeyedNow ? 'has-key' : ''} onClick={onKeySlotColor}>Key color</button>
       <div className="key-list slot-key-list">{colorKeys.map(key => <span className="key-chip" key={key.time}>
         <button onClick={() => onSeekKey(key.time)}>{Math.round(key.time * doc.fps)}: {formatColor(key.color)}</button>
         <button aria-label={`Delete color key at frame ${Math.round(key.time * doc.fps)}`}
@@ -146,7 +183,7 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
     </>}
     {animation && deformMesh && region && <div className="region-properties mesh-properties">
       <h2>{mesh ? 'Mesh' : region.attachment.type === 'preserved' && region.attachment.spineType === 'path' ? 'Path' : 'Polygon'} deform: {active}</h2>
-      <button onClick={() => onKeyDeform(region.skinId, active!)}>Key deform</button>
+      <IconButton icon="key" label="Key deform" className="key-btn" onClick={() => onKeyDeform(region.skinId, active!)} />
       <button className={meshEdit ? 'has-key' : ''} onClick={onToggleMeshEdit}>
         {meshEdit ? 'Finish deform edit' : 'Edit deform on canvas'}
       </button>
@@ -173,7 +210,7 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
       </span>)}</div>
     </div>}
     {animation ? <>
-      <button className={keyedNow ? 'has-key' : ''} onClick={() => onKeyAttachment(active)}>Key attachment</button>
+      <IconButton icon="key" label="Key attachment" className={`key-btn${keyedNow ? ' has-key' : ''}`} onClick={() => onKeyAttachment(active)} />
       <div className="key-list slot-key-list">{keys.map(key => <span className="key-chip" key={key.time}>
         <button onClick={() => onSeekKey(key.time)}>{Math.round(key.time * doc.fps)}: {key.name ?? 'hidden'}</button>
         <button aria-label={`Delete attachment key at frame ${Math.round(key.time * doc.fps)}`}
@@ -183,19 +220,15 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
       <SlotActions doc={doc} slot={slot} attachmentKey={active}
         attachmentSkinId={region?.skinId ?? null} onRenameSlot={onRenameSlot} onDeleteSlot={onDeleteSlot}
         onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
-      <label>Blend<select aria-label="Slot blend" value={slot.blend} onChange={e => onChangeSlotSetup({ blend: e.target.value as BlendMode })}>
-        {blends.map(blend => <option key={blend} value={blend}>{blend}</option>)}
-      </select></label>
-      {skin.id !== doc.skins[0]?.id && shown !== null &&
-        <button onClick={onReplaceSkinImage}>Replace active image in this skin…</button>}
       {regionAttachment && region && <div className="region-properties" key={`${region.skinId}-${active}`}>
-        <h2>Region: {active}</h2>
-        {regionFields.map(field => <label key={field}>{field}<input type="number" step="any"
-          key={`${field}-${regionAttachment[field]}`} defaultValue={regionAttachment[field]}
-          onBlur={e => { if (e.target.value !== String(regionAttachment[field])) onChangeRegion(region.skinId, active!, { [field]: Number(e.target.value) }); }}
-          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>)}
+        <h2 className="section-title" aria-label={`Region: ${active}`}><AttachmentIcon kind="region" />Region
+          <span className="title-tools"><IconButton icon="mesh" label="Convert to mesh" onClick={() => onConvertMesh(region.skinId, active!)} /></span></h2>
+        <div className="field-grid">{regionFields.map(field => <label key={field} title={field}><span>{REGION_SHORT[field]}</span>
+          <input type="number" step="any" aria-label={field}
+            key={`${field}-${regionAttachment[field]}`} defaultValue={regionAttachment[field]}
+            onBlur={e => { if (e.target.value !== String(regionAttachment[field])) onChangeRegion(region.skinId, active!, { [field]: Number(e.target.value) }); }}
+            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>)}</div>
       </div>}
-      {regionAttachment && region && <button onClick={() => onConvertMesh(region.skinId, active!)}>Convert to mesh</button>}
       {region?.attachment.type === 'preserved' && ['clipping', 'boundingbox'].includes(region.attachment.spineType) &&
         <div className="region-properties"><h2>{region.attachment.spineType === 'clipping' ? 'Clipping' : 'Bounding box'}: {active}</h2>
           {region.attachment.spineType === 'clipping' && <label>End slot<select aria-label="Clipping end slot"
@@ -336,67 +369,114 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
         </> : <p className="panel-help">Path points or weights are invalid, or the slot bone has zero scale.</p>}
       </div>}
       {mesh && region && <div className="region-properties mesh-properties" key={`${region.skinId}-${active}`}>
-        <h2>Mesh: {active}</h2>
-        <label>Linked key<input aria-label="Linked mesh key" value={linkedKey} onChange={e => setLinkedKey(e.target.value)} /></label>
-        <label>Image path<input aria-label="Linked mesh image" value={linkedImage} onChange={e => setLinkedImage(e.target.value)} /></label>
-        <label>Inherit deform<input aria-label="Inherit deform" type="checkbox" checked={inheritDeform}
-          onChange={e => setInheritDeform(e.target.checked)} /></label>
-        <button disabled={!linkedKey.trim() || !linkedImage.trim()}
-          onClick={() => { onCreateLinkedMesh(region.skinId, active!, linkedKey, linkedImage, inheritDeform); setLinkedKey(''); }}>Create linked mesh</button>
-        <button className={meshEdit ? 'has-key' : ''} disabled={mesh.vertices.weighted || !canvasEditable} onClick={onToggleMeshEdit}>
-          {meshEdit ? 'Finish mesh edit' : 'Edit vertices'}
-        </button>
-        <label>Weight bone<select aria-label="Weight bone" value={weightBoneId || slot.boneId}
-          onChange={e => setWeightBoneId(e.target.value)}>
-          {doc.bones.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-        </select></label>
-        {mesh.vertices.weighted ? <div className="weight-editor">
-          <label>Vertex<select aria-label="Weight vertex" value={Math.min(weightVertex, mesh.vertices.influences.length - 1)}
-            onChange={e => setWeightVertex(Number(e.target.value))}>
-            {mesh.vertices.influences.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
-          </select></label>
-          {(() => {
-            const index = Math.min(weightVertex, mesh.vertices.influences.length - 1);
+        <h2 className="section-title" aria-label={`Mesh: ${active}`}><AttachmentIcon kind="mesh" />Mesh
+          <small>{vertexTotal}v · {mesh.triangles.length / 3}t</small></h2>
+        <div className="icon-toolbar" role="toolbar" aria-label="Mesh tools">
+          <IconButton icon="editMesh" label={meshEdit ? 'Finish mesh edit' : 'Edit vertices'} aria-pressed={meshEdit}
+            title={meshEdit ? 'Finish editing vertices' : 'Edit vertices: drag to move, double-click inside the mesh to add one'}
+            className={meshEdit ? 'tool-on' : ''} disabled={!canvasEditable} onClick={onToggleMeshEdit} />
+          <IconButton icon="vertexAdd" label="Insert after vertex" title="Insert an outline vertex after the selected one"
+            disabled={selectedMeshVertex === null || selectedMeshVertex >= mesh.hull} onClick={() => onInsertMeshVertex(region.skinId, active!)} />
+          <IconButton icon="vertexDelete" label="Delete vertex" title="Delete the selected vertex"
+            disabled={selectedMeshVertex === null || vertexTotal <= 3 || selectedMeshVertex < mesh.hull && mesh.hull <= 3}
+            onClick={() => onDeleteMeshVertex(region.skinId, active!)} />
+          {vertex && selectedMeshVertex !== null && <span className="vertex-fields">
+            <span className="vertex-tag" title="Selected vertex">#{selectedMeshVertex + 1}</span>
+            {(['x', 'y'] as const).map((axis, i) => <input key={`${selectedMeshVertex}-${axis}-${vertex[i]}`} aria-label={axis} title={axis}
+              type="number" step="any" defaultValue={round(vertex[i])}
+              onBlur={e => { if (e.target.value !== String(round(vertex[i]))) onMoveMeshVertex(region.skinId, active!, selectedMeshVertex,
+                i === 0 ? Number(e.target.value) : vertex[0], i === 1 ? Number(e.target.value) : vertex[1]); }}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />)}
+          </span>}
+        </div>
+        <div className="weight-editor mesh-weights">
+          <h3 className="section-title"><UiIcon name="weights" />Weights
+            <span className="title-tools">
+              {!mesh.vertices.weighted
+                ? <IconButton icon="bind" label="Bind mesh to bone" title="Bind to the listed bones with Auto weights"
+                  onClick={() => onMeshWeights.auto(region.skinId, active!, weightBones)} />
+                : <>
+                  <IconButton icon="auto" label="Auto weights" title="Auto: weight by distance to the listed bones"
+                    onClick={() => onMeshWeights.auto(region.skinId, active!, weightBones)} />
+                  <IconButton icon="smooth" label="Smooth weights" onClick={() => onMeshWeights.smooth(region.skinId, active!)} />
+                  <IconButton icon="prune" label="Prune weights" title="Prune: drop influences under 5%, keep 4 bones per vertex"
+                    onClick={() => onMeshWeights.prune(region.skinId, active!)} />
+                  <IconButton icon="brush" label={pathPaint ? 'Finish weight painting' : 'Paint weights'} aria-pressed={pathPaint !== null}
+                    className={pathPaint ? 'tool-on' : ''} disabled={!canvasEditable}
+                    onClick={() => onPathPaintChange(pathPaint ? null : { boneId: paintBone, radius: 36, strength: 0.25, mode: 'add' })} />
+                  <IconButton icon="unbind" label="Unbind mesh" title="Remove the weights; the mesh keeps its shape"
+                    onClick={() => onMeshWeights.unbind(region.skinId, active!)} />
+                </>}
+            </span></h3>
+          <ul className="weight-bones" aria-label="Weight bones">
+            {weightBones.map((boneId, i) => {
+              const name = doc.bones.find(bone => bone.id === boneId)?.name ?? 'Missing bone', used = usage.get(boneId);
+              return <li key={boneId} className={boneId === paintBone ? 'active' : ''}>
+                <button className="weight-bone" aria-pressed={boneId === paintBone} title={`Paint ${name}`}
+                  onClick={() => { setWeightBoneId(boneId); if (pathPaint) onPathPaintChange({ ...pathPaint, boneId }); }}>
+                  <span className="bone-swatch" style={{ background: weightColor(i) }} /><span className="list-name">{name}</span>
+                  {used && <small>{Math.round(used.total / vertexTotal * 100)}%</small>}</button>
+                <IconButton icon="trash" label={`Remove ${name} from weights`} disabled={weightBones.length === 1}
+                  onClick={() => { setPendingBones(list => list.filter(id => id !== boneId));
+                    if (used) onMeshWeights.removeBone(region.skinId, active!, boneId); }} />
+              </li>;
+            })}
+          </ul>
+          <select aria-label="Weight bone" title="Add a bone to the list" value=""
+            onChange={e => { const id = e.target.value; if (!id) return; setPendingBones(list => list.length || mesh.vertices.weighted ? [...list, id] : [slot.boneId, id]); setWeightBoneId(id);
+              if (pathPaint) onPathPaintChange({ ...pathPaint, boneId: id }); }}>
+            <option value="">+ Bone</option>
+            {doc.bones.filter(bone => !weightBones.includes(bone.id)).map(bone => <option key={bone.id} value={bone.id}>{bone.name}</option>)}
+          </select>
+          {pathPaint && <div className="brush-row" role="group" aria-label="Weight brush">
+            {(['add', 'erase', 'replace'] as const).map(mode => <button key={mode} aria-pressed={pathPaint.mode === mode}
+              className={pathPaint.mode === mode ? 'tool-on' : ''} title={BRUSH_TITLE[mode]}
+              onClick={() => onPathPaintChange({ ...pathPaint, mode })}>{BRUSH_LABEL[mode]}</button>)}
+            <input aria-label="Brush radius" title="Brush radius (px)" type="number" min="8" max="150" step="1" value={pathPaint.radius}
+              onChange={e => { const value = Number(e.target.value); if (value >= 8 && value <= 150) onPathPaintChange({ ...pathPaint, radius: value }); }} />
+            <input aria-label="Brush strength" title="Brush strength" type="number" min="0.01" max="1" step="0.05" value={pathPaint.strength}
+              onChange={e => { const value = Number(e.target.value); if (value >= 0.01 && value <= 1) onPathPaintChange({ ...pathPaint, strength: value }); }} />
+          </div>}
+          {mesh.vertices.weighted && (() => {
+            const index = selectedMeshVertex !== null && selectedMeshVertex < mesh.vertices.influences.length ? selectedMeshVertex
+              : Math.min(weightVertex, mesh.vertices.influences.length - 1);
             const influence = mesh.vertices.influences[index];
             if (!influence) return null;
-            return <>
+            return <details className="sub-details vertex-weights">
+              <summary>Vertex <select aria-label="Weight vertex" value={index} onClick={e => e.stopPropagation()}
+                onChange={e => { setWeightVertex(Number(e.target.value)); onSelectMeshVertex(Number(e.target.value)); }}>
+                {mesh.vertices.influences.map((_, i) => <option key={i} value={i}>#{i + 1}</option>)}
+              </select></summary>
               {influence.boneIds.map((boneId, i) => <div className="influence-row" key={boneId}>
-                <strong>{doc.bones.find(b => b.id === boneId)?.name ?? 'Missing bone'}</strong>
+                <span className="list-name">{doc.bones.find(b => b.id === boneId)?.name ?? 'Missing bone'}</span>
                 {(['weight', 'x', 'y'] as const).map(field => {
                   const value = field === 'weight' ? influence.weights[i] : field === 'x' ? influence.xs[i] : influence.ys[i];
-                  return <label key={field}>{field}<input aria-label={`${field} for ${doc.bones.find(b => b.id === boneId)?.name}`}
-                    type="number" step="any" key={`${index}-${boneId}-${field}-${value}`} defaultValue={value}
-                    onBlur={e => { if (e.target.value !== String(value)) onChangeInfluence(region.skinId, active!, index, boneId,
+                  return <input key={`${index}-${boneId}-${field}-${value}`} aria-label={`${field} for ${doc.bones.find(b => b.id === boneId)?.name}`}
+                    title={field} type="number" step="any" defaultValue={round(value)}
+                    onBlur={e => { if (e.target.value !== String(round(value))) onChangeInfluence(region.skinId, active!, index, boneId,
                       { [field]: Number(e.target.value) }); }}
-                    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;
+                    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
                 })}
-                <button disabled={influence.boneIds.length === 1}
-                  onClick={() => onRemoveInfluence(region.skinId, active!, index, boneId)}>Remove influence</button>
+                <IconButton icon="trash" label="Remove influence" disabled={influence.boneIds.length === 1}
+                  onClick={() => onRemoveInfluence(region.skinId, active!, index, boneId)} />
               </div>)}
-              <button disabled={influence.boneIds.includes(weightBoneId || slot.boneId)}
-                onClick={() => onAddInfluence(region.skinId, active!, index, weightBoneId || slot.boneId)}>Add influence</button>
-            </>;
+              <IconButton icon="plus" label="Add influence" title={`Add ${doc.bones.find(b => b.id === paintBone)?.name ?? 'bone'} to this vertex`}
+                disabled={influence.boneIds.includes(paintBone)} onClick={() => onAddInfluence(region.skinId, active!, index, paintBone)} />
+            </details>;
           })()}
-        </div> : <>
-          <button onClick={() => onBindMesh(region.skinId, active!, weightBoneId || slot.boneId)}>Bind mesh to bone</button>
-          <p className="panel-help">Drag a vertex on the canvas to reshape this mesh.</p>
-          {vertex && selectedMeshVertex !== null && <>
-            <p>Vertex {selectedMeshVertex + 1}</p>
-            {(['x', 'y'] as const).map((axis, i) => <label key={`${selectedMeshVertex}-${axis}`}>{axis}<input type="number" step="any"
-              key={`${axis}-${vertex[i]}`} defaultValue={vertex[i]}
-              onBlur={e => { if (e.target.value !== String(vertex[i])) onMoveMeshVertex(region.skinId, active!, selectedMeshVertex,
-                i === 0 ? Number(e.target.value) : vertex[0], i === 1 ? Number(e.target.value) : vertex[1]); }}
-              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>)}
-            <div className="mesh-actions">
-              <button disabled={!simpleMesh} onClick={() => onInsertMeshVertex(region.skinId, active!)}>Insert after vertex</button>
-              <button disabled={!simpleMesh || mesh.hull <= 3} onClick={() => onDeleteMeshVertex(region.skinId, active!)}>Delete vertex</button>
-            </div>
-          </>}
-        </>}
+        </div>
+        <details className="sub-details linked-mesh">
+          <summary><UiIcon name="link" />Linked mesh</summary>
+          <input aria-label="Linked mesh key" placeholder="Key" value={linkedKey} onChange={e => setLinkedKey(e.target.value)} />
+          <input aria-label="Linked mesh image" placeholder="Image path" value={linkedImage} onChange={e => setLinkedImage(e.target.value)} />
+          <label className="check" title="Use this mesh's deform keys"><input aria-label="Inherit deform" type="checkbox" checked={inheritDeform}
+            onChange={e => setInheritDeform(e.target.checked)} />Deform</label>
+          <IconButton icon="plus" label="Create linked mesh" disabled={!linkedKey.trim() || !linkedImage.trim()}
+            onClick={() => { onCreateLinkedMesh(region.skinId, active!, linkedKey, linkedImage, inheritDeform); setLinkedKey(''); }} />
+        </details>
       </div>}
       {region?.attachment.type === 'preserved' && region.attachment.spineType === 'linkedmesh' &&
-        <p className="panel-help">Linked mesh uses the geometry and weights of {String(region.attachment.raw.parent)}.</p>}
-      <p className="panel-help">Select this slot, then use Add PNGs… to add another image.</p>
+        <p className="panel-help">Linked to {String(region.attachment.raw.parent)}.</p>}
     </>}
   </div>;
 }

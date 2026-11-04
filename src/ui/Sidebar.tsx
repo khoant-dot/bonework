@@ -1,9 +1,10 @@
 import type { Id } from '../core/ids';
+import { IconButton } from './IconButton';
 import type { RGBA } from '../core/color';
 import type { Animation, BlendMode, Bone, Curve, RegionAttachment, SkeletonDoc, Skin } from '../core/model';
 import type { LocalTransform } from '../core/pose';
 import type { BoneChannel } from '../core/edit-animation';
-import { SlotPanel } from './SlotPanel';
+import { SlotPanel, type MeshWeightActions } from './SlotPanel';
 import { CurvePanel } from './CurvePanel';
 import { IkPanel } from './IkPanel';
 import { EventPanel } from './EventPanel';
@@ -13,7 +14,7 @@ import { SkinActions } from './SkinActions';
 import { activeBoneFlags } from '../core/skin-activation';
 import { BoneTree } from './BoneTree';
 import { BoneActions } from './BoneActions';
-import { AnimationIcon, AttachmentIcon, SetupPoseIcon, SlotIcon } from './icons';
+import { AnimationIcon, AttachmentIcon, SetupPoseIcon, SlotIcon, UiIcon, type UiIconName } from './icons';
 import { animationDuration } from '../core/animation';
 import { slotNodes } from '../core/slot-tree';
 import { ConstraintPanel } from './ConstraintPanel';
@@ -96,6 +97,7 @@ interface Props {
   onAddInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
   onChangeInfluence(skinId: Id, key: string, vertex: number, boneId: Id, patch: { weight?: number; x?: number; y?: number }): void;
   onRemoveInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
+  onMeshWeights: MeshWeightActions;
   onAddIk(bones: Id[], target: Id): void;
   onChangeIk(name: string, patch: Parameters<typeof changeIkConstraint>[2]): void;
   onRemoveIk(name: string): void;
@@ -131,7 +133,14 @@ interface Props {
   onToggleAttachmentVisible(slotId: Id, key: string): void;
 }
 
-const numericFields = ['x', 'y', 'length', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY'] as const;
+const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length' | 'rotation' | 'scaleX' | 'scaleY' | 'shearX' | 'shearY')[] }[] = [
+  { label: 'Rotate', icon: 'rotate', fields: ['rotation'] },
+  { label: 'Translate', icon: 'translate', fields: ['x', 'y'] },
+  { label: 'Scale', icon: 'scale', fields: ['scaleX', 'scaleY'] },
+  { label: 'Shear', icon: 'shear', fields: ['shearX', 'shearY'] },
+  { label: 'Length', icon: 'bone', fields: ['length'] },
+];
+const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
 const channels: { name: BoneChannel; fields: (keyof LocalTransform)[] }[] = [
   { name: 'translate', fields: ['x', 'y'] },
   { name: 'rotate', fields: ['rotation'] },
@@ -154,7 +163,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   onAddIk, onChangeIk, onRemoveIk, onKeyIk, onDeleteIkKey,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey,
   onAddEvent, onChangeEvent, onRemoveEvent, onKeyEvent, onDeleteEventKey, onCreateLinkedMesh,
-  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence,
+  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
   onDuplicateBone, onDeleteBone, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment,
@@ -212,11 +221,13 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
             <option value="noRotationOrReflection">No rotation or reflection</option><option value="noScale">No scale</option>
             <option value="noScaleOrReflection">No scale or reflection</option>
           </select></label>}
-          {numericFields.map(field => (
-            <label key={field}>{field}<input type="number" step="any" key={`${bone.id}-${field}-${bone[field]}`} defaultValue={bone[field]}
+          {setupRows.map(({ label, icon, fields }) => <div className="tf-row" key={label}>
+            <span className="tf-name" title={label}><UiIcon name={icon} />{label}</span>
+            <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${field}-${bone[field]}`} aria-label={field} title={field}
+              type="number" step="any" defaultValue={bone[field]}
               onBlur={e => { if (e.target.value !== String(bone[field])) onChangeBone({ [field]: Number(e.target.value) }); }}
-              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>
-          ))}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />)}</div>
+          </div>)}
         </div>
       )}
       {bone && animation && animatedLocal && (
@@ -224,23 +235,22 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
           <h2>Transform · {bone.name}</h2>
           {channels.map(({ name, fields }) => {
             const keyed = timelines?.[name]?.some(key => Math.abs(key.time - Math.round(time * doc.fps) / doc.fps) < 1e-8);
-            return <div className="channel-row" key={name}>
-              <div className="channel-heading"><span>{name}</span><button className={keyed ? 'has-key' : ''}
-                onClick={() => onKeyBone(name)}>Key {name}</button></div>
-              {fields.map(field => <label key={field}>{field}<input type="number" step="any"
-                key={`${bone.id}-${animation.id}-${field}-${animatedLocal[field]}`} defaultValue={animatedLocal[field]}
+            return <div className="tf-row channel-row" key={name}>
+              <span className="tf-name" title={name}><UiIcon name={CHANNEL_ICON[name]} />{name}</span>
+              <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${animation.id}-${field}-${animatedLocal[field]}`}
+                aria-label={field} title={field} type="number" step="any" defaultValue={animatedLocal[field]}
                 onBlur={e => { if (e.target.value !== String(animatedLocal[field]))
                   (autoKey ? onKeyBone : onPreviewBone)(name, { [field]: Number(e.target.value) }); }}
-                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>)}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />)}</div>
+              <IconButton icon="key" label={`Key ${name}`} className={`key-btn${keyed ? ' has-key' : ''}`} onClick={() => onKeyBone(name)} />
             </div>;
           })}
         </div>
       )}
-        {!bone && <p className="panel-help">Select a bone to edit its transform.</p>}
       </section>}
     </aside>}
     <aside className="sidebar scene-sidebar">
-      <div className="section-heading animation-heading"><h2 className="icon-heading"><AnimationIcon />Animations</h2><button onClick={onCreateAnimation}>+ Animation</button></div>
+      <div className="section-heading animation-heading"><h2 className="icon-heading"><AnimationIcon />Animations</h2><IconButton icon="plus" label="+ Animation" title="New animation" onClick={onCreateAnimation} /></div>
       <ul className="list">
         <li className={selected === null ? 'active' : ''} onClick={() => onSelect(null)}><SetupPoseIcon /><span className="list-name">Setup pose</span></li>
         {animations.map(a => (
@@ -264,7 +274,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
             onClick={() => onMoveSlotOrder(slotId, 1)}>↑</button>
         </div>)}
         {animation && <>
-          <button className="draw-order-key" onClick={onKeyDrawOrder}>Key draw order</button>
+          <IconButton icon="key" label="Key draw order" className="draw-order-key key-btn" onClick={onKeyDrawOrder} />
           <div className="key-list slot-key-list">{(animation.drawOrder ?? []).map(key => <span className="key-chip" key={key.time}>
             <button onClick={() => onSeekKey(key.time)}>{Math.round(key.time * doc.fps)}</button>
             <button aria-label={`Delete draw order key at frame ${Math.round(key.time * doc.fps)}`}
@@ -293,7 +303,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
         onInsertMeshVertex={onInsertMeshVertex} onDeleteMeshVertex={onDeleteMeshVertex}
         onKeyDeform={onKeyDeform} onEditDeformVertex={onEditDeformVertex} onDeleteDeformKey={onDeleteDeformKey}
         onCreateLinkedMesh={onCreateLinkedMesh} onBindMesh={onBindMesh} onAddInfluence={onAddInfluence}
-        onChangeInfluence={onChangeInfluence} onRemoveInfluence={onRemoveInfluence}
+        onChangeInfluence={onChangeInfluence} onRemoveInfluence={onRemoveInfluence} onMeshWeights={onMeshWeights}
         onRenameSlot={onRenameSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
       {bone && !animation && <div className="bone-properties"><h2>Polygon attachments</h2>
         <button onClick={() => onAddPolygon('clipping')}>Add clipping</button>

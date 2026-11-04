@@ -8,8 +8,10 @@ import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
 import { rotateBoneFromDrag } from '../core/rotate-bone';
 import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
 import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveSlotInSetupOrder, overrideSkinRegion } from '../core/edit-attachments';
-import { addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, deleteMeshVertex,
+import { addMeshVertex, addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, deleteMeshVertex,
   insertMeshVertex, moveMeshVertex, removeVertexInfluence } from '../core/edit-mesh';
+import { autoWeightMesh, paintMeshWeights, pruneMeshWeights, removeMeshBone, smoothMeshWeights, unbindMesh } from '../core/mesh-weights';
+import type { MeshWeightActions } from './SlotPanel';
 import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
 import type { IkPoseValues } from '../core/ik';
 import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
@@ -45,6 +47,8 @@ import { rendererFs } from './bridge-fs';
 import { droppedDocumentPath } from './drop';
 import { Dopesheet } from './Dopesheet';
 import { GraphPanel } from './GraphPanel';
+import { IconButton } from './IconButton';
+import { UiIcon } from './icons';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isTextEntry } from './input';
 import { loadDocument, loadImportedSpine, type LoadedDocument } from './load-document';
@@ -129,7 +133,8 @@ export function App() {
     const slot = doc.slots.find(item => item.id === selectedSlotId);
     const entry = slot?.attachmentName ? skin.entries.find(item => item.slotId === slot.id && item.key === slot.attachmentName)
       ?? doc.skins[0]?.entries.find(item => item.slotId === slot.id && item.key === slot.attachmentName) : undefined;
-    if (!doc.bones.some(bone => bone.id === pathPaint.boneId) || !pathInfluences(doc, entry?.attachment)) setPathPaint(null);
+    const weightedMesh = entry?.attachment.type === 'mesh' && entry.attachment.vertices.weighted;
+    if (!doc.bones.some(bone => bone.id === pathPaint.boneId) || !pathInfluences(doc, entry?.attachment) && !weightedMesh) setPathPaint(null);
   }, [doc, skin, selectedSlotId, pathPaint]);
   const pose = useMemo(() => {
     if (!renderDoc || !renderAnimation) return null;
@@ -802,8 +807,31 @@ export function App() {
         : removeVertexInfluence(doc, skinId, selectedSlotId, key, vertex, boneId));
   };
   const paintPath = (skinId: Id, key: string, options: PathPaintOptions, changes: { vertex: number; amount: number }[]) => {
-    if (doc && selectedSlotId && !animation) editWeight(() => paintPathWeights(doc, skinId, selectedSlotId, key,
-      options.boneId, options.mode, changes));
+    if (!doc || !selectedSlotId || animation) return;
+    const attachment = doc.skins.find(item => item.id === skinId)?.entries.find(entry => entry.slotId === selectedSlotId && entry.key === key)?.attachment;
+    editWeight(() => attachment?.type === 'mesh' ? paintMeshWeights(doc, skinId, selectedSlotId, key, options, changes)
+      : paintPathWeights(doc, skinId, selectedSlotId, key, options.boneId, options.mode === 'replace' ? 'add' : options.mode, changes));
+  };
+  const meshEditable = () => doc && selectedSlotId && !animation ? { doc, slotId: selectedSlotId } : null;
+  const meshWeights: MeshWeightActions = {
+    auto: (skinId, key, boneIds) => { const at = meshEditable(); if (at) editWeight(() => autoWeightMesh(at.doc, skinId, at.slotId, key, boneIds)); },
+    smooth: (skinId, key) => { const at = meshEditable(); if (at) editWeight(() => smoothMeshWeights(at.doc, skinId, at.slotId, key)); },
+    prune: (skinId, key) => { const at = meshEditable(); if (at) editWeight(() => pruneMeshWeights(at.doc, skinId, at.slotId, key)); },
+    unbind: (skinId, key) => { const at = meshEditable(); if (at) { setPathPaint(null); editWeight(() => unbindMesh(at.doc, skinId, at.slotId, key)); } },
+    removeBone: (skinId, key, boneId) => { const at = meshEditable(); if (at) editWeight(() => removeMeshBone(at.doc, skinId, at.slotId, key, boneId)); },
+  };
+  const addVertexAt = (skinId: Id, key: string, wx: number, wy: number) => {
+    const at = meshEditable();
+    if (!at) return;
+    const slot = at.doc.slots.find(item => item.id === at.slotId);
+    const attachment = at.doc.skins.find(item => item.id === skinId)?.entries.find(entry => entry.slotId === at.slotId && entry.key === key)?.attachment;
+    try {
+      const world = poseAt(at.doc, null, 0).world[at.doc.bones.findIndex(bone => bone.id === slot?.boneId)];
+      if (!world || attachment?.type !== 'mesh') return;
+      const count = attachment.vertices.weighted ? attachment.vertices.influences.length : attachment.vertices.xy.length / 2;
+      commitDoc(addMeshVertex(at.doc, skinId, at.slotId, key, ...inverseTransformPoint(world, wx, wy)));
+      setSelectedMeshVertex(count);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const addTransform = (targetId: Id) => {
     if (doc && selectedBoneId) editWeight(() => addTransformConstraint(doc, [selectedBoneId], targetId));
@@ -1134,56 +1162,52 @@ export function App() {
       <div className="app-title-spacer" aria-hidden="true">Bonework</div>
       <header className="toolbar">
         <div className="toolbar-main">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">B</span><span>Bonework</span></div>
+        <div className="brand"><span className="brand-mark" aria-hidden="true">B</span></div>
         <div className="toolbar-group file-actions" aria-label="Project actions">
-        <button onClick={newProject}>New</button>
-        <button onClick={() => void chooseAndOpen()}>Open…</button>
-        <button onClick={() => void save()} disabled={!doc}>Save</button>
-        <details className="toolbar-dropdown"><summary>Export ▾</summary><div className="dropdown-menu">
+        <IconButton icon="newFile" label="New" onClick={newProject} />
+        <IconButton icon="open" label="Open…" onClick={() => void chooseAndOpen()} />
+        <IconButton icon="save" label="Save" onClick={() => void save()} disabled={!doc} />
+        <details className="toolbar-dropdown"><summary className="icon-btn" title="Export"><UiIcon name="export" /><span className="sr-only">Export</span></summary><div className="dropdown-menu">
           <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); void exportSpine(); }} disabled={!doc}>Spine JSON + atlas + images…</button>
           {(['png', 'gif', 'mp4', 'mov'] as const).map(format => <button key={format} disabled={!animation}
             onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFrameFormat(format); setFrameStart(0); setFrameEnd(Math.ceil(duration * doc!.fps));
               setError(null); setFrameExportOpen(true); }}>
             {format === 'png' ? 'PNG frames…' : `${format.toUpperCase()}…`}</button>)}
         </div></details>
-        <button onClick={() => void importPngs()} disabled={!doc}>Add PNGs…</button>
-        <button onClick={undoEdit} disabled={!undo.length}>Undo</button>
-        <button onClick={redoEdit} disabled={!redo.length}>Redo</button>
-        <details className="toolbar-dropdown"><summary>Window ▾</summary><div className="dropdown-menu">
+        </div>
+        <div className="toolbar-group">
+        <IconButton icon="addImage" label="Add PNGs…" onClick={() => void importPngs()} disabled={!doc} />
+        <IconButton icon="undo" label="Undo" onClick={undoEdit} disabled={!undo.length} />
+        <IconButton icon="redo" label="Redo" onClick={redoEdit} disabled={!redo.length} />
+        </div>
+        <span className="filename" title={loaded?.path || loaded?.name || 'No project'}>{loaded?.name ?? 'No project'}{dirty ? ' *' : ''}</span>
+        {doc && <div className="toolbar-view" aria-label="View options">
+          <select value={skin?.name ?? ''} onChange={e => { const selected = doc.skins.find(s => s.name === e.target.value);
+            if (selected) selectSkin(selected.id); }} aria-label="Skin" title="Skin">
+            {doc.skins.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
+          </select>
+          <IconButton icon="plus" label="+ Skin" title="New skin" onClick={createSkinVariant} />
+          <details className="toolbar-dropdown"><summary className="icon-btn" title="View"><UiIcon name="view" /><span className="sr-only">View</span></summary><div className="dropdown-menu">
+            <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
+            <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
+            <label><input type="checkbox" checked={showImages} onChange={e => setShowImages(e.target.checked)} /> Images</label>
+            <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFitToken(t => t + 1); }}>Fit to content (F)</button>
+          </div></details>
+        </div>}
+        <details className="toolbar-dropdown"><summary className="icon-btn" title="Window"><UiIcon name="window" /><span className="sr-only">Window</span></summary><div className="dropdown-menu">
           <label><input type="checkbox" checked={showTree} onChange={e => setShowTree(e.target.checked)} /> Tree</label>
           <label><input type="checkbox" checked={showTransform} onChange={e => setShowTransform(e.target.checked)} /> Transform</label>
           <label><input type="checkbox" checked={showDopesheet} onChange={e => { setShowDopesheet(e.target.checked); if (e.target.checked) setBottomTab('dopesheet'); else if (showGraph) setBottomTab('graph'); }} /> Dopesheet</label>
           <label><input type="checkbox" checked={showGraph} onChange={e => { setShowGraph(e.target.checked); if (e.target.checked) setBottomTab('graph'); else if (showDopesheet) setBottomTab('dopesheet'); }} /> Graph</label>
         </div></details>
         </div>
-        <span className="filename" title={loaded?.path || loaded?.name || 'No project'}>{loaded?.name ?? 'No project'}{dirty ? ' *' : ''}</span>
-        </div>
-        {doc && (
-          <div className="toolbar-tools">
-            <div className="toolbar-view" aria-label="View options">
-            <label>Skin{' '}
-              <select value={skin?.name ?? ''} onChange={e => { const selected = doc.skins.find(s => s.name === e.target.value);
-                if (selected) selectSkin(selected.id); }} aria-label="Skin">
-                {doc.skins.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
-              </select>
-            </label>
-            <button onClick={createSkinVariant}>+ Skin</button>
-            <details className="toolbar-dropdown"><summary>View ▾</summary><div className="dropdown-menu">
-              <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
-              <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
-              <label><input type="checkbox" checked={showImages} onChange={e => setShowImages(e.target.checked)} /> Images</label>
-              <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFitToken(t => t + 1); }}>Fit to content (F)</button>
-            </div></details>
-            </div>
-          </div>
-        )}
       </header>
       <main className="workspace">
         {doc && <nav className="tool-rail" aria-label="Bone tools">
-          {([['select', '↖', 'Translate (V)'], ['rotate', '⟳', 'Rotate (R)'], ['scale', '⤢', 'Scale (S)'],
-            ['shear', '▱', 'Shear'], ['create', '🦴', 'Create bone (B)']] as const).map(([id, icon, label]) =>
+          {([['select', 'translate', 'Translate (V)'], ['rotate', 'rotate', 'Rotate (R)'], ['scale', 'scale', 'Scale (S)'],
+            ['shear', 'shear', 'Shear'], ['create', 'bone', 'Create bone (B)']] as const).map(([id, icon, label]) =>
             <button key={id} className={tool === id ? 'tool-active' : ''} title={label} aria-label={label}
-              disabled={id === 'create' && animation !== null} onClick={() => { setMeshEdit(false); setPathPaint(null); setTool(id); }}>{icon}</button>)}
+              disabled={id === 'create' && animation !== null} onClick={() => { setMeshEdit(false); setPathPaint(null); setTool(id); }}><UiIcon name={icon} /></button>)}
           <div className="tool-rail-divider" />
           <button className={tool === 'scaleX' ? 'tool-active' : ''} title="Scale X" aria-label="Scale X" onClick={() => setTool('scaleX')}>X</button>
           <button className={tool === 'scaleY' ? 'tool-active' : ''} title="Scale Y" aria-label="Scale Y" onClick={() => setTool('scaleY')}>Y</button>
@@ -1201,7 +1225,7 @@ export function App() {
                 onShearBone={shearBone}
                 selectedSlotId={selectedSlotId} meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex}
                 onSelectMeshVertex={setSelectedMeshVertex} onDragMeshVertex={dragMeshVertex} onDragPathVertex={dragPathVertex}
-                pathPaint={!animation ? pathPaint : null} onPaintPath={paintPath}
+                pathPaint={!animation ? pathPaint : null} onPaintPath={paintPath} onAddMeshVertex={addVertexAt}
                 onStats={s => { statsRef.current = s; }} onError={setError}
               />
             </ErrorBoundary>
@@ -1218,8 +1242,6 @@ export function App() {
             }}>{animation ? 'Animate ▾' : 'Setup ▾'}</button><span>{axes.toUpperCase()}</span>
             <strong>{selectedSlotId ? doc.slots.find(slot => slot.id === selectedSlotId)?.name
               : doc.bones.find(bone => bone.id === selectedBoneId)?.name ?? 'No selection'}</strong>
-            <span className="stage-hud-hint">{meshEdit ? 'Drag a point to edit it' : tool === 'create' ? 'Drag to create a bone' : tool === 'rotate' ? 'Drag around the bone to rotate'
-              : tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' ? 'Drag away from the bone to scale' : 'Drag a bone origin to move it'}</span>
           </div>}
           {error && <div className="error" role="alert">{error}</div>}
           {notice && !error && <div className="notice" role="status">{notice}</div>}
@@ -1267,7 +1289,7 @@ export function App() {
           onAddEvent={addEventDef} onChangeEvent={changeEventDef} onRemoveEvent={removeEventDef}
           onKeyEvent={keyEvent} onDeleteEventKey={deleteEventKey}
           onCreateLinkedMesh={createLinkedMesh}
-          onBindMesh={bindMesh} onAddInfluence={addInfluence} onChangeInfluence={changeInfluence} onRemoveInfluence={removeInfluence}
+          onBindMesh={bindMesh} onAddInfluence={addInfluence} onChangeInfluence={changeInfluence} onRemoveInfluence={removeInfluence} onMeshWeights={meshWeights}
           onAddTransform={addTransform} onChangeTransform={changeTransform} onRemoveTransform={removeTransform}
           onKeyTransform={keyTransform} onDeleteTransformKey={deleteTransformKey}
           onAddPolygon={createPolygon} onChangePolygonEnd={changePolygonEnd}
@@ -1306,7 +1328,7 @@ export function App() {
             onClick={() => keyBone(tool === 'rotate' ? 'rotate' : tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' ? 'scale' : tool === 'shear' ? 'shear' : 'translate')}>◆ Key</button>
           <label title="Key changes made with viewport tools and transform fields"><input type="checkbox" checked={autoKey} onChange={e => setAutoKey(e.target.checked)} /> Auto Key</label>
         </div>
-        {!animation ? <div className="timeline-setup-hint">Switch to Animate mode to edit keys.</div>
+        {!animation ? <div className="timeline-setup-hint">Setup mode</div>
         : (bottomTab === 'dopesheet' || !showGraph) && showDopesheet ? <Dopesheet doc={doc} animation={animation} selectedBoneId={selectedBoneId} selectedSlotId={selectedSlotId}
         time={playback.time} onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))}
         onSelectBone={selectBone} onMoveKey={moveBoneKey} onSelectKey={(boneId, channel, time) => {

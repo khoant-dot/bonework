@@ -26,7 +26,7 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
     await item('default').click();
     await expect(page.getByRole('textbox', { name: 'Skin name', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Delete skin', exact: true })).toBeDisabled();
-    await expect(page.getByText('Default holds shared attachments.')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Skin name', exact: true })).toHaveAttribute('title', /shared attachments/);
 
     // Rename.
     await item('outfit').click();

@@ -322,7 +322,7 @@ export function removePathInfluence(doc: SkeletonDoc, skinId: Id, slotId: Id, ke
   return commitPathVertices(doc, skinId, slotId, key, { weighted: true, influences });
 }
 
-export interface PathPaintOptions { boneId: Id; radius: number; strength: number; mode: 'add' | 'erase' }
+export interface PathPaintOptions { boneId: Id; radius: number; strength: number; mode: 'add' | 'erase' | 'replace' }
 
 /** Apply one brush stroke as one document edit. Amounts are per point, in [0, 1]. */
 export function paintPathWeights(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string, boneId: Id,

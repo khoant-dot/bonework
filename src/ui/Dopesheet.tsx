@@ -161,7 +161,7 @@ export function Dopesheet({ doc, animation, selectedBoneId, selectedSlotId, time
     if (e.key === 'Escape') { setPicked(null); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && picked && !(e.target as HTMLElement).matches('input,select,textarea')) { e.preventDefault(); e.stopPropagation(); deletePicked(); }
   }}>
-    <div className="dopesheet-heading"><strong>Dopesheet</strong><span>{animation.name} · {fps} fps · click a diamond to select it, drag to retime</span>
+    <div className="dopesheet-heading"><strong>Dopesheet</strong><span title="Click a key to select it, drag to retime, Delete to remove">{animation.name} · {fps} fps</span>
       <button aria-label="Delete selected key" title="Delete the selected key (Delete)" disabled={!picked} onClick={deletePicked}>Delete key</button></div>
     <div className="dopesheet-scroll">
       <div className="dopesheet-row ruler-row"><span className="dopesheet-label">Frame</span>{track(ticks.map(frame =>

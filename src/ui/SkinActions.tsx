@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { IconButton } from './IconButton';
 import type { Id } from '../core/ids';
 import type { SkeletonDoc, Skin } from '../core/model';
 import { isDefaultSkin, skinDeletionDependencies, suggestSkinCopyName } from '../core/skin-management';
@@ -40,19 +41,16 @@ function SkinActionForm({ doc, skin, onRename, onDuplicate, onDelete }: Props) {
   };
   return <div className="skin-actions" role="group" aria-label="Skin actions">
     <form onSubmit={e => { e.preventDefault(); perform(() => onRename(name)); }}>
-      <label>Name<input aria-label="Skin name" value={name} disabled={isDefault}
-        onChange={e => { setName(e.target.value); setError(''); }} /></label>
-      <div className="skin-action-buttons">
-        <button type="submit" aria-label="Rename skin" disabled={isDefault || name === skin.name}>Rename</button>
-        <button type="button" aria-label="Duplicate skin" onClick={() => { setCopyName(suggestSkinCopyName(doc.skins, skin.name)); setAction('duplicate'); setError(''); }}>Duplicate</button>
-        <button type="button" aria-label="Delete skin" disabled={isDefault} onClick={() => { setAction('delete'); setError(''); }}>Delete</button>
+      <div className="name-row"><input aria-label="Skin name" title={isDefault ? 'The default skin holds shared attachments' : 'Skin name'} value={name} disabled={isDefault}
+        onChange={e => { setName(e.target.value); setError(''); }} />
+        <IconButton type="submit" icon="rename" label="Rename skin" disabled={isDefault || name === skin.name} />
+        <IconButton icon="duplicate" label="Duplicate skin" onClick={() => { setCopyName(suggestSkinCopyName(doc.skins, skin.name)); setAction('duplicate'); setError(''); }} />
+        <IconButton icon="trash" label="Delete skin" title={isDefault ? 'The default skin cannot be deleted' : 'Delete skin'} disabled={isDefault} onClick={() => { setAction('delete'); setError(''); }} />
       </div>
     </form>
-    {isDefault && <p className="panel-help">Default holds shared attachments.</p>}
     {action === 'duplicate' && <form className="skin-action-detail" aria-label="Duplicate skin options" onSubmit={e => { e.preventDefault(); perform(() => onDuplicate(copyName, copyKeys)); }}>
       <label>Copy name<input autoFocus aria-label="Skin copy name" value={copyName} onChange={e => { setCopyName(e.target.value); setError(''); }} /></label>
       <label className="skin-checkbox"><input type="checkbox" checked={copyKeys} onChange={e => setCopyKeys(e.target.checked)} />Copy attachment animation keys</label>
-      <p className="panel-help">Copies attachments and skin membership. Existing links to other skins keep their source.</p>
       <div className="skin-action-buttons"><button type="submit" aria-label="Confirm duplicate skin">Create copy</button>
         <button type="button" onClick={() => { setAction(null); setError(''); }}>Cancel</button></div>
     </form>}
