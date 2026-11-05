@@ -144,6 +144,8 @@ const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length
   { label: 'Shear', icon: 'shear', fields: ['shearX', 'shearY'] },
   { label: 'Length', icon: 'bone', fields: ['length'] },
 ];
+/** Transform values as shown: at most 4 decimals, so a pose sampled between frames does not print 16 digits. */
+const shown = (value: number) => String(Math.round(value * 10000) / 10000);
 const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
 const channels: { name: BoneChannel; fields: (keyof LocalTransform)[] }[] = [
   { name: 'translate', fields: ['x', 'y'] },
@@ -228,8 +230,8 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
           {setupRows.map(({ label, icon, fields }) => <div className="tf-row" key={label}>
             <span className="tf-name" data-scrub title={`${label}: drag to change`}><UiIcon name={icon} />{label}</span>
             <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${field}-${bone[field]}`} aria-label={field} title={field}
-              type="number" step="any" defaultValue={bone[field]}
-              onBlur={e => { if (e.target.value !== String(bone[field])) onChangeBone({ [field]: Number(e.target.value) }); }}
+              type="number" step="any" defaultValue={shown(bone[field])}
+              onBlur={e => { if (e.target.value !== shown(bone[field])) onChangeBone({ [field]: Number(e.target.value) }); }}
               onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />)}</div>
           </div>)}
         </div>
@@ -242,8 +244,8 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
             return <div className="tf-row channel-row" key={name}>
               <span className="tf-name" data-scrub title={`${name}: drag to change`}><UiIcon name={CHANNEL_ICON[name]} />{name}</span>
               <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${animation.id}-${field}-${animatedLocal[field]}`}
-                aria-label={field} title={field} type="number" step="any" defaultValue={animatedLocal[field]}
-                onBlur={e => { if (e.target.value !== String(animatedLocal[field]))
+                aria-label={field} title={field} type="number" step="any" defaultValue={shown(animatedLocal[field])}
+                onBlur={e => { if (e.target.value !== shown(animatedLocal[field]))
                   (autoKey ? onKeyBone : onPreviewBone)(name, { [field]: Number(e.target.value) }); }}
                 onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />)}</div>
               <IconButton icon="key" label={`Key ${name}`} className={`key-btn${keyed ? ' has-key' : ''}`} onClick={() => onKeyBone(name)} />
