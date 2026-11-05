@@ -12,6 +12,7 @@ import { addMeshVertex, addVertexInfluence, bindMeshToBone, changeVertexInfluenc
   insertMeshVertex, moveMeshVertex, removeVertexInfluence } from '../core/edit-mesh';
 import { autoWeightMesh, paintMeshWeights, pruneMeshWeights, removeMeshBone, smoothMeshWeights, unbindMesh } from '../core/mesh-weights';
 import type { MeshWeightActions } from './SlotPanel';
+import { copyAttachmentToSkin } from '../core/skin-placeholders';
 import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
 import type { IkPoseValues } from '../core/ik';
 import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
@@ -1033,9 +1034,9 @@ export function App() {
       commitDoc(next, images);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const replaceSkinImage = async () => {
+  const replaceSkinImage = async (forKey?: string) => {
     if (!doc || !loaded || !skin || skin.id === doc.skins[0]?.id || !selectedSlotId) return;
-    const key = doc.slots.find(slot => slot.id === selectedSlotId)?.attachmentName;
+    const key = forKey ?? doc.slots.find(slot => slot.id === selectedSlotId)?.attachmentName;
     if (!key) { setError('Choose a visible slot image before replacing it in this skin.'); return; }
     try {
       const paths = await window.bonework.imageDialog();
@@ -1085,6 +1086,7 @@ export function App() {
     return () => cancelAnimationFrame(id);
   }, [playback.playing, duration]);
 
+  const dockHoverRef = useRef(false);
   const togglePlay = useCallback(() => {
     if (!animation) return;
     setPlayback(p => (!p.playing && !p.loop && p.time >= duration ? { ...p, time: 0, direction: 1, playing: true } : { ...p, direction: 1, playing: !p.playing }));
@@ -1112,6 +1114,9 @@ export function App() {
         setSelectedBoneIds(doc.bones.map(b => b.id)); setSelectedBoneId(selectedBoneId ?? doc.bones[0]?.id ?? null);
         setSelectedSlotId(null); setSelectedCurveKey(null); setSelectedColorCurveKey(null); }
       else if (e.code === 'Enter') { e.preventDefault(); togglePlay(); }
+      // D plays or stops the animation while working in the Dopesheet or Graph (pointer over it, or focus inside it).
+      else if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey
+        && (dockHoverRef.current || (document.activeElement as HTMLElement | null)?.closest('.bottom-dock'))) { e.preventDefault(); togglePlay(); }
       else if (e.key === 'f' || e.key === 'F') setFitToken(t => t + 1);
       else if ((e.key === 'b' || e.key === 'B') && doc && !animation) setTool('create');
       else if ((e.key === 'v' || e.key === 'V') && doc) setTool('select');
@@ -1290,6 +1295,9 @@ export function App() {
           onKeyEvent={keyEvent} onDeleteEventKey={deleteEventKey}
           onCreateLinkedMesh={createLinkedMesh}
           onBindMesh={bindMesh} onAddInfluence={addInfluence} onChangeInfluence={changeInfluence} onRemoveInfluence={removeInfluence} onMeshWeights={meshWeights}
+          onCreateSkin={createSkinVariant} onSetSkinImage={key => void replaceSkinImage(key)}
+          onCopySkinAttachment={key => { if (doc && skin && selectedSlotId) editWeight(() => copyAttachmentToSkin(doc, doc.skins[0].id, skin.id, selectedSlotId, key)); }}
+          onRemoveSkinAttachment={(skinId, key) => { if (doc && selectedSlotId) editWeight(() => removeAttachment(doc, skinId, selectedSlotId, key)); }}
           onAddTransform={addTransform} onChangeTransform={changeTransform} onRemoveTransform={removeTransform}
           onKeyTransform={keyTransform} onDeleteTransformKey={deleteTransformKey}
           onAddPolygon={createPolygon} onChangePolygonEnd={changePolygonEnd}
@@ -1305,7 +1313,8 @@ export function App() {
           onSeekKey={time => setPlayback(p => ({ ...p, time, playing: false }))} />
         </div>}
       </main>
-      {doc && (showDopesheet || showGraph) && <section className={`bottom-dock ${timelineCollapsed ? 'collapsed' : ''}`} aria-label="Animation editors" style={{ flexBasis: timelineCollapsed ? 32 : dockHeight }}>
+      {doc && (showDopesheet || showGraph) && <section className={`bottom-dock ${timelineCollapsed ? 'collapsed' : ''}`} aria-label="Animation editors" style={{ flexBasis: timelineCollapsed ? 32 : dockHeight }}
+        onPointerEnter={() => { dockHoverRef.current = true; }} onPointerLeave={() => { dockHoverRef.current = false; }}>
         <div className="timeline-resize" role="separator" aria-label="Resize animation editors" aria-orientation="horizontal"
           aria-valuenow={dockHeight} aria-valuemin={240} aria-valuemax={Math.max(240, window.innerHeight - 220)} tabIndex={0}
           onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault();

@@ -98,6 +98,10 @@ interface Props {
   onChangeInfluence(skinId: Id, key: string, vertex: number, boneId: Id, patch: { weight?: number; x?: number; y?: number }): void;
   onRemoveInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
   onMeshWeights: MeshWeightActions;
+  onCreateSkin(): void;
+  onSetSkinImage(key: string): void;
+  onCopySkinAttachment(key: string): void;
+  onRemoveSkinAttachment(skinId: Id, key: string): void;
   onAddIk(bones: Id[], target: Id): void;
   onChangeIk(name: string, patch: Parameters<typeof changeIkConstraint>[2]): void;
   onRemoveIk(name: string): void;
@@ -163,7 +167,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   onAddIk, onChangeIk, onRemoveIk, onKeyIk, onDeleteIkKey,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey,
   onAddEvent, onChangeEvent, onRemoveEvent, onKeyEvent, onDeleteEventKey, onCreateLinkedMesh,
-  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
+  onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights, onCreateSkin, onSetSkinImage, onCopySkinAttachment, onRemoveSkinAttachment,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
   onDuplicateBone, onDeleteBone, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment,
@@ -260,7 +264,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
       </ul>
       <AnimationActions animation={animation ?? null} animations={animations}
         onRename={onRenameAnimation} onDuplicate={onDuplicateAnimation} onDelete={onDeleteAnimation} />
-      <SkinActions doc={doc} skin={skin} onSelect={onSelectSkin} onRename={onRenameSkin}
+      <SkinActions doc={doc} skin={skin} onSelect={onSelectSkin} onCreate={onCreateSkin} onRename={onRenameSkin}
         onDuplicate={onDuplicateSkin} onDelete={onDeleteSkin} />
       {!animation && <SkinMembershipPanel doc={doc} skin={skin} selectedBoneId={selectedBoneId} onChange={onChangeSkinMembership} />}
       <div className="draw-order-panel">
@@ -304,10 +308,12 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
         onKeyDeform={onKeyDeform} onEditDeformVertex={onEditDeformVertex} onDeleteDeformKey={onDeleteDeformKey}
         onCreateLinkedMesh={onCreateLinkedMesh} onBindMesh={onBindMesh} onAddInfluence={onAddInfluence}
         onChangeInfluence={onChangeInfluence} onRemoveInfluence={onRemoveInfluence} onMeshWeights={onMeshWeights}
+        skinActions={{ select: onSelectSkin, create: onCreateSkin, focus: key => { if (selectedSlotId) onSelectAttachment(selectedSlotId, key); },
+          setImage: onSetSkinImage, copyFromDefault: onCopySkinAttachment, remove: onRemoveSkinAttachment }}
         onRenameSlot={onRenameSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
-      {bone && !animation && <div className="bone-properties"><h2>Polygon attachments</h2>
-        <button onClick={() => onAddPolygon('clipping')}>Add clipping</button>
-        <button onClick={() => onAddPolygon('boundingbox')}>Add bounding box</button>
+      {bone && !animation && <div className="bone-properties polygon-create"><h2 className="section-title"><UiIcon name="clipping" />Polygons
+        <span className="title-tools"><IconButton icon="clipping" label="Add clipping" title={`Add a clipping polygon on ${bone.name}`} onClick={() => onAddPolygon('clipping')} />
+        <IconButton icon="boundingbox" label="Add bounding box" title={`Add a bounding box on ${bone.name}`} onClick={() => onAddPolygon('boundingbox')} /></span></h2>
       </div>}
       <IkPanel doc={doc} animation={animation ?? null} selectedBoneId={selectedBoneId} time={time}
         onAdd={onAddIk} onChange={onChangeIk} onRemove={onRemoveIk} onKey={onKeyIk}

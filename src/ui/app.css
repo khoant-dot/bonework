@@ -527,3 +527,48 @@ button:disabled { opacity: 0.5; }
 .vertex-weights > .icon-btn { margin-top: 3px; }
 .mesh-properties .influence-row button.icon-btn, .weight-editor > button.icon-btn { width: 26px; margin: 0; }
 .panel-help { font-size: 11px; }
+
+/* Skin placeholders grid (slot panel) and the New skin button in the Skins heading. */
+.skin-manager > summary { display: flex; align-items: center; gap: 6px; }
+.skin-manager > summary .summary-action { margin-left: auto; }
+.skin-grid-scroll { overflow-x: auto; }
+.skin-grid { border-collapse: collapse; font-size: 11px; }
+.skin-grid th, .skin-grid td { padding: 1px 2px; text-align: center; }
+.skin-grid th button { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 5px; font-size: 11px;
+  background: transparent; border-color: transparent; color: var(--muted); }
+.skin-grid thead th button.current { color: #d5f5ff; background: #255469; border-color: #3d7a94; }
+.skin-grid tbody th { text-align: left; }
+.skin-grid tbody tr.active th button { color: var(--text); }
+.skin-cell { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1.5px solid #59636d; background: transparent; }
+.skin-cell.own { background: #6dcdf1; border-color: #6dcdf1; }
+.skin-cell.current { box-shadow: 0 0 0 2px #255469; }
+.skin-grid tbody tr.active .skin-cell.current { border-color: #e9d28b; }
+.toolbar-caption { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; padding-left: 4px; }
+
+/* Compact constraint, event and polygon panels. */
+.create-row { display: flex; align-items: center; gap: 4px; margin: 4px 0 6px; }
+.create-row select { flex: 1; min-width: 0; }
+.constraint-item { border-top: 1px solid #30363e; padding-top: 4px; margin-top: 4px; }
+.item-title { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; font-size: 12px; }
+.item-title small { color: #7d8790; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.item-title .icon-btn { margin-left: auto; }
+.row-label { color: #7d8790; font-size: 11px; min-width: 40px; }
+.bone-properties .num-field, .bone-properties .text-field { display: flex; align-items: center; gap: 4px; margin: 0; justify-content: flex-start; }
+.num-field span, .text-field span, .mode-grid label span { color: #7d8790; font-size: 11px; min-width: 30px; }
+.bone-properties .num-field input, .bone-properties .text-field input { flex: 1; width: 0; }
+.bone-properties .text-field { margin: 3px 0; }
+.mix-grid { margin: 3px 0; }
+.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin: 3px 0; }
+.bone-properties .mode-grid label { margin: 0; gap: 4px; justify-content: flex-start; }
+.mode-grid select { flex: 1; min-width: 0; padding: 2px 4px; font-size: 11px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0; }
+.bone-properties .check-chip { position: relative; display: inline-flex; margin: 0; padding: 2px 8px; border: 1px solid #3b424b; border-radius: 10px;
+  font-size: 11px; color: var(--muted); cursor: pointer; user-select: none; }
+.check-chip input { position: absolute; inset: 0; width: 100% !important; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.check-chip.on { color: #d5f5ff; background: #255469; border-color: #6dcdf1; }
+.check-chip.disabled { opacity: .4; cursor: default; }
+.path-key-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.path-key-row .key-list { flex-basis: 100%; }
+.polygon-create .section-title { margin-bottom: 0; }
+.mode-grid > *, .field-grid > * { min-width: 0; }
+.bone-properties .mode-grid select { width: 0; }

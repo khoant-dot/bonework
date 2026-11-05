@@ -9,10 +9,20 @@ import { SlotActions } from './SlotActions';
 import { IconButton } from './IconButton';
 import { AttachmentIcon, SlotIcon, UiIcon } from './icons';
 import { meshBoneUsage } from '../core/mesh-weights';
+import { slotSkinPlaceholders } from '../core/skin-placeholders';
 import { setupOf, setupPositions, vertexCount } from '../core/mesh-weight-math';
 import { weightColor } from '../render/weight-colors';
 import { formatColor, parseColor, type RGBA } from '../core/color';
 import type { Animation, BlendMode, RegionAttachment, SkeletonDoc, Skin } from '../core/model';
+
+export interface SkinPlaceholderActions {
+  select(skinId: Id): void;
+  create(): void;
+  focus(key: string): void;
+  setImage(key: string): void;
+  copyFromDefault(key: string): void;
+  remove(skinId: Id, key: string): void;
+}
 
 export interface MeshWeightActions {
   auto(skinId: Id, key: string, boneIds: Id[]): void;
@@ -42,6 +52,7 @@ interface Props {
   onKeySlotColor(): void;
   onDeleteSlotColorKey(time: number): void;
   onReplaceSkinImage(): void;
+  skinActions: SkinPlaceholderActions;
   meshEdit: boolean;
   pathPaint: PathPaintOptions | null;
   onPathPaintChange(options: PathPaintOptions | null): void;
@@ -78,7 +89,7 @@ const round = (value: number) => Math.round(value * 100) / 100;
 
 export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, activeAttachmentKey,
   onChangeSlotSetup, onChangeRegion, onKeyAttachment, onDeleteKey, onSeekKey,
-  activeSlotColor, onChangeSlotColor, onKeySlotColor, onDeleteSlotColorKey, onReplaceSkinImage, meshEdit, pathPaint, onPathPaintChange, selectedMeshVertex,
+  activeSlotColor, onChangeSlotColor, onKeySlotColor, onDeleteSlotColorKey, onReplaceSkinImage, skinActions, meshEdit, pathPaint, onPathPaintChange, selectedMeshVertex,
   onSelectMeshVertex, onToggleMeshEdit, onConvertMesh, onMoveMeshVertex, onMovePathVertex, onChangePolygonEnd, onInsertMeshVertex, onDeleteMeshVertex,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey, onCreateLinkedMesh,
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
@@ -368,6 +379,7 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
           })()}
         </> : <p className="panel-help">Path points or weights are invalid, or the slot bone has zero scale.</p>}
       </div>}
+      <SkinGrid doc={doc} skin={skin} slotId={slot.id} active={active} actions={skinActions} />
       {mesh && region && <div className="region-properties mesh-properties" key={`${region.skinId}-${active}`}>
         <h2 className="section-title" aria-label={`Mesh: ${active}`}><AttachmentIcon kind="mesh" />Mesh
           <small>{vertexTotal}v · {mesh.triangles.length / 3}t</small></h2>
@@ -478,5 +490,40 @@ export function SlotPanel({ doc, skin, slotId, focusKey, animation, time, active
       {region?.attachment.type === 'preserved' && region.attachment.spineType === 'linkedmesh' &&
         <p className="panel-help">Linked to {String(region.attachment.raw.parent)}.</p>}
     </>}
+  </div>;
+}
+
+/**
+ * Spine-style skin placeholders for one slot: a row per attachment key, a column per skin, a filled cell where that
+ * skin has its own attachment. Clicking a cell views that skin and picks the key; the tools act on the viewed skin.
+ */
+function SkinGrid({ doc, skin, slotId, active, actions }: { doc: SkeletonDoc; skin: Skin; slotId: Id; active: string | null;
+  actions: SkinPlaceholderActions }) {
+  const placeholders = slotSkinPlaceholders(doc, slotId), base = doc.skins[0];
+  const current = placeholders.find(item => item.key === active);
+  const owned = !!current?.skinIds.includes(skin.id), isDefault = skin.id === base?.id;
+  return <div className="region-properties skin-placeholders">
+    <h2 className="section-title" aria-label="Skin placeholders"><UiIcon name="skin" />Skins
+      <span className="title-tools"><IconButton icon="plus" label="New skin" onClick={actions.create} /></span></h2>
+    {placeholders.length > 0 && <div className="skin-grid-scroll"><table className="skin-grid">
+      <thead><tr><th />{doc.skins.map(item => <th key={item.id}>
+        <button className={item.id === skin.id ? 'current' : ''} aria-pressed={item.id === skin.id} title={`View skin ${item.name}`}
+          onClick={() => actions.select(item.id)}>{item.name}</button></th>)}</tr></thead>
+      <tbody>{placeholders.map(item => <tr key={item.key} className={item.key === active ? 'active' : ''}>
+        <th><button title={item.key} onClick={() => actions.focus(item.key)}>{item.key}</button></th>
+        {doc.skins.map(column => { const has = item.skinIds.includes(column.id);
+          return <td key={column.id}><button className={`skin-cell${has ? ' own' : ''}${column.id === skin.id ? ' current' : ''}`}
+            aria-label={`${item.key} in ${column.name}${has ? '' : ' (empty)'}`} title={has ? `${column.name} has its own ${item.key}`
+              : column.id === base?.id ? 'Not in the default skin' : `${column.name} uses the default ${item.key}`}
+            onClick={() => { actions.select(column.id); actions.focus(item.key); }} /></td>; })}
+      </tr>)}</tbody>
+    </table></div>}
+    {active && !isDefault && <div className="icon-toolbar" role="toolbar" aria-label="Skin placeholder tools">
+      <span className="toolbar-caption" title={`${active} in skin ${skin.name}`}>{skin.name} · {active}</span>
+      <IconButton icon="image" label={`Set ${active} image in ${skin.name}…`} onClick={() => actions.setImage(active)} />
+      <IconButton icon="duplicate" label={`Copy default ${active} into ${skin.name}`}
+        disabled={owned || !current?.skinIds.includes(base?.id ?? '')} onClick={() => actions.copyFromDefault(active)} />
+      <IconButton icon="trash" label={`Remove ${active} from ${skin.name}`} disabled={!owned} onClick={() => actions.remove(skin.id, active)} />
+    </div>}
   </div>;
 }

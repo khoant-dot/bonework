@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { eventDefinitions, eventKeys, type EventValues } from '../core/events';
 import type { Animation, SkeletonDoc } from '../core/model';
 import { EventIcon } from './icons';
+import { IconButton } from './IconButton';
+import { KeyChips, NumField } from './compact';
 
 interface Props {
   doc: SkeletonDoc; animation: Animation | null; time: number;
@@ -9,6 +11,8 @@ interface Props {
   onKey(name: string, patch?: Partial<EventValues>): void; onDeleteKey(name: string, time: number): void;
   onSeek(time: number): void;
 }
+
+const EVENT_LABEL = { int: 'Int', float: 'Float', string: 'Text', audio: 'Audio', volume: 'Vol', balance: 'Bal' } as const;
 
 export function EventPanel({ doc, animation, time, onAdd, onChange, onRemove, onKey, onDeleteKey, onSeek }: Props) {
   const defs = eventDefinitions(doc);
@@ -23,28 +27,32 @@ export function EventPanel({ doc, animation, time, onAdd, onChange, onRemove, on
     animation ? onKey(current.name, patch) : onChange(current.name, patch);
   };
   return <div className="bone-properties event-panel">
-    <div className="section-heading"><h2 className="icon-heading"><EventIcon />Events<span className="count-badge">{defs.length}</span></h2><button onClick={onAdd}>+ Event</button></div>
-
+    <div className="section-heading"><h2 className="icon-heading"><EventIcon />Events<span className="count-badge">{defs.length}</span></h2>
+      <IconButton icon="plus" label="+ Event" title="New event" onClick={onAdd} /></div>
     {current && <>
-      <label>Name<select aria-label="Event name" value={current.name} onChange={e => setChosen(e.target.value)}>
-        {defs.map(def => <option key={def.name} value={def.name}>{def.name}</option>)}
-      </select></label>
-      {(['int', 'float', 'string', 'audio', 'volume', 'balance'] as const).map(field => {
-        const value = values?.[field] ?? (field === 'string' || field === 'audio' ? '' : field === 'volume' ? 1 : 0);
-        return <label key={field}>{field}<input aria-label={`Event ${field}`} type={field === 'string' || field === 'audio' ? 'text' : 'number'}
-          step={field === 'int' ? '1' : 'any'} key={`${current.name}-${field}-${value}`} defaultValue={value}
-          onBlur={e => { if (e.target.value !== String(value)) edit({ [field]: field === 'string' || field === 'audio'
-            ? e.target.value : Number(e.target.value) }); }}
-          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;
+      <div className="create-row">
+        <select aria-label="Event name" title="Event" value={current.name} onChange={e => setChosen(e.target.value)}>
+          {defs.map(def => <option key={def.name} value={def.name}>{def.name}</option>)}
+        </select>
+        {animation
+          ? <IconButton icon="key" label="Key event" title={`Key ${current.name} at this frame`} className={`key-btn${atFrame ? ' has-key' : ''}`}
+            onClick={() => onKey(current.name)} />
+          : <IconButton icon="trash" label="Delete event" onClick={() => onRemove(current.name)} />}
+      </div>
+      <div className="field-grid">{(['int', 'float', 'volume', 'balance'] as const).map(field => {
+        const value = values?.[field] ?? (field === 'volume' ? 1 : 0);
+        return <NumField key={field} label={EVENT_LABEL[field]} name={`Event ${field}`} value={value} step={field === 'int' ? '1' : 'any'}
+          onCommit={next => edit({ [field]: next })} />;
+      })}</div>
+      {(['string', 'audio'] as const).map(field => {
+        const value = values?.[field] ?? '';
+        return <label key={field} className="text-field" title={`Event ${field}`}><span>{EVENT_LABEL[field]}</span>
+          <input aria-label={`Event ${field}`} type="text" key={`${current.name}-${field}-${value}`} defaultValue={value}
+            onBlur={e => { if (e.target.value !== String(value)) edit({ [field]: e.target.value }); }}
+            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;
       })}
-      {animation ? <>
-        <button onClick={() => onKey(current.name)} className={atFrame ? 'has-key' : ''}>Key event</button>
-        <div className="key-list slot-key-list">{list.map(key => <span className="key-chip" key={key.time}>
-          <button onClick={() => onSeek(key.time)}>{Math.round(key.time * doc.fps)}</button>
-          <button aria-label={`Delete ${current.name} event at frame ${Math.round(key.time * doc.fps)}`}
-            onClick={() => onDeleteKey(current.name, key.time)}>×</button>
-        </span>)}</div>
-      </> : <button onClick={() => onRemove(current.name)}>Delete event</button>}
+      {animation && <KeyChips times={list.map(key => key.time)} fps={doc.fps} onSeek={onSeek}
+        deleteLabel={frame => `Delete ${current.name} event at frame ${frame}`} onDelete={t => onDeleteKey(current.name, t)} />}
     </>}
   </div>;
 }

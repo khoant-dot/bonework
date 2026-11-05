@@ -7,6 +7,7 @@ import { isDefaultSkin, skinDeletionDependencies, suggestSkinCopyName } from '..
 interface Props {
   doc: SkeletonDoc; skin: Skin;
   onSelect(id: Id): void;
+  onCreate(): void;
   onRename(name: string): void;
   onDuplicate(name: string, copyKeys: boolean): void;
   onDelete(): void;
@@ -14,7 +15,8 @@ interface Props {
 
 export function SkinActions(props: Props) {
   return <details className="skin-manager" open>
-    <summary>Skins <span>{props.doc.skins.length}</span></summary>
+    <summary>Skins <span>{props.doc.skins.length}</span>
+      <IconButton icon="plus" label="New skin" className="summary-action" onClick={e => { e.preventDefault(); props.onCreate(); }} /></summary>
     <div className="skin-list" aria-label="Project skins">
       {props.doc.skins.map(skin => <button key={skin.id} title={skin.name} aria-pressed={skin.id === props.skin.id}
         className={skin.id === props.skin.id ? 'active' : ''} onClick={() => props.onSelect(skin.id)}>

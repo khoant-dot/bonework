@@ -123,6 +123,11 @@ const UI_ICONS = {
   weights: <><circle cx="10" cy="10" r="7" /><path d="M10 3v14" /><path d="M10 3a7 7 0 0 1 0 14" fill="currentColor" stroke="none" opacity=".45" /></>,
   image: <><rect x="3" y="4" width="14" height="12" rx="1.5" /><circle cx="7.5" cy="8.5" r="1.4" /><path d="M3.5 14.5 8 10.5l3 2.5 2.5-2 3 3.5" /></>,
   replace: <><path d="M4 7h10l-3-3M16 13H6l3 3" /></>,
+  skin: <path d="m2 6 8-4 8 4-8 4Zm0 4 8 4 8-4M2 14l8 4 8-4" />,
+  clipping: <><path d="M4 6l7-2 5 5-2 7H5Z" strokeDasharray="2 1.8" /><path d="M3 17 17 3" /></>,
+  boundingbox: <><rect x="3.5" y="5" width="13" height="10" strokeDasharray="2.5 2" /><circle cx="3.5" cy="5" r=".9" /><circle cx="16.5" cy="15" r=".9" /></>,
+  path: <><path d="M3.5 15C7 3 12 17 16.5 5" /><circle cx="3.5" cy="15" r="1.4" /><circle cx="16.5" cy="5" r="1.4" /></>,
+  pathClosed: <><path d="M10 3c5 0 7 3 7 7s-3 7-7 7-7-2-7-7 2-7 7-7Z" /><circle cx="10" cy="3" r="1.4" /><circle cx="10" cy="17" r="1.4" /></>,
   more: <><circle cx="5" cy="10" r="1" fill="currentColor" /><circle cx="10" cy="10" r="1" fill="currentColor" /><circle cx="15" cy="10" r="1" fill="currentColor" /></>,
 } as const;
 export type UiIconName = keyof typeof UI_ICONS;
