@@ -112,7 +112,11 @@ function createWindow(): BrowserWindow {
     width: 1280,
     height: 800,
     title: 'Bonework',
-    backgroundColor: '#1e1e1e',
+    backgroundColor: '#1b1d21',
+    // A desktop-app frame: the toolbar is the title bar; the OS keeps its own window buttons on the right (or traffic lights on macOS).
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 12, y: 11 } }
+      : { titleBarOverlay: { color: '#1b1d21', symbolColor: '#aeb8c2', height: 36 } }),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -121,6 +125,13 @@ function createWindow(): BrowserWindow {
     },
   });
   windowReady = false;
+  // No browser behaviour: no zoom shortcuts, no reload, no developer tools shortcut in the packaged app.
+  win.webContents.on('before-input-event', (event, input) => {
+    const key = input.key.toLowerCase(), mod = input.control || input.meta;
+    if (input.type !== 'keyDown') return;
+    if (mod && ['=', '+', '-', '0'].includes(key)) event.preventDefault();
+    if (app.isPackaged && (key === 'f5' || mod && key === 'r' || mod && input.shift && key === 'i' || key === 'f12')) event.preventDefault();
+  });
   // Never leave the app's own pages (e.g. a file dropped on the window) and never open new windows.
   win.webContents.on('will-navigate', (event, url) => { if (!isAppUrl(url, appBase)) event.preventDefault(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

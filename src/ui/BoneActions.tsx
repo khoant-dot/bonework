@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Id } from '../core/ids';
 import type { SkeletonDoc } from '../core/model';
 import { boneRemovalDependencies, boneSubtreeIds } from '../core/hierarchy-management';
@@ -35,7 +36,8 @@ export function BoneActions({ doc, boneId, onDuplicate, onDelete }: Props) {
         <path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6M8.5 9v4.5M11.5 9v4.5" />
       </svg>
     </button>
-    {dialog && <div className="modal-backdrop" onClick={close}>
+    {/* On the body, above every panel: a dialog inside the sidebar would sit under the animation editors. */}
+    {dialog && createPortal(<div className="modal-backdrop" onClick={close}>
       <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={dialog === 'delete' ? 'Confirm bone deletion' : 'Bone action failed'}
         onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') close(); }}>
         {dialog === 'error' ? <p role="alert">{error}</p>
@@ -50,6 +52,6 @@ export function BoneActions({ doc, boneId, onDuplicate, onDelete }: Props) {
           <button type="button" autoFocus={dependencies.length > 0 || dialog === 'error'} onClick={close}>{dialog === 'error' ? 'OK' : 'Cancel'}</button>
         </div>
       </div>
-    </div>}
+    </div>, document.body)}
   </div>;
 }

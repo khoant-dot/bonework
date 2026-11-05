@@ -96,6 +96,6 @@ test('panel icons open beside the dock and timeline fold preserves the current f
     await page.getByRole('button', { name: 'Expand animation editors' }).click();
     await expect(page.locator('.dopesheet')).toBeVisible();
     await expect(page.getByRole('spinbutton', { name: 'Frame', exact: true })).toHaveValue('12');
-    expect((await page.locator('.toolbar-main').boundingBox())!.y).toBeGreaterThanOrEqual(24);
+    expect(await page.locator('.toolbar').evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'))).toBe('drag');
   } finally { await app.close(); }
 });

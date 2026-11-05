@@ -1164,7 +1164,6 @@ export function App() {
         skeletonChoice.resolve(choice); setSkeletonChoice(null);
       }} />}
       <div className="app-content" inert={opening}>
-      <div className="app-title-spacer" aria-hidden="true">Bonework</div>
       <header className="toolbar">
         <div className="toolbar-main">
         <div className="brand"><span className="brand-mark" aria-hidden="true">B</span></div>

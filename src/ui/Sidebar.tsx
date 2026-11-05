@@ -226,7 +226,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
             <option value="noScaleOrReflection">No scale or reflection</option>
           </select></label>}
           {setupRows.map(({ label, icon, fields }) => <div className="tf-row" key={label}>
-            <span className="tf-name" title={label}><UiIcon name={icon} />{label}</span>
+            <span className="tf-name" data-scrub title={`${label}: drag to change`}><UiIcon name={icon} />{label}</span>
             <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${field}-${bone[field]}`} aria-label={field} title={field}
               type="number" step="any" defaultValue={bone[field]}
               onBlur={e => { if (e.target.value !== String(bone[field])) onChangeBone({ [field]: Number(e.target.value) }); }}
@@ -240,7 +240,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
           {channels.map(({ name, fields }) => {
             const keyed = timelines?.[name]?.some(key => Math.abs(key.time - Math.round(time * doc.fps) / doc.fps) < 1e-8);
             return <div className="tf-row channel-row" key={name}>
-              <span className="tf-name" title={name}><UiIcon name={CHANNEL_ICON[name]} />{name}</span>
+              <span className="tf-name" data-scrub title={`${name}: drag to change`}><UiIcon name={CHANNEL_ICON[name]} />{name}</span>
               <div className="tf-fields">{fields.map(field => <input key={`${bone.id}-${animation.id}-${field}-${animatedLocal[field]}`}
                 aria-label={field} title={field} type="number" step="any" defaultValue={animatedLocal[field]}
                 onBlur={e => { if (e.target.value !== String(animatedLocal[field]))
