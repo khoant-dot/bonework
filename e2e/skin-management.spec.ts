@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import { heroDoc, heroImages } from '../tests/helpers/hero';
 import { createSkin, type SkeletonDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 test('skins can be renamed, duplicated and deleted with undo, clear errors, and save/reopen', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bonework-skin-management-'));
@@ -18,6 +18,7 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
   const names = () => saved().skins.map(skin => skin.name);
   const { app, page } = await launchApp([file]);
   try {
+    await sidebarTab(page, 'Skins');
     const list = page.locator('.skin-list');
     const item = (name: string) => list.locator(`button[title="${name}"]`);
     await expect(list.locator('button')).toHaveCount(3);
@@ -84,6 +85,7 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
 
   const reopened = await launchApp([file]);
   try {
+    await sidebarTab(reopened.page, 'Skins');
     const list = reopened.page.locator('.skin-list');
     await expect(list.locator('button')).toHaveCount(3);
     await expect(list.locator('button[title="outfit/gold"]')).toHaveCount(1);

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { Id } from '../core/ids';
 import { IconButton } from './IconButton';
 import type { RGBA } from '../core/color';
@@ -146,6 +147,12 @@ const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length
 ];
 /** Transform values as shown: at most 4 decimals, so a pose sampled between frames does not print 16 digits. */
 const shown = (value: number) => String(Math.round(value * 10000) / 10000);
+type SideTab = 'scene' | 'item' | 'rig';
+const SIDE_TABS: { id: SideTab; icon: UiIconName; label: string }[] = [
+  { id: 'item', icon: 'image', label: 'Slots' },
+  { id: 'scene', icon: 'skin', label: 'Skins' },
+  { id: 'rig', icon: 'bone', label: 'Rig' },
+];
 const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
 const channels: { name: BoneChannel; fields: (keyof LocalTransform)[] }[] = [
   { name: 'translate', fields: ['x', 'y'] },
@@ -174,6 +181,9 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
   onDuplicateBone, onDeleteBone, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment,
   selectedAttachmentKey, onSelectAttachment, onToggleAttachmentVisible }: Props) {
+  // Spine-like: scene things, the selected item, and the rig live in separate tabs; selecting something opens its tab.
+  const [tab, setTab] = useState<SideTab>('item');
+  useEffect(() => { if (selectedSlotId) setTab('item'); }, [selectedSlotId, selectedAttachmentKey]);
   const bone = doc.bones.find(b => b.id === selectedBoneId);
   const activeBones = activeBoneFlags(doc, skin);
   const animation = animations.find(a => a.id === selected);
@@ -266,9 +276,24 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
       </ul>
       <AnimationActions animation={animation ?? null} animations={animations}
         onRename={onRenameAnimation} onDuplicate={onDuplicateAnimation} onDelete={onDeleteAnimation} />
+      <div className="side-tabs" role="tablist" aria-label="Sidebar sections">
+        {SIDE_TABS.map(({ id, icon, label }) => <button key={id} role="tab" aria-selected={tab === id} title={label}
+          className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><UiIcon name={icon} /><span>{label}</span></button>)}
+      </div>
+      {tab === 'scene' && <>
       <SkinActions doc={doc} skin={skin} onSelect={onSelectSkin} onCreate={onCreateSkin} onRename={onRenameSkin}
         onDuplicate={onDuplicateSkin} onDelete={onDeleteSkin} />
       {!animation && <SkinMembershipPanel doc={doc} skin={skin} selectedBoneId={selectedBoneId} onChange={onChangeSkinMembership} />}
+      </>}
+      {curveKeys && curveIndex >= 0 && <CurvePanel key={`${selectedCurveKey!.boneId}-${selectedCurveKey!.channel}-${selectedCurveKey!.time}`}
+        curve={curveKeys[curveIndex].curve} frame={Math.round(selectedCurveKey!.time * doc.fps)}
+        nextFrame={curveIndex + 1 < curveKeys.length ? Math.round(curveKeys[curveIndex + 1].time * doc.fps) : null}
+        onChange={onChangeCurve} />}
+      {colorCurveKeys && colorCurveIndex >= 0 && <CurvePanel key={`color-${selectedColorCurveKey!.slotId}-${selectedColorCurveKey!.time}`}
+        curve={colorCurveKeys[colorCurveIndex].curve} frame={Math.round(selectedColorCurveKey!.time * doc.fps)}
+        nextFrame={colorCurveIndex + 1 < colorCurveKeys.length ? Math.round(colorCurveKeys[colorCurveIndex + 1].time * doc.fps) : null}
+        onChange={onChangeColorCurve} />}
+      {tab === 'item' && <>
       <div className="draw-order-panel">
         <h2>Draw order <span>(back → front)</span></h2>
         {drawOrder.map((slotId, index) => <div className="draw-order-row" key={slotId}>
@@ -288,14 +313,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
           </span>)}</div>
         </>}
       </div>
-      {curveKeys && curveIndex >= 0 && <CurvePanel key={`${selectedCurveKey!.boneId}-${selectedCurveKey!.channel}-${selectedCurveKey!.time}`}
-        curve={curveKeys[curveIndex].curve} frame={Math.round(selectedCurveKey!.time * doc.fps)}
-        nextFrame={curveIndex + 1 < curveKeys.length ? Math.round(curveKeys[curveIndex + 1].time * doc.fps) : null}
-        onChange={onChangeCurve} />}
-      {colorCurveKeys && colorCurveIndex >= 0 && <CurvePanel key={`color-${selectedColorCurveKey!.slotId}-${selectedColorCurveKey!.time}`}
-        curve={colorCurveKeys[colorCurveIndex].curve} frame={Math.round(selectedColorCurveKey!.time * doc.fps)}
-        nextFrame={colorCurveIndex + 1 < colorCurveKeys.length ? Math.round(colorCurveKeys[colorCurveIndex + 1].time * doc.fps) : null}
-        onChange={onChangeColorCurve} />}
+      {!selectedSlotId && <p className="panel-help side-empty">Select a slot</p>}
       <SlotPanel doc={doc} skin={skin} slotId={selectedSlotId} animation={animation ?? null} time={time} focusKey={selectedAttachmentKey}
         activeAttachmentKey={activeAttachmentKey} onChangeSlotSetup={onChangeSlotSetup} onChangeRegion={onChangeRegion}
         onKeyAttachment={onKeySlotAttachment} onDeleteKey={onDeleteSlotKey} onSeekKey={onSeekKey}
@@ -313,6 +331,8 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
         skinActions={{ select: onSelectSkin, create: onCreateSkin, focus: key => { if (selectedSlotId) onSelectAttachment(selectedSlotId, key); },
           setImage: onSetSkinImage, copyFromDefault: onCopySkinAttachment, remove: onRemoveSkinAttachment }}
         onRenameSlot={onRenameSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
+      </>}
+      {tab === 'rig' && <>
       {bone && !animation && <div className="bone-properties polygon-create"><h2 className="section-title"><UiIcon name="clipping" />Polygons
         <span className="title-tools"><IconButton icon="clipping" label="Add clipping" title={`Add a clipping polygon on ${bone.name}`} onClick={() => onAddPolygon('clipping')} />
         <IconButton icon="boundingbox" label="Add bounding box" title={`Add a bounding box on ${bone.name}`} onClick={() => onAddPolygon('boundingbox')} /></span></h2>
@@ -328,6 +348,7 @@ export function Sidebar({ animations, selected, onSelect, warnings, doc, skin, s
         onKeyTransform={onKeyTransform} onDeleteTransformKey={onDeleteTransformKey}
         onAddPathSlot={onAddPathSlot} onAddPath={onAddPath} onChangePath={onChangePath}
         onRemovePath={onRemovePath} onKeyPath={onKeyPath} onDeletePathKey={onDeletePathKey} onSeek={onSeekKey} />
+      </>}
       {warnings.length > 0 && (
         <>
           <h2>Warnings</h2>

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBone, createDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 test('a closed path target can be created and configured in the editor', async () => {
   const file = join(mkdtempSync(join(tmpdir(), 'bonework-closed-path-')), 'rig.bonework');
@@ -15,6 +15,7 @@ test('a closed path target can be created and configured in the editor', async (
   const { app, page } = await launchApp([file]);
   try {
     await page.locator('.bone-list').getByRole('button', { name: 'follower', exact: true }).click();
+    await sidebarTab(page, 'Rig');
     await page.getByRole('button', { name: '+ Closed path slot' }).click();
     await page.getByRole('combobox', { name: 'Path target' }).selectOption({ label: 'path' });
     await page.getByRole('button', { name: '+ Path constraint' }).click();

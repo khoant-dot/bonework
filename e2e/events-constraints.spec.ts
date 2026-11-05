@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBone, createDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 test('event, transform and path keys are authored and saved in the editor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bonework-constraints-'));
@@ -15,6 +15,7 @@ test('event, transform and path keys are authored and saved in the editor', asyn
   writeFileSync(file, serializeProject(createProject(doc)));
   const { app, page } = await launchApp([file]);
   try {
+    await sidebarTab(page, 'Rig');
     await page.getByRole('button', { name: '+ Event' }).click();
     await page.getByRole('spinbutton', { name: 'Event int' }).fill('7');
     await page.getByRole('spinbutton', { name: 'Event int' }).press('Tab');

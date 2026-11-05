@@ -95,3 +95,13 @@ html[data-platform="mac"] .toolbar-main { padding-left: 80px; }
 /* Number-field labels show they can be dragged. */
 .num-field span, .field-grid label span, .tf-name { transition: color .1s; }
 .num-field span:hover, .field-grid label span:hover, .tf-name:hover { color: var(--text); }
+
+/* Sidebar tabs: Skins (scene) · Slot (selection) · Rig (constraints, events, polygons). */
+.side-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 0; margin: 4px 0 0; padding: 0 6px; background: var(--panel);
+  border-bottom: 1px solid var(--edge); }
+.side-tabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 4px 5px;
+  background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); font-size: 11px; }
+.side-tabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
+.side-tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+.side-tabs .tree-icon { width: 14px; height: 14px; flex-basis: 14px; }
+.side-empty { padding: 14px 12px; text-align: center; }

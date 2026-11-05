@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBone, createDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 test('advanced IK values can be keyed and edited in the graph', async () => {
   const file = join(mkdtempSync(join(tmpdir(), 'bonework-ik-graph-')), 'rig.bonework');
@@ -17,6 +17,7 @@ test('advanced IK values can be keyed and edited in the graph', async () => {
   const { app, page } = await launchApp([file]);
   try {
     await page.locator('.bone-list').getByRole('button', { name: 'upper', exact: true }).click();
+    await sidebarTab(page, 'Rig');
     await page.getByRole('combobox', { name: 'IK second bone' }).selectOption(lower.id);
     await page.getByRole('combobox', { name: 'IK target', exact: true }).selectOption(target.id);
     await page.getByRole('button', { name: '+ IK' }).click();

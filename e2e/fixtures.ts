@@ -45,3 +45,8 @@ export function writeBrokenProject(dir: string): string {
   writeFileSync(path, serializeProject(createProject(doc)));
   return path;
 }
+
+/** Opens one of the right sidebar's tabs: Slots (draw order, slot panel), Skins, or Rig (constraints, events, polygons). */
+export async function sidebarTab(page: Page, name: 'Slots' | 'Skins' | 'Rig'): Promise<void> {
+  await page.getByRole('tablist', { name: 'Sidebar sections' }).getByRole('tab', { name, exact: true }).click();
+}

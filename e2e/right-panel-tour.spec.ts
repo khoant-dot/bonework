@@ -8,7 +8,7 @@ import { poseAt } from '../src/core/animation';
 import { transformPoint } from '../src/core/pose';
 import { createProject, serializeProject } from '../src/io/project';
 import { heroImages } from '../tests/helpers/hero';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 /**
  * Walks the right-hand panels on the real app and checks what each one does to the saved skeleton and its pose:
@@ -47,6 +47,7 @@ test('right panel tour: constraints, events, draw order, animations and polygons
   try {
     // ---- IK: a two-bone chain reaches the target.
     await bone('upper');
+    await sidebarTab(page, 'Rig');
     await scrollTo('.ik-panel');
     await page.getByRole('combobox', { name: 'IK second bone', exact: true }).selectOption({ label: 'lower' });
     await page.getByRole('combobox', { name: 'IK target', exact: true }).selectOption({ label: 'target' });
@@ -113,26 +114,33 @@ test('right panel tour: constraints, events, draw order, animations and polygons
 
     // ---- Clipping and bounding box on a bone.
     await bone('upper');
+    await sidebarTab(page, 'Rig');
     await button('Add clipping').click();
+    await sidebarTab(page, 'Rig'); // adding the clipping selected its new slot, which opened the Slots tab
     await button('Add bounding box').click();
     await save();
     await expect.poll(() => saved().skins[0].entries.filter(e => e.attachment.type === 'preserved').length).toBe(3); // + the path
 
     // ---- Event, draw order, animations.
+    await sidebarTab(page, 'Rig');
     await button('+ Event').click();
     await save();
     await expect.poll(() => Object.keys((saved().extras.events ?? {}) as object).length).toBe(1);
     const order = () => saved().slots.map(s => s.name);
     expect(order().indexOf('a')).toBeLessThan(order().indexOf('b'));
+    await sidebarTab(page, 'Slots');
     await page.locator('.draw-order-panel').getByRole('button', { name: 'Move a toward front', exact: true }).click();
     await save();
     await expect.poll(() => order().indexOf('a') - order().indexOf('b')).toBe(1); // a moved one step toward the front, past b
 
     await button('+ Animation').click();
     await page.getByRole('spinbutton', { name: 'Frame', exact: true }).fill('10');
+    await sidebarTab(page, 'Rig');
     await button('Key event').click();
+    await sidebarTab(page, 'Slots');
     await button('Key draw order').click();
     await bone('upper');
+    await sidebarTab(page, 'Rig');
     await scrollTo('.ik-panel');
     await page.getByRole('spinbutton', { name: `${ikName} mix`, exact: true }).fill('0.5');
     await page.getByRole('spinbutton', { name: `${ikName} mix`, exact: true }).press('Enter');

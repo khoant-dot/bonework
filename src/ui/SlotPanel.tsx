@@ -503,7 +503,7 @@ function SkinGrid({ doc, skin, slotId, active, actions }: { doc: SkeletonDoc; sk
   const current = placeholders.find(item => item.key === active);
   const owned = !!current?.skinIds.includes(skin.id), isDefault = skin.id === base?.id;
   return <div className="region-properties skin-placeholders">
-    <h2 className="section-title" aria-label="Skin placeholders"><UiIcon name="skin" />Skins
+    <h2 className="section-title" aria-label="Skin placeholders"><UiIcon name="skin" />Skin images
       <span className="title-tools"><IconButton icon="plus" label="New skin" onClick={actions.create} /></span></h2>
     {placeholders.length > 0 && <div className="skin-grid-scroll"><table className="skin-grid">
       <thead><tr><th />{doc.skins.map(item => <th key={item.id}>

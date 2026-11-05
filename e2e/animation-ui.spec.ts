@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createAnimation, createBone, createDoc, LINEAR, type SkeletonDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 function rig(): { doc: SkeletonDoc; file: string } {
   const doc = createDoc(), arm = createBone('arm', doc.bones[0].id, { x: 20 });
@@ -73,6 +73,7 @@ test('the Animations list has icons and frame counts, and constraints and events
 
     await page.getByRole('listitem').filter({ hasText: 'move' }).click();
     await page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true }).click();
+    await sidebarTab(page, 'Rig');
     const badge = (heading: string) => page.locator('h2.icon-heading').filter({ hasText: heading }).locator('.count-badge');
     await expect(badge('IK constraints')).toHaveText('0');
     await expect(page.locator('svg.icon-ik')).toHaveCount(1);

@@ -22,6 +22,10 @@ import { dragGizmo, translationGizmo, type TranslationGizmo } from '../render/gi
 
 const BACKGROUND = [0x1e / 255, 0x1e / 255, 0x1e / 255] as const;
 const STATS_WINDOW = 120;
+/** The weight brush paints at full strength inside this share of its radius, then fades out to the edge. */
+const BRUSH_CORE = 0.5;
+const brushFalloff = (distance: number, radius: number) =>
+  distance <= radius * BRUSH_CORE ? 1 : Math.max(0, 1 - (distance - radius * BRUSH_CORE) / (radius * (1 - BRUSH_CORE)));
 
 interface Props {
   doc: SkeletonDoc;
@@ -254,6 +258,8 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       if (pathPaint && (pathInfo || meshInfo) && paintCursor) {
         ctx.beginPath(); ctx.arc(paintCursor[0], paintCursor[1], pathPaint.radius, 0, Math.PI * 2);
         ctx.strokeStyle = pathPaint.mode === 'add' ? '#ffce69' : '#ff7c8d'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.beginPath(); ctx.arc(paintCursor[0], paintCursor[1], pathPaint.radius * BRUSH_CORE, 0, Math.PI * 2);
+        ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
       }
     } catch (e) {
       // Data the loader accepted but that cannot be posed or drawn: say so and keep the app usable.
@@ -284,7 +290,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     const brush = (i: number, wx: number, wy: number) => {
       const [sx, sy] = worldToScreen(camera, size, wx, wy), distance = Math.hypot(sx - x, sy - y);
       if (distance >= stroke.options.radius) return;
-      stroke.points.set(i, Math.max(stroke.points.get(i) ?? 0, stroke.options.strength * (1 - distance / stroke.options.radius)));
+      stroke.points.set(i, Math.max(stroke.points.get(i) ?? 0, stroke.options.strength * brushFalloff(distance, stroke.options.radius)));
     };
     if (meshInfo) {
       const world = meshWorldVertices(doc, pose, meshInfo.attachment, bone);
@@ -297,7 +303,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       const [wx, wy] = transformPoint(bone, pathInfo.xy[i * 2], pathInfo.xy[i * 2 + 1]);
       const [sx, sy] = worldToScreen(camera, size, wx, wy), distance = Math.hypot(sx - x, sy - y);
       if (distance >= stroke.options.radius) continue;
-      const amount = stroke.options.strength * (1 - distance / stroke.options.radius);
+      const amount = stroke.options.strength * brushFalloff(distance, stroke.options.radius);
       stroke.points.set(i, Math.max(stroke.points.get(i) ?? 0, amount));
     }
   };

@@ -6,7 +6,7 @@ import { heroDoc, heroImages } from '../tests/helpers/hero';
 import { createSkin, type SkeletonDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
 import { decodePng } from '../src/io/png';
-import { launchApp } from './fixtures';
+import { launchApp, sidebarTab } from './fixtures';
 
 test('skin membership changes rendered attachments, supports undo, and survives save/reopen', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bonework-skin-membership-'));
@@ -24,6 +24,7 @@ test('skin membership changes rendered attachments, supports undo, and survives 
     await page.getByRole('checkbox', { name: 'Grid', exact: true }).uncheck();
     await page.locator('summary').filter({ hasText: 'View' }).click();
     await page.getByRole('button', { name: 'body', exact: true }).click();
+    await sidebarTab(page, 'Skins');
     const panel = page.locator('.skin-membership');
     await panel.locator('summary').click();
     const redPixels = async () => {

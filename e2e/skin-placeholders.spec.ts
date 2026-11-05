@@ -26,7 +26,7 @@ test('skin placeholders: create a skin, give a slot its own image, copy and remo
     await grid.getByRole('button', { name: 'New skin', exact: true }).click();
     await expect(grid.locator('thead button')).toHaveCount(2);
     await expect(grid.getByRole('button', { name: 'skin', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('.skin-list button')).toHaveCount(2);
+    await expect(page.getByRole('combobox', { name: 'Skin', exact: true }).locator('option')).toHaveCount(2);
 
     // Pick the key in the new skin: it has no own attachment yet.
     await grid.getByRole('button', { name: 'a in skin (empty)', exact: true }).click();
@@ -99,7 +99,7 @@ test('a Spine 3.8 JSON with skins opens with its placeholders, switches skins an
     await app.evaluate(({ ipcMain }, path) => { ipcMain.removeHandler('dialog:export'); ipcMain.handle('dialog:export', () => path); },
       out.replaceAll('\\', '/'));
     expect((await page.evaluate(() => window.__boneworkDebug.state())).error).toBeNull();
-    await expect(page.locator('.skin-list button')).toHaveCount(3);
+    await expect(page.getByRole('combobox', { name: 'Skin', exact: true }).locator('option')).toHaveCount(3);
     const grid = page.locator('.skin-placeholders');
     await page.locator('.draw-order-panel').getByRole('button', { name: 'head', exact: true }).click();
     await expect(grid.locator('thead button')).toHaveCount(3);
