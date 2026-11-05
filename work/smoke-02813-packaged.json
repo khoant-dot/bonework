@@ -1,0 +1,10 @@
+{
+  "version": "0.28.13",
+  "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-02813-package-dRNHr2\\arm.bonework",
+  "sidebarTabs": true,
+  "slotSelectOpensSlotsTab": true,
+  "meshBoundTwoBones": true,
+  "verticesAtFullWeightAfterSetStroke": 2,
+  "verticesThatStillMoveWithLower": 2,
+  "saved": true
+}

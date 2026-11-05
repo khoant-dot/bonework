@@ -1,0 +1,25 @@
+{
+  "version": "0.28.13",
+  "artifact": "dist/Bonework-0.28.13-portable.exe",
+  "bytes": 459927113,
+  "sha256": "DD8BD6F985D51DDE1E257C8FB85F2391401545133CE0BABB1AA724C016751979",
+  "signed": false,
+  "includes": [
+    "a8c76b2 sidebar tabs, full-strength brush core, mesh skinning check",
+    "sticky sidebar tabs sit flush with the top"
+  ],
+  "validation": {
+    "typecheck": "clean",
+    "e2e": "affected specs pass when run alone; the last full run was stopped for low memory and not repeated",
+    "packagedSmoke": {
+      "version": "0.28.13",
+      "fixture": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-02813-package-dRNHr2\\arm.bonework",
+      "sidebarTabs": true,
+      "slotSelectOpensSlotsTab": true,
+      "meshBoundTwoBones": true,
+      "verticesAtFullWeightAfterSetStroke": 2,
+      "verticesThatStillMoveWithLower": 2,
+      "saved": true
+    }
+  }
+}

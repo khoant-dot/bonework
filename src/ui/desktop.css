@@ -105,3 +105,6 @@ html[data-platform="mac"] .toolbar-main { padding-left: 80px; }
 .side-tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 .side-tabs .tree-icon { width: 14px; height: 14px; flex-basis: 14px; }
 .side-empty { padding: 14px 12px; text-align: center; }
+/* The sidebar's top padding would leave a gap above the sticky tabs where scrolled content shows through. */
+.scene-sidebar { padding-top: 0; }
+.scene-sidebar > .section-heading:first-child { padding-top: 8px; }
