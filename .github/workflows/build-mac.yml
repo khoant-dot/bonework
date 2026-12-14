@@ -50,7 +50,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
           npm run build
-          npx electron-builder --mac dmg zip --${{ matrix.arch }} --config.compression=maximum
+          npx electron-builder --mac dmg zip --${{ matrix.arch }} --publish never --config.compression=normal
           ls -lh dist/*.dmg dist/*.zip
 
       - name: Upload workflow artifacts
