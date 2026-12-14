@@ -54,6 +54,7 @@
   "build": {
     "appId": "studio.athena.bonework",
     "productName": "Bonework",
+    "afterPack": "scripts/after-pack-mac.cjs",
     "directories": {
       "output": "dist"
     },
