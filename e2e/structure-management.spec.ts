@@ -203,3 +203,75 @@ test('a bone that a constraint uses cannot be deleted, and the dialog names the 
     await expect(page.getByRole('button', { name: 'hand', exact: true })).toHaveCount(1);
   } finally { await app.close(); }
 });
+
+test('bones, slots and image attachments can be renamed inline in Tree (double-click, F2, button) in both Setup and Animate', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bonework-inline-rename-'));
+  const file = join(root, 'rig.bonework'), doc = rig();
+  mkdirSync(join(root, 'images'));
+  for (const [name, png] of [...heroImages(), ['c', solidPng(6, 6, [0, 255, 0, 255])] as const])
+    writeFileSync(join(root, 'images', `${name}.png`), png);
+  writeFileSync(file, serializeProject(createProject(doc)));
+  const saved = (): SkeletonDoc => JSON.parse(readFileSync(file, 'utf8')).doc;
+  const { app, page } = await launchApp([file]);
+  try {
+    const tree = page.locator('.bone-list');
+    // 1. Double-click a bone in Setup to rename inline
+    await tree.getByRole('button', { name: 'body', exact: true }).dblclick();
+    const boneInput = tree.getByRole('textbox', { name: 'Rename bone body', exact: true });
+    await expect(boneInput).toBeFocused();
+    await boneInput.fill('torso');
+    await boneInput.press('Enter');
+    await expect(tree.getByRole('button', { name: 'torso', exact: true })).toHaveCount(1);
+
+    // 2. Escape cancels inline rename without mutating
+    await tree.getByRole('button', { name: 'torso', exact: true }).dblclick();
+    const cancelInput = tree.getByRole('textbox', { name: 'Rename bone torso', exact: true });
+    await cancelInput.fill('ignored');
+    await cancelInput.press('Escape');
+    await expect(tree.getByRole('button', { name: 'torso', exact: true })).toHaveCount(1);
+
+    // 3. Switch to Animate mode: rename bone with F2, slot with Rename button, and image attachment with double-click
+    await page.locator('.scene-sidebar .list').getByText('move', { exact: true }).click();
+    await tree.getByRole('button', { name: 'hand', exact: true }).click();
+    await page.keyboard.press('F2');
+    const handInput = tree.getByRole('textbox', { name: 'Rename bone hand', exact: true });
+    await expect(handInput).toBeFocused();
+    await handInput.fill('wrist');
+    await handInput.press('Enter');
+    await expect(tree.getByRole('button', { name: 'wrist', exact: true })).toHaveCount(1);
+
+    // Rename slot 'c' via Tree header Rename button in Animate mode
+    await tree.getByRole('button', { name: 'Slot c', exact: true }).click();
+    await page.getByRole('button', { name: 'Rename selected', exact: true }).click();
+    const slotInput = tree.getByRole('textbox', { name: 'Rename slot c', exact: true });
+    await expect(slotInput).toBeFocused();
+    await slotInput.fill('glove_slot');
+    await slotInput.press('Enter');
+    await expect(tree.getByRole('button', { name: 'Slot glove_slot', exact: true })).toHaveCount(1);
+
+    // Double-click image attachment 'c' under 'glove_slot' in Animate mode to rename it
+    await tree.getByRole('button', { name: 'Image c', exact: true }).dblclick();
+    const attInput = tree.getByRole('textbox', { name: 'Rename attachment c', exact: true });
+    await expect(attInput).toBeFocused();
+    await attInput.fill('glove_img');
+    await attInput.press('Enter');
+    await expect(tree.getByRole('button', { name: 'Image glove_img', exact: true })).toHaveCount(1);
+
+    // Duplicate name is rejected with an inline alert and keeps original name intact
+    await tree.getByRole('button', { name: 'wrist', exact: true }).dblclick();
+    const dupInput = tree.getByRole('textbox', { name: 'Rename bone wrist', exact: true });
+    await dupInput.fill('torso');
+    await dupInput.press('Enter');
+    await expect(page.locator('.tree-rename-error')).toContainText("already used");
+    await dupInput.press('Escape');
+
+    // Save and verify renamed bone, slot, attachment AND animation key references persisted
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved().bones.map(b => b.name)).toEqual(['root', 'torso', 'wrist']);
+    const after = saved();
+    expect(after.slots.map(s => s.name)).toEqual(['a', 'b', 'glove_slot']);
+    expect(after.skins[0].entries.some(e => e.key === 'glove_img')).toBe(true);
+    const gloveSlot = after.slots.find(s => s.name === 'glove_slot')!;
+    expect(after.animations[0].slots[gloveSlot.id]?.attachment).toEqual([{ time: 0, name: 'glove_img' }]);
+  } finally { await app.close(); }
+});

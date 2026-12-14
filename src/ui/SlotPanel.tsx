@@ -276,6 +276,9 @@ export function SlotPanel({ doc, skin, previewSkin, images, slotId, focusKey, an
         <button aria-label={`Delete attachment key at frame ${Math.round(key.time * doc.fps)}`}
           onClick={() => onDeleteKey(key.time)}>×</button>
       </span>)}</div>
+      <SlotActions doc={doc} slot={slot} attachmentKey={pinnedOwner ? null : active}
+        attachmentSkinId={region?.skinId ?? null} onRenameSlot={onRenameSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot}
+        onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
     </> : <>
       <SlotActions doc={doc} slot={slot} attachmentKey={pinnedOwner ? null : active}
         attachmentSkinId={region?.skinId ?? null} onRenameSlot={onRenameSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot}

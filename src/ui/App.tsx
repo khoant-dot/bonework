@@ -147,6 +147,7 @@ export function App() {
   const [selectedMeshVertex, setSelectedMeshVertex] = useState<number | null>(null);
   const [selectedCurveKey, setSelectedCurveKey] = useState<{ boneId: Id; channel: BoneChannel; time: number } | null>(null);
   const [selectedColorCurveKey, setSelectedColorCurveKey] = useState<{ slotId: Id; time: number; kind?: 'color' | 'twoColor' } | null>(null);
+  const [renameToken, setRenameToken] = useState(0);
   const [tool, setTool] = useState<'select' | 'create' | 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear'>('select');
   const [undo, setUndo] = useState<EditorSnapshot[]>([]);
   const [redo, setRedo] = useState<EditorSnapshot[]>([]);
@@ -532,9 +533,16 @@ export function App() {
   };
 
   const editBone = (patch: Partial<Pick<Bone, 'name' | 'x' | 'y' | 'length' | 'rotation' | 'scaleX' | 'scaleY' | 'shearX' | 'shearY' | 'transformMode'>>) => {
-    if (!doc || !selectedBoneId || animation) return;
+    const renameOnly = Object.keys(patch).length === 1 && patch.name !== undefined;
+    if (!doc || !selectedBoneId || (animation && !renameOnly)) return;
     try { commitDoc(changeBone(doc, selectedBoneId, patch)); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const renameBoneById = (id: Id, name: string) => {
+    if (!doc) return;
+    const next = changeBone(doc, id, { name });
+    if (next !== doc) commitDoc(next);
   };
 
   const changeBoneParent = (id: Id, parentId: Id) => {
@@ -616,10 +624,14 @@ export function App() {
     const parentId = doc.bones.find(b => b.id === id)?.parentId ?? null;
     commitDoc(removeBoneSubtree(doc, id)); setGraphClipboard(null); selectBone(parentId);
   };
-  const renameSelectedSlot = (name: string) => {
-    if (!doc || !selectedSlotId) return;
-    const next = renameSlot(doc, selectedSlotId, name);
+  const renameSlotById = (slotId: Id, name: string) => {
+    if (!doc) return;
+    const next = renameSlot(doc, slotId, name);
     if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
+  };
+  const renameSelectedSlot = (name: string) => {
+    if (!selectedSlotId) return;
+    renameSlotById(selectedSlotId, name);
   };
   const duplicateSelectedSlot = () => {
     if (!doc || !selectedSlotId) return;
@@ -631,13 +643,17 @@ export function App() {
     const boneId = doc.slots.find(s => s.id === selectedSlotId)?.boneId ?? null;
     commitDoc(removeSlot(doc, selectedSlotId)); setGraphClipboard(null); selectBone(boneId);
   };
-  const renameSlotAttachment = (key: string, name: string) => {
-    if (!doc || !selectedSlotId) return;
-    const next = renameAttachment(doc, selectedSlotId, key, name);
+  const renameAttachmentById = (slotId: Id, key: string, name: string) => {
+    if (!doc) return;
+    const next = renameAttachment(doc, slotId, key, name);
     if (next !== doc) {
       commitDoc(next); setGraphClipboard(null);
-      setSelectedAttachment(pick => pick && pick.slotId === selectedSlotId && pick.key === key ? { slotId: pick.slotId, key: name.trim() } : pick);
+      setSelectedAttachment(pick => pick && pick.slotId === slotId && pick.key === key ? { slotId: pick.slotId, key: name.trim() } : pick);
     }
+  };
+  const renameSlotAttachment = (key: string, name: string) => {
+    if (!selectedSlotId) return;
+    renameAttachmentById(selectedSlotId, key, name);
   };
   const deleteSlotAttachment = (skinId: Id, key: string) => {
     if (!doc || !selectedSlotId) return;
@@ -1332,6 +1348,12 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return; }
       if (meshTrace && e.key === 'Escape') { e.preventDefault(); setMeshTrace(null); return; }
       if (isTextEntry(e.target as HTMLInputElement | null)) return;
+      if (e.key === 'F2' && doc && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShowTree(true);
+        setRenameToken(t => t + 1);
+        return;
+      }
       if ((e.code === 'Space' || e.code === 'Enter') && e.target instanceof Element
         && e.target.closest('.skin-list button, .skin-pins button, .skin-artwork button, .pinned-attachment-owner button, .empty-actions button, .dopesheet button')) return;
       if (meshEdit && !animation && e.key==='Escape') { e.preventDefault(); if(meshMode==='new') {setMeshMode('modify');setMeshOutline([]);} else setMeshEdit(false); return; }
@@ -1525,8 +1547,10 @@ export function App() {
           </nav>
           <Sidebar key={openCount} onMoveConstraint={(kind,name,delta)=>{if(doc&&!animation)commitDoc(moveConstraint(doc,kind,name,delta));}} doc={renderDoc!} skin={renderDoc!.skins.find(candidate => candidate.id === skin.id) ?? skin} previewSkin={renderSkin!} images={loaded!.images} pinnedSkinIds={pins} onChangeSkinPins={changeSkinPins} animations={doc.animations} selected={animId} onSelect={selectAnimation} warnings={loaded!.warnings}
           onSelectSkin={selectSkin} onRenameSkin={renameSelectedSkin} onDuplicateSkin={duplicateSelectedSkin} onDeleteSkin={deleteSelectedSkin}
-          onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameSlot={renameSelectedSlot} onDuplicateSlot={duplicateSelectedSlot} onDeleteSlot={deleteSelectedSlot}
-          onRenameAttachment={renameSlotAttachment} onDeleteAttachment={deleteSlotAttachment}
+          onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameBone={renameBoneById}
+          onRenameSlot={renameSelectedSlot} onRenameSlotById={renameSlotById} onDuplicateSlot={duplicateSelectedSlot} onDeleteSlot={deleteSelectedSlot}
+          onRenameAttachment={renameSlotAttachment} onRenameAttachmentById={renameAttachmentById} onDeleteAttachment={deleteSlotAttachment}
+          renameToken={renameToken} onRequestRename={() => { setShowTree(true); setRenameToken(t => t + 1); }}
           selectedAttachmentKey={selectedAttachment && selectedAttachment.slotId === selectedSlotId ? selectedAttachment.key : null}
           onSelectAttachment={selectAttachment} onToggleAttachmentVisible={toggleAttachmentVisible}
           showTree={showTree} showTransform={showTransform} selectedBoneIds={selectedBoneIds} onToggleBone={toggleBoneSelection} autoKey={autoKey}

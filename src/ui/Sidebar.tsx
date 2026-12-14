@@ -152,11 +152,16 @@ interface Props {
   onDeletePathKey(name: string, channel: PathKeyChannel, time: number): void;
   onDuplicateBone(id: Id): void;
   onDeleteBone(id: Id): void;
+  onRenameBone(id: Id, name: string): void;
   onRenameSlot(name: string): void;
+  onRenameSlotById(slotId: Id, name: string): void;
   onDuplicateSlot(): void;
   onDeleteSlot(): void;
   onRenameAttachment(key: string, name: string): void;
+  onRenameAttachmentById(slotId: Id, key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
+  renameToken: number;
+  onRequestRename(): void;
   /** The attachment chosen for editing on the selected slot (null when the slot's shown image is the target). */
   selectedAttachmentKey: string | null;
   onSelectAttachment(slotId: Id, key: string): void;
@@ -199,7 +204,8 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights, onCreateSkin, onSetSkinImage, onCopySkinAttachment, onRemoveSkinAttachment,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
-  onDuplicateBone, onDeleteBone, onRenameSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment,
+  onDuplicateBone, onDeleteBone, onRenameBone, onRenameSlot, onRenameSlotById, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onRenameAttachmentById, onDeleteAttachment,
+  renameToken, onRequestRename,
   selectedAttachmentKey, onSelectAttachment, onToggleAttachmentVisible }: Props) {
   const [section, setSection] = useState<PropertySection>('slots');
   const [expanded, setExpanded] = useState({ slots: true, skins: false, constraints: false, events: false });
@@ -276,13 +282,17 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
     {(showTree || showTransform) && <aside className="sidebar inspector-popover" aria-label="Viewport panels">
       {showTree && <section className="floating-tree-panel" aria-label="Tree panel">
       <div className="tree-heading-row"><h2 className="tree-heading">Tree · Bones</h2><HelpButton topic="bones" />
+        {(selectedSlotId !== null || selectedBoneIds.length === 1) && <IconButton icon="rename" label="Rename selected"
+          className="tree-rename-btn" title="Rename selected bone, slot or attachment (F2 or double-click)" onClick={onRequestRename} />}
         {selected === null && selectedBoneIds.length === 1 && <BoneActions key={selectedBoneIds[0]} doc={doc} boneId={selectedBoneIds[0]}
           onDuplicate={onDuplicateBone} onDelete={onDeleteBone} />}
       </div>
       <BoneTree bones={doc.bones} activeBones={activeBones} selectedIds={selectedBoneIds} setup={selected === null}
         slotsByBone={slotsByBone} selectedSlotId={selectedSlotId} selectedAttachmentKey={selectedAttachmentKey}
+        renameToken={renameToken}
         onSelect={onSelectBone} onToggle={onToggleBone} onReparent={onReparentBone}
-        onSelectSlot={onSelectSlot} onSelectAttachment={onSelectAttachment} onToggleAttachment={onToggleAttachmentVisible} />
+        onSelectSlot={onSelectSlot} onSelectAttachment={onSelectAttachment} onToggleAttachment={onToggleAttachmentVisible}
+        onRenameBone={onRenameBone} onRenameSlot={onRenameSlotById} onRenameAttachment={onRenameAttachmentById} />
       </section>}
       {showTransform && <section className="floating-transform-panel" aria-label="Transform panel">
       {bone && selected === null && !selectedSlotId && (

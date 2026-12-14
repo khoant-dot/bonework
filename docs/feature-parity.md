@@ -1,5 +1,7 @@
 # Bonework feature coverage
 
+**2026-12-14 / 0.28.32:** The [inline rename & macOS polish report](quality-loop-0.28.32.md) adds Spine-style inline renaming in `Tree · Bones` (**double-click**, **`F2`**, or header Rename button) for bones, slots, and image/mesh/path/polygon attachments in both Setup and Animate modes, plus macOS ad-hoc codesigning and `Spine.app` auto-resolution.
+
 **2026-12-14 / 0.28.31:** The [two-color Graph curve editing report](quality-loop-0.28.31.md) adds Graph plotting and Bézier/stepped curve editing across all 7 Spine 3.8 `twoColor` channels (`light r/g/b/a` + `dark r/g/b`) with shared Dopesheet ↔ Graph selection, atomic value/time editing, mirrored reverse curves, and Sidebar `CurvePanel` support.
 
 **2026-12-13 / 0.28.30:** The [multi-track & additive mix preview report](quality-loop-0.28.30.md) upgrades Mix preview with Spine 3.8 `MixBlend.add` (**Additive**) blending and multi-track stacking (`T0` base + `T1` + `T2`–`T5` with per-track Replace/Additive blend, `0–100%` influence, mute, and remove), verified against Spine 3.8 `AnimationState` within `1.98e-6`.

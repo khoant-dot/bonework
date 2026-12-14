@@ -60,14 +60,21 @@ async function importNativeSpine(projectPath: string) {
     const options = {
       title: process.platform === 'win32'
         ? 'Select installed Spine.com to import .spine projects'
-        : 'Select installed Spine executable to import .spine projects',
+        : 'Select installed Spine.app (or Spine CLI) to import .spine projects',
       buttonLabel: 'Use Spine',
       properties: ['openFile' as const],
       filters: process.platform === 'win32' ? [{ name: 'Spine command-line executable', extensions: ['com'] }] : undefined,
     };
     const choice = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
     if (choice.canceled || !choice.filePaths[0]) return null;
-    executable = choice.filePaths[0];
+    let picked = choice.filePaths[0];
+    if (/\.(spine|bonework|json)$/i.test(picked)) {
+      throw new Error('Select the installed Spine program (not a .spine/.json project file). Without Spine installed, open a .bonework or Spine 3.8 .json file instead.');
+    }
+    if (process.platform === 'darwin' && /\.app$/i.test(picked)) {
+      picked = join(picked, 'Contents', 'MacOS', 'Spine');
+    }
+    executable = picked;
   }
   try {
     const result = await importSpineProject(executable, projectPath);
