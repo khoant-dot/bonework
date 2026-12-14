@@ -1,0 +1,81 @@
+name: Build macOS Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing or new GitHub Release tag to attach macOS DMG/ZIP (leave blank to use v<package.json version>)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npx vitest run --maxWorkers=2
+
+      - name: Build macOS DMG and ZIP (${{ matrix.arch }})
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm run build
+          npx electron-builder --mac dmg zip --${{ matrix.arch }} --config.compression=maximum
+          ls -lh dist/*.dmg dist/*.zip
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bonework-mac-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+      - name: Attach macOS builds to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              TAG="${{ github.ref_name }}"
+            else
+              VERSION=$(node -p "require('./package.json').version")
+              TAG="v${VERSION}"
+            fi
+          fi
+          echo "Attaching macOS (${{ matrix.arch }}) builds to release: $TAG"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target main --title "Bonework ${TAG#v}" --notes "Automated release for $TAG"
+          fi
+          gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber

@@ -20,7 +20,8 @@
     "start": "electron .",
     "test:e2e": "electron-vite build && playwright test",
     "dist:win": "electron-vite build && electron-builder --win portable --x64 --config.compression=store",
-    "dist:win:release": "electron-vite build && electron-builder --win portable --x64 --config.compression=maximum"
+    "dist:win:release": "electron-vite build && electron-builder --win portable --x64 --config.compression=maximum",
+    "dist:mac": "electron-vite build && electron-builder --mac dmg zip --config.compression=maximum"
   },
   "keywords": [],
   "author": "Athena Studio",
@@ -64,20 +65,6 @@
       "!out/renderer/render-test*",
       "!out/renderer/assets/render-test*"
     ],
-    "extraResources": [
-      {
-        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
-        "to": "ffmpeg.exe"
-      },
-      {
-        "from": "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE",
-        "to": "ffmpeg.exe.LICENSE"
-      },
-      {
-        "from": "node_modules/ffmpeg-static/ffmpeg.exe.README",
-        "to": "ffmpeg.exe.README"
-      }
-    ],
     "win": {
       "target": [
         {
@@ -87,7 +74,52 @@
           ]
         }
       ],
-      "artifactName": "${productName}-${version}-portable.exe"
+      "artifactName": "${productName}-${version}-portable.exe",
+      "extraResources": [
+        {
+          "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+          "to": "ffmpeg.exe"
+        },
+        {
+          "from": "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE",
+          "to": "ffmpeg.exe.LICENSE"
+        },
+        {
+          "from": "node_modules/ffmpeg-static/ffmpeg.exe.README",
+          "to": "ffmpeg.exe.README"
+        }
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "node_modules/ffmpeg-static/ffmpeg",
+          "to": "ffmpeg"
+        },
+        {
+          "from": "node_modules/ffmpeg-static/LICENSE",
+          "to": "ffmpeg.LICENSE"
+        }
+      ]
     }
   }
 }

@@ -51,9 +51,16 @@ async function importNativeSpine(projectPath: string) {
     try { if (!(await stat(executable)).isFile()) executable = undefined; }
     catch { executable = undefined; }
   }
+  if (!executable && process.platform === 'darwin') {
+    const macDefault = '/Applications/Spine.app/Contents/MacOS/Spine';
+    try { if ((await stat(macDefault)).isFile()) executable = macDefault; }
+    catch { /* Fall through to file picker if Spine is not installed in /Applications. */ }
+  }
   if (!executable) {
     const options = {
-      title: 'Select installed Spine.com to import .spine projects',
+      title: process.platform === 'win32'
+        ? 'Select installed Spine.com to import .spine projects'
+        : 'Select installed Spine executable to import .spine projects',
       buttonLabel: 'Use Spine',
       properties: ['openFile' as const],
       filters: process.platform === 'win32' ? [{ name: 'Spine command-line executable', extensions: ['com'] }] : undefined,
@@ -159,8 +166,9 @@ app.on('open-file', (event, path) => {
 });
 
 void app.whenReady().then(() => {
-  const mediaJobs = new MediaExportJobs(app.isPackaged ? join(process.resourcesPath, 'ffmpeg.exe')
-    : join(import.meta.dirname, '../../node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'));
+  const ffmpegBin = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const mediaJobs = new MediaExportJobs(app.isPackaged ? join(process.resourcesPath, ffmpegBin)
+    : join(import.meta.dirname, '../../node_modules', 'ffmpeg-static', ffmpegBin));
   registerFsHandlers(ipcMain, createNodeFs(), event => isAppUrl(event.senderFrame?.url ?? '', appBase));
   ipcMain.handle(CHANNELS.openDialog, () => chooseFile());
   ipcMain.handle(CHANNELS.importSpineProject, (event, projectPath: string) => {
