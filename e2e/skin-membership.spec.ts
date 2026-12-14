@@ -57,8 +57,10 @@ test('skin membership changes rendered attachments, supports undo, and survives 
   } finally { await app.close(); }
   const reopened = await launchApp([file]);
   try {
-    await expect(reopened.page.getByRole('button', { name: 'body', exact: true })).toHaveAttribute('title', 'body is inactive in this skin');
-    await reopened.page.getByRole('combobox', { name: 'Skin', exact: true }).selectOption('outfit');
+    const skin = reopened.page.getByRole('combobox', { name: 'Skin', exact: true });
+    await expect(skin).toHaveValue('outfit');
     await expect(reopened.page.getByRole('button', { name: 'body', exact: true })).toHaveAttribute('title', 'body');
+    await skin.selectOption('default');
+    await expect(reopened.page.getByRole('button', { name: 'body', exact: true })).toHaveAttribute('title', 'body is inactive in this skin');
   } finally { await reopened.app.close(); }
 });

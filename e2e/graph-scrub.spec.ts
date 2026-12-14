@@ -109,11 +109,12 @@ test('collapse is one floating button with no reserved bar above Selecting in ei
     expect(foldedBox.width).toBeCloseTo(22, 1); expect(foldedBox.height).toBeCloseTo(22, 1);
     expect(foldedBox.x).toBeLessThanOrEqual(1);
     expect(foldedBox.y + foldedBox.height).toBeLessThanOrEqual(expandedSelection.y + 1);
-    expect(expandedSelection.y - expandedDock.y).toBeLessThanOrEqual(1.1);
+    // Only the dock's 2px top border separates them.
+    expect(expandedSelection.y - expandedDock.y).toBeLessThanOrEqual(2.1);
     await fold.click();
     const collapsedDock = (await dock.boundingBox())!, collapsedSelection = (await selecting.boundingBox())!;
-    expect(collapsedDock.height).toBeLessThanOrEqual(33);
-    expect(collapsedSelection.y - collapsedDock.y).toBeLessThanOrEqual(1.1);
+    expect(collapsedDock.height).toBeLessThanOrEqual(34.1); // The 32px Selecting bar and the 2px border.
+    expect(collapsedSelection.y - collapsedDock.y).toBeLessThanOrEqual(2.1);
     await expect(page.getByRole('img', { name: 'Selected bone value curves' })).toBeHidden();
     await page.screenshot({ path: 'work/ui-0284-folded.png' });
     await page.getByRole('button', { name: 'Expand animation editors' }).click();

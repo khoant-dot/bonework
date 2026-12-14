@@ -6,11 +6,35 @@ import { getPixel } from '../../src/io/image';
 import { decodePng } from '../../src/io/png';
 import { heroDoc, heroImages } from '../helpers/hero';
 import { framedPng, solidPng } from '../helpers/images';
+import { MemoryFs } from '../helpers/memory-fs';
+import { loadSpineSkeleton } from '../../src/io/load-spine';
 
 const settings = { ...DEFAULT_EXPORT_SETTINGS, name: 'hero' };
 const loader = (m: Map<string, Uint8Array>) => async (n: string) => m.get(n) ?? null;
 const atlasOf = (r: { files: { path: string; data: Uint8Array | string }[] }) => parseAtlas(r.files[1].data as string);
 const region = (r: any, name: string) => atlasOf(r).flatMap(p => p.regions).find(x => x.name === name)!;
+
+test.each([true, false])('atlas alpha survives export and re-import (PMA=%s)', async pma => {
+  const imgs = heroImages(); imgs.set('b', solidPng(4, 4, [200, 100, 50, 128]));
+  const out = await exportSkeleton(heroDoc(), loader(imgs), { ...settings, pma });
+  const fs = new MemoryFs(Object.fromEntries(out.files.map(f => [`/export/${f.path}`, f.data])));
+  const result = await loadSpineSkeleton(fs, '/export/hero.json', { atlasPremultiplied: !pma });
+  expect(result.missing).toEqual([]);
+  const pixel = getPixel(decodePng(result.images.get('b')!), 0, 0);
+  [200, 100, 50, 128].forEach((n, i) => expect(Math.abs(pixel[i] - n)).toBeLessThanOrEqual(pma ? 1 : 0));
+});
+
+test('pretty print, runtime-only data and an optional matching Unity guide', async () => {
+  const out = await exportSkeleton(heroDoc(), loader(heroImages()), { ...settings, prettyPrint: true, nonessential: false, unityGuide: true, pma: false });
+  const text = out.files[0].data as string;
+  expect(text).toContain('\n  "skeleton"');
+  const raw = JSON.parse(text);
+  expect(raw.skeleton.fps).toBeUndefined(); expect(raw.skeleton.images).toBeUndefined();
+  expect(raw.skins[0].attachments.a.a.width).toBe(10);
+  expect(raw.skeleton.bonework.atlasPremultiplied).toBe(false);
+  const guide = out.files.find(f => f.path === 'hero-unity-import.txt')!.data;
+  expect(guide).toContain('spine-unity 3.8'); expect(guide).toContain('enable Straight Alpha Texture');
+});
 
 test('exports json, atlas and page with trimmed regions', async () => {
   const r = await exportSkeleton(heroDoc(), loader(heroImages()), settings);
@@ -126,7 +150,7 @@ test('validation warnings are returned, and the scale is given to the validator'
   doc.extras.ik = [{ name: 'k', bones: ['body'], target: 'root' }];
   expect((await exportSkeleton(doc, loader(heroImages()), settings)).warnings).toEqual(["Slot 'empty' has no attachments."]);
   expect((await exportSkeleton(doc, loader(heroImages()), { ...settings, scale: 0.5 })).warnings)
-    .toEqual(["Slot 'empty' has no attachments.", 'Scale is not applied to kept constraint data.']);
+    .toEqual(["Slot 'empty' has no attachments."]);
 });
 
 test('an image used by a linkedmesh, or shared by a mesh and a region, is never trimmed', async () => {

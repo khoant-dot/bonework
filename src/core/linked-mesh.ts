@@ -1,6 +1,7 @@
 import { parseColor } from './color';
 import type { Id } from './ids';
-import { findAttachment } from './lookup';
+import { getIndex, ownSkinEntry } from './lookup';
+import { skinAttachmentSource } from './skin-preview';
 import { imageNameOf, type Attachment, type MeshAttachment, type SkeletonDoc, type Skin } from './model';
 
 export interface RenderableAttachment {
@@ -12,19 +13,19 @@ export interface RenderableAttachment {
 
 /** Resolve a linkedmesh through its parent without copying geometry into the project or export. */
 export function resolveRenderableAttachment(doc: SkeletonDoc, skin: Skin, slotId: Id, key: string): RenderableAttachment | null {
-  const slot = doc.slots.find(s => s.id === slotId);
-  if (!slot) return null;
-  const current = findAttachment(doc, skin, slotId, key);
-  if (!current) return null;
-  const ownSkin = skin.entries.some(e => e.slotId === slotId && e.key === key) ? skin : doc.skins[0];
+  const index = getIndex(doc);
+  if (!index.slotIndex.has(slotId)) return null;
+  const ownSkin = skinAttachmentSource(doc, skin, slotId, key);
+  if (!ownSkin) return null;
+  const current = ownSkinEntry(ownSkin, slotId, key)!.attachment;
   if (current.type === 'region' || current.type === 'mesh') {
     return { attachment: current, image: imageNameOf(key, current) ?? key,
-      deformSkin: ownSkin?.name ?? 'default', deformKey: key };
+      deformSkin: ownSkin.name, deformKey: key };
   }
   if (current.spineType !== 'linkedmesh') return null;
   const raw = current.raw;
   const parentKey = typeof raw.parent === 'string' ? raw.parent : null;
-  const parentSkin = typeof raw.skin === 'string' ? doc.skins.find(s => s.name === raw.skin) : doc.skins[0];
+  const parentSkin = doc.skins[typeof raw.skin === 'string' ? index.skinByName.get(raw.skin) ?? -1 : 0];
   if (!parentKey || !parentSkin) return null;
   const visited = new Set<string>();
   let sourceKey = parentKey, sourceSkin = parentSkin;
@@ -33,15 +34,16 @@ export function resolveRenderableAttachment(doc: SkeletonDoc, skin: Skin, slotId
     const marker = `${sourceSkin.id}\0${slotId}\0${sourceKey}`;
     if (visited.has(marker)) return null;
     visited.add(marker);
-    source = sourceSkin.entries.find(e => e.slotId === slotId && e.key === sourceKey)?.attachment ?? null;
+    source = ownSkinEntry(sourceSkin, slotId, sourceKey)?.attachment ?? null;
     if (!source) return null;
     if (source.type === 'mesh') break;
     if (source.type !== 'preserved' || source.spineType !== 'linkedmesh') return null;
     const nextKey = source.raw.parent, nextSkin = source.raw.skin;
     if (typeof nextKey !== 'string') return null;
     sourceKey = nextKey;
-    sourceSkin = typeof nextSkin === 'string' ? doc.skins.find(s => s.name === nextSkin) ?? sourceSkin : doc.skins[0];
-    if (!sourceSkin) return null;
+    const nextSource = doc.skins[typeof nextSkin === 'string' ? index.skinByName.get(nextSkin) ?? -1 : 0];
+    if (!nextSource) return null;
+    sourceSkin = nextSource;
   }
   let color = source.color;
   if (typeof raw.color === 'string') {
@@ -52,8 +54,9 @@ export function resolveRenderableAttachment(doc: SkeletonDoc, skin: Skin, slotId
     ...(typeof raw.width === 'number' ? { width: raw.width } : {}),
     ...(typeof raw.height === 'number' ? { height: raw.height } : {}) };
   return { attachment: mesh, image: imageNameOf(key, current) ?? key,
-    deformSkin: raw.deform === false ? ownSkin.name : sourceSkin.name,
-    deformKey: raw.deform === false ? key : sourceKey };
+    // Spine 3.8 inherits the immediate parent's deform timeline, even for a chain of links.
+    deformSkin: raw.deform === false ? ownSkin.name : parentSkin.name,
+    deformKey: raw.deform === false ? key : parentKey };
 }
 
 export function addLinkedMesh(doc: SkeletonDoc, sourceSkinId: Id, targetSkinId: Id, slotId: Id,

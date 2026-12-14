@@ -151,6 +151,39 @@ test('slot and attachment rename/delete follow references, are blocked by animat
   } finally { await reopened.app.close(); }
 });
 
+test('one slot can be duplicated, undone, redone and saved without copying its bone', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bonework-slot-copy-'));
+  const file = join(root, 'rig.bonework'), doc = rig();
+  mkdirSync(join(root, 'images'));
+  for (const [name, png] of [...heroImages(), ['c', solidPng(6, 6, [0, 255, 0, 255])] as const])
+    writeFileSync(join(root, 'images', `${name}.png`), png);
+  writeFileSync(file, serializeProject(createProject(doc)));
+  const saved = (): SkeletonDoc => JSON.parse(readFileSync(file, 'utf8')).doc;
+  const { app, page } = await launchApp([file]);
+  try {
+    const slotButton = (name: string) => page.locator('.draw-order-panel').getByRole('button', { name, exact: true });
+    await slotButton('c').click();
+    await page.getByRole('button', { name: 'Duplicate slot', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Slot setup: c copy' })).toBeVisible();
+    await expect(slotButton('c copy')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(slotButton('c copy')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect(slotButton('c copy')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved().slots.length).toBe(4);
+    const after = saved(), copy = after.slots.find(slot => slot.name === 'c copy')!;
+    expect(after.bones).toHaveLength(doc.bones.length);
+    expect(copy.boneId).toBe(doc.slots[2].boneId);
+    expect(after.skins[0].entries.some(entry => entry.slotId === copy.id && entry.key === 'c')).toBe(true);
+    expect(after.animations[0].slots[copy.id]?.attachment).toEqual([{ time: 0, name: 'c' }]);
+  } finally { await app.close(); }
+  const reopened = await launchApp([file]);
+  try {
+    await expect(reopened.page.locator('.draw-order-panel').getByRole('button', { name: 'c copy', exact: true })).toHaveCount(1);
+  } finally { await reopened.app.close(); }
+});
+
 test('a bone that a constraint uses cannot be deleted, and the dialog names the constraint', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bonework-blocked-'));
   const file = join(root, 'rig.bonework'), doc = rig();

@@ -2,11 +2,12 @@ import type { Id } from '../core/ids';
 import { getIndex } from '../core/lookup';
 import { imageNameOf, type SkeletonDoc } from '../core/model';
 import { collectPreservedRefs } from './preserved-refs';
+import { constraintList } from '../core/constraint-order';
 
 /** The images an export can draw from. `names` lists them all, so that unused ones can be reported. */
 export interface ImageCatalog { has(name: string): boolean; names?: readonly string[] }
 export interface ValidationResult { errors: string[]; warnings: string[] }
-/** `scale` is the export scale; the one warning that depends on it is only given when it is known. */
+/** Kept for callers that provide export context. Spine 3.8 spatial data is scaled by scaleDoc. */
 export interface ValidateOptions { scale?: number }
 
 /** The names that occur more than once, each once, in order of their second occurrence. */
@@ -28,22 +29,18 @@ function addKey(map: Map<Id, Set<string>>, id: Id, key: string): boolean {
   return isNew;
 }
 
-/** True when constraints, or bones and constraints of a skin, are kept verbatim: scaling does not reach them. */
-function hasKeptConstraintData(doc: SkeletonDoc): boolean {
-  const { ik, transform, path } = doc.extras;
-  return [ik, transform, path].some(list => list !== undefined && list.length > 0)
-    || doc.skins.some(skin => Object.keys(skin.preserved).length > 0);
-}
-
 /**
  * Everything that stops an export (`errors`) or only deserves a look (`warnings`). Bones, slots and skins are scanned
  * as arrays, because the lookup tables keep the first of two equal names and would hide the second. An error that does
  * not name its object (empty name, animation keys for a dead bone) is given once per kind, or once per animation.
  */
-export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, options: ValidateOptions = {}): ValidationResult {
+export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, _options: ValidateOptions = {}): ValidationResult {
   const ix = getIndex(doc);
   const errors: string[] = [];
   const warnings: string[] = [];
+  if (constraintList(doc).some((constraint, i) => constraint.order !== i)) {
+    warnings.push('Constraint evaluation order is normalized across IK, transform and path constraints for Spine 3.8.');
+  }
 
   if (doc.bones.filter(b => b.parentId === null).length !== 1) errors.push('Skeleton must have exactly one root bone.');
   if (doc.bones.some(b => b.name === '')) errors.push('Bone with an empty name.');
@@ -117,9 +114,6 @@ export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, option
         warnings.push(`Animation '${anim.name}' shows attachment '${name}' in slot '${doc.slots[slot].name}', which no skin defines.`);
       }
     }
-  }
-  if (options.scale !== undefined && options.scale !== 1 && hasKeptConstraintData(doc)) {
-    warnings.push('Scale is not applied to kept constraint data.');
   }
   return { errors, warnings };
 }

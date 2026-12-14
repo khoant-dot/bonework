@@ -6,8 +6,10 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const runtimePath = process.env.SPINE_38_RUNTIME || join(tmpdir(), 'bonework-spine-runtimes-3.8',
-  'spine-ts', 'build', 'spine-core.js');
+const runtimePath = process.env.SPINE_38_RUNTIME
+  || (existsSync('C:/Users/LENOVO/Documents/Codex/mcp-integrations/spine-mcp-server/vendor/spine-ts/spine-core.js')
+    ? 'C:/Users/LENOVO/Documents/Codex/mcp-integrations/spine-mcp-server/vendor/spine-ts/spine-core.js'
+    : join(tmpdir(), 'bonework-spine-runtimes-3.8', 'spine-ts', 'build', 'spine-core.js'));
 if (!existsSync(runtimePath)) {
   console.error(`Spine 3.8 runtime build missing: ${runtimePath}`);
   process.exit(2);
@@ -61,6 +63,18 @@ const cases = [
     doc.extras.ik[0].stretch = true; }),
   sample('softness', doc => { doc.bones[3].x = 19; doc.bones[3].y = 0;
     doc.extras.ik[0].softness = 5; }),
+  sample('sheared parent', doc => { doc.bones[1].shearX = 18; doc.bones[1].shearY = -12; doc.bones[3].x = 12; doc.bones[3].y = 9; }),
+  sample('sheared nonuniform parent + half mix', doc => {
+    doc.bones[1].scaleX = 1.4; doc.bones[1].scaleY = 0.8; doc.bones[1].shearX = 14;
+    doc.bones[3].x = 15; doc.bones[3].y = 8; doc.extras.ik[0].mix = 0.5;
+  }),
+  sample('sheared child + negative scale', doc => {
+    doc.bones[2].shearX = 22; doc.bones[2].scaleX = -1.2; doc.bones[3].x = 11; doc.bones[3].y = 10;
+  }),
+  sample('scaled rotated grandparent', doc => {
+    doc.bones[0].rotation = 30; doc.bones[0].scaleX = 1.5; doc.bones[0].scaleY = 1.5;
+    doc.bones[3].x = 14; doc.bones[3].y = 7;
+  }),
 ];
 console.log(JSON.stringify(cases, null, 2));
 if (cases.some(item => item.tipDelta > 0.005 || item.jointDelta > 0.005 || item.angleDelta > 0.05)) process.exitCode = 1;

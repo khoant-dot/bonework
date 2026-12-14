@@ -28,6 +28,10 @@ export function constraintTimeline(anim: Animation | null, section: string, name
   return Array.isArray(raw) ? raw.filter(record).slice().sort((a, b) => finite(a.time, 0) - finite(b.time, 0)) : [];
 }
 
+export function hasConstraintKeyAt(anim: Animation | null, section: string, name: string, time: number, channel?: string): boolean {
+  return constraintTimeline(anim, section, name, channel).some(key => finite(key.time, 0) <= time);
+}
+
 export function sampleConstraintValues(keys: Raw[], time: number, setup: Raw, fields: readonly string[]): Raw {
   let left = -1;
   for (let i = 0; i < keys.length; i++) if (finite(keys[i].time, 0) <= time) left = i;

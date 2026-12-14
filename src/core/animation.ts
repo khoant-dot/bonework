@@ -6,6 +6,7 @@ import { applyTransformConstraint, transformConstraints } from './transform-cons
 import { applyPathConstraint, pathConstraints } from './path-constraint';
 import { wrapDeg } from './math';
 import { isSlotActive } from './skin-activation';
+import { sampleTwoColor } from './two-color';
 import type { Animation, Bone, BoneTimelines, ColorKey, Curve, DrawOrderKey, RotateKey, SkeletonDoc, Skin, SlotTimelines, Vec2Key } from './model';
 import { createSetupPose, updateWorldTransforms, type LocalTransform, type Pose, type SlotState } from './pose';
 
@@ -32,7 +33,7 @@ function percentAt(keys: readonly { time: number; curve: Curve }[], i: number, t
 }
 
 /** The animated angle, before the setup rotation is added; null before the first key. Takes the shortest way round. */
-function sampleRotate(keys: readonly RotateKey[], time: number): number | null {
+export function sampleRotate(keys: readonly RotateKey[], time: number): number | null {
   const i = leftKey(keys, time);
   if (i < 0) return null;
   const k0 = keys[i];
@@ -41,7 +42,7 @@ function sampleRotate(keys: readonly RotateKey[], time: number): number | null {
 }
 
 /** The animated x, y of a translate / scale / shear timeline; null before the first key. Never mutated by callers. */
-function sampleVec2(keys: readonly Vec2Key[], time: number): { x: number; y: number } | null {
+export function sampleVec2(keys: readonly Vec2Key[], time: number): { x: number; y: number } | null {
   const i = leftKey(keys, time);
   if (i < 0) return null;
   const k0 = keys[i];
@@ -52,7 +53,7 @@ function sampleVec2(keys: readonly Vec2Key[], time: number): { x: number; y: num
 }
 
 /** The animated color as an object the pose can own: a copy of the key's color, or a new interpolated one. */
-function sampleColor(keys: readonly ColorKey[], time: number): RGBA | null {
+export function sampleColor(keys: readonly ColorKey[], time: number): RGBA | null {
   const i = leftKey(keys, time);
   if (i < 0) return null;
   const c0 = keys[i].color;
@@ -84,6 +85,11 @@ function applySlot(state: SlotState, tl: SlotTimelines, time: number): void {
     const color = sampleColor(tl.color, time);
     if (color !== null) state.color = color;
   }
+  const twoColor = sampleTwoColor(tl, time);
+  if (twoColor !== null) {
+    state.color = twoColor.light;
+    if (state.darkColor !== null) state.darkColor = twoColor.dark;
+  }
   if (tl.attachment) {   // stepped: the left key holds until the next one
     const i = leftKey(tl.attachment, time);
     if (i >= 0) state.attachmentKey = tl.attachment[i].name;
@@ -109,11 +115,20 @@ export function applyAnimation(doc: SkeletonDoc, pose: Pose, anim: Animation, ti
   if (anim.drawOrder) applyDrawOrder(ix, pose, anim.drawOrder, time);
 }
 
-function applyDrawOrder(ix: DocIndex, pose: Pose, keys: readonly DrawOrderKey[], time: number): void {
+/** Sample a stepped attachment timeline; undefined before the first key, or string|null at/after it. */
+export function sampleAttachment(keys: readonly { time: number; name: string | null }[], time: number): string | null | undefined {
   const i = leftKey(keys, time);
-  if (i < 0) return;
+  return i >= 0 ? keys[i].name : undefined;
+}
+
+export function applyDrawOrder(ix: DocIndex, pose: Pose, keys: readonly DrawOrderKey[], time: number): boolean {
+  const i = leftKey(keys, time);
+  if (i < 0) return false;
   const order = keys[i].order;
-  if (order === null) return;   // setup order, which is what a fresh pose holds
+  if (order === null) {
+    pose.drawOrder = pose.slots.map((_, s) => s);
+    return true;
+  }
   // Stay a permutation of the slots whatever the key says: skip unknown and repeated ids, then append the slots it left out.
   const seen = new Set<number>();
   const result: number[] = [];
@@ -123,6 +138,7 @@ function applyDrawOrder(ix: DocIndex, pose: Pose, keys: readonly DrawOrderKey[],
   }
   for (let s = 0; s < pose.slots.length; s++) if (!seen.has(s)) result.push(s);
   pose.drawOrder = result;
+  return true;
 }
 
 /** The largest `time` found anywhere inside `value`: any depth of arrays and objects, numeric `time` properties only. */

@@ -21,10 +21,14 @@ export interface ExportSettings {
   pma: boolean;
   trim: boolean;
   atlasExtension: '.atlas.txt' | '.atlas';
+  prettyPrint?: boolean;
+  nonessential?: boolean;
+  unityGuide?: boolean;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: Omit<ExportSettings, 'name'> = {
   scale: 1, padding: 2, maxSize: 2048, pot: false, pma: true, trim: true, atlasExtension: '.atlas.txt',
+  prettyPrint: false, nonessential: true, unityGuide: false,
 };
 
 /** Decodes every PNG. An image that cannot be read is named in `errors`, in the order given, so that one bad file does not hide the others. */
@@ -60,7 +64,7 @@ function isPowerOfTwo(n: number): boolean {
 }
 
 /** The problems with `s`, all of them. A page size that is not a whole number is reported once, not also as "not a power of two". */
-function settingsErrors(s: ExportSettings): string[] {
+export function exportSettingsErrors(s: Omit<ExportSettings, 'name'>): string[] {
   const errors: string[] = [];
   if (!Number.isFinite(s.scale) || s.scale <= 0) errors.push('Scale must be a positive number.');
   if (!Number.isInteger(s.padding) || s.padding < 0) errors.push('Padding must be a whole number of 0 or more.');
@@ -108,7 +112,7 @@ export async function exportSkeleton(
   loadImage: (name: string) => Promise<Uint8Array | null>,
   settings: ExportSettings,
 ): Promise<ExportResult> {
-  const problems = settingsErrors(settings);
+  const problems = exportSettingsErrors(settings);
   if (problems.length > 0) throw new ExportValidationError(problems);
 
   const names = new Set<string>();
@@ -145,6 +149,15 @@ export async function exportSkeleton(
     for (const item of page.items) {
       const part = byName.get(item.id)!;
       blitImage(canvas, part.pixels, item.x, item.y);
+      // Extrude within each half of the shared padding: bilinear sampling sees the
+      // edge color, never transparent black or a neighboring sprite. UVs stay unchanged.
+      const border = Math.floor(settings.padding / 2), source = part.pixels;
+      for (let y = -border; y < source.height + border; y++) for (let x = -border; x < source.width + border; x++) {
+        if (x >= 0 && x < source.width && y >= 0 && y < source.height) continue;
+        const sx = Math.max(0, Math.min(source.width - 1, x)), sy = Math.max(0, Math.min(source.height - 1, y));
+        const from = (sy * source.width + sx) * 4, to = ((item.y + y) * canvas.width + item.x + x) * 4;
+        canvas.data.set(source.data.subarray(from, from + 4), to);
+      }
       regions.push({
         name: part.name, rotate: false, x: item.x, y: item.y, width: part.trim.width, height: part.trim.height,
         origWidth: part.origWidth, origHeight: part.origHeight,
@@ -157,9 +170,41 @@ export async function exportSkeleton(
   });
 
   const files: ExportFile[] = [
-    { path: `${settings.name}.json`, data: writeSpineJson(scaleDoc(doc, settings.scale)) },
+    { path: `${settings.name}.json`, data: writeSpineJson(scaleDoc(doc, settings.scale), {
+      prettyPrint: settings.prettyPrint, nonessential: settings.nonessential, atlasPremultiplied: settings.pma,
+    }) },
     { path: `${settings.name}${settings.atlasExtension}`, data: writeAtlas(atlasPages) },
     ...pageFiles,
   ];
+  if (settings.unityGuide) files.push({ path: `${settings.name}-unity-import.txt`, data: unityImportGuide(settings, pageFiles.map(p => p.path)) });
   return { files, warnings };
+}
+
+function unityImportGuide(s: ExportSettings, pages: string[]): string {
+  return [
+    `Bonework - ${s.name} - Unity import`,
+    '',
+    'Target: spine-unity 3.8 (Spine JSON 3.8.99). Use the matching runtime branch; 4.x is not interchangeable.',
+    `Import together into one Assets folder: ${s.name}.json, ${s.name}${s.atlasExtension}, ${pages.join(', ')}.`,
+    ...(s.atlasExtension === '.atlas' ? ['Rename the atlas extension to .atlas.txt for the Unity importer.'] : []),
+    'Allow spine-unity to create the AtlasAsset, materials and SkeletonDataAsset. Use SkeletonAnimation or SkeletonGraphic.',
+    `Texture pixels: ${s.pma ? 'premultiplied alpha (PMA)' : 'straight alpha'}.`,
+    'For an initial fidelity check: disable compression and mip maps, use bilinear filtering, and avoid downscaling atlas pages.',
+    ...(s.pma ? [
+      'PMA: use Spine/Skeleton (PMA blending), disable Straight Alpha Texture on the material.',
+      'Spine 3.8 PMA textures require Gamma color space. For Linear projects, export Straight alpha instead.',
+      'Disable Alpha Is Transparency on PNG textures. Use the spine-unity 3.8 recommended PMA texture/color-space settings.',
+    ] : [
+      'Straight alpha: use Spine/Skeleton and enable Straight Alpha Texture on the material; enable Alpha Is Transparency on PNG textures.',
+      'Straight alpha supports both Linear and Gamma projects. Select the StraightAlphaTexturePreset in Spine Preferences before importing, or configure the texture and material manually.',
+      'For SkeletonGraphic use the matching spine-unity 3.8 UI material and alpha settings.',
+    ]),
+    `Export scale: ${s.scale}. SkeletonDataAsset import scale is a separate conversion (commonly 0.01 pixels to Unity units).`,
+    'If animation size differs, check both scales instead of re-exporting blindly.',
+    'Bonework stores alpha metadata in skeleton.bonework for re-import. Spine runtimes ignore this field.',
+    '',
+    'Docs: https://esotericsoftware.com/spine-unity',
+    'Runtime 3.8: https://github.com/EsotericSoftware/spine-runtimes/tree/3.8/spine-unity',
+    '',
+  ].join('\n');
 }

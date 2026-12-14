@@ -1,6 +1,7 @@
-import { deformAt } from './deform';
+import { poseDeformAt } from './deform';
 import { poseAt } from './animation';
 import { findAttachment } from './lookup';
+import { skinAttachmentSource } from './skin-preview';
 import type { Attachment, MeshAttachment, MeshVertices, SkeletonDoc, Skin, WeightedVertex } from './model';
 import { inverseTransformPoint, transformPoint, type Pose } from './pose';
 import { meshWorldVertices } from './vertices';
@@ -189,10 +190,10 @@ export function removePolygonInfluence(doc: SkeletonDoc, skinId: Id, slotId: Id,
 
 /** Drag an unweighted or weighted polygon point to a setup-world position. */
 export function movePolygonVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string,
-  vertex: number, worldX: number, worldY: number): SkeletonDoc {
+  vertex: number, worldX: number, worldY: number, previewSkin?: Skin): SkeletonDoc {
   if (!Number.isFinite(worldX) || !Number.isFinite(worldY)) throw new Error('Polygon point must be finite.');
   const { skin, vertices } = polygonEntry(doc, skinId, slotId, key);
-  const pose = poseAt(doc, null, 0, skin);
+  const pose = poseAt(doc, null, 0, previewSkin ?? skin);
   if (!vertices.weighted) {
     const slot = doc.slots.find(item => item.id === slotId);
     const bone = pose.world[doc.bones.findIndex(item => item.id === slot?.boneId)];
@@ -291,9 +292,9 @@ export function polygonWorldVertices(doc: SkeletonDoc, pose: Pose, skin: Skin, s
     if (decoded.weighted && decoded.influences.some(v => v.weights.length === 0 || v.weights.some(w => w < 0))) return null;
     const mesh: MeshAttachment = { type: 'mesh', name: 'polygon', color: { r: 1, g: 1, b: 1, a: 1 },
       uvs: [], triangles: [], vertices: decoded, hull: 0 };
-    const source = skin.entries.some(e => e.slotId === slot.id && e.key === state.attachmentKey) ? skin : doc.skins[0];
-    const deform = pose.deformContext && source ? deformAt(pose.deformContext.animation, source.name, slot.name,
-      state.attachmentKey, mesh, pose.deformContext.time) : undefined;
+    const source = skinAttachmentSource(doc, skin, slot.id, state.attachmentKey);
+    const deform = pose.deformContext && source ? poseDeformAt(pose.deformContext, source.name, slot.name,
+      state.attachmentKey, mesh) : undefined;
     const world = meshWorldVertices(doc, pose, mesh, pose.world[boneIndex], deform);
     return Array.from(world).every(Number.isFinite) ? world : null;
   } catch { return null; }

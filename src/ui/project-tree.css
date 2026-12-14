@@ -1,0 +1,72 @@
+.scene-sidebar { display:flex; flex-direction:column; overflow:hidden; min-height:0; }
+.scene-sidebar > .animation-heading, .scene-sidebar > .animation-actions { flex:none; }
+.scene-sidebar > .list { flex:none; max-height:100px; overflow:auto; margin-bottom:3px; }
+.project-tree { flex:0 1 auto; min-height:118px; max-height:42%; overflow:auto; border-top:1px solid var(--edge); border-bottom:1px solid var(--edge); scrollbar-width:thin; }
+.project-folder { --folder-color: #9ad0c5; background: var(--panel); }
+.project-folder[data-folder="skins"] { --folder-color: var(--skin); }
+.project-folder[data-folder="constraints"] { --folder-color: var(--constraint); }
+.project-folder[data-folder="events"] { --folder-color: var(--event); }
+.project-folder:nth-child(even) { background: var(--panel-2); }
+.project-folder-heading { display:flex; align-items:center; gap:2px; min-height:29px; padding:0 5px 0 4px; border-bottom:1px solid #323639; }
+.project-folder-heading > button { border-color:transparent; background:transparent; border-radius:2px; }
+.project-folder-heading .folder-disclosure { display:grid; place-items:center; width:19px; height:25px; padding:0; color:#bec5c6; flex:none; }
+.folder-disclosure .ui-icon { width:12px; height:12px; }
+.folder-disclosure[aria-expanded="true"] .ui-icon { transform:rotate(90deg); }
+.project-folder-heading .folder-select { flex:1; min-width:0; display:flex; align-items:center; gap:7px; text-align:left; padding:4px 2px; font-size:12px; font-weight:600; }
+.folder-select .tree-icon { color:var(--folder-color); width:16px; height:16px; flex:0 0 16px; }
+.folder-select > span { flex:1; }
+.folder-select > small { color:#cad0cf; font-size:11px; font-weight:400; }
+.project-folder.active > .project-folder-heading { background:#465056; box-shadow:inset 2px 0 var(--folder-color); }
+.project-folder-heading .icon-btn { width:23px; height:23px; padding:3px; }
+.project-folder-children { margin-left:13px; padding:3px 5px 5px 7px; border-left:1px solid #63696b; }
+.project-folder-children .draw-order-panel { padding:0; border:0; }
+.project-folder-children .draw-order-panel > .panel-help { margin:2px 4px 4px; font-size:10px; }
+.project-folder-children .draw-order-row { align-items:center; gap:2px; margin:0; }
+.project-folder-children .draw-order-slot { min-height:26px; padding:1px 5px; border:0; background:transparent; }
+.project-folder-children .draw-order-slot.active { background:var(--accent-bg); box-shadow:inset 2px 0 var(--accent); }
+.project-folder-children .draw-order-row > button:not(:first-child) { width:20px; height:23px; padding:1px; background:transparent; }
+.project-folder-children .skin-list { margin:0; max-height:160px; }
+.project-folder-children .skin-row { display:flex; align-items:center; gap:2px; min-height:26px; padding-right:2px; }
+.project-folder-children .skin-row.active { background:#4b4853; box-shadow:inset 2px 0 var(--skin); }
+.project-folder-children .skin-select, .project-node { display:flex; align-items:center; gap:6px; min-width:0; padding:2px 5px; text-align:left; background:transparent; border:0; border-radius:2px; }
+.project-folder-children .skin-select { flex:1; }
+.project-node { width:100%; min-height:24px; }
+.skin-select > span:not(.art-thumb), .project-node > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.project-node[aria-pressed=true], .constraint-jump[aria-pressed=true] { background:var(--accent-bg); box-shadow:inset 2px 0 var(--accent); }
+.project-node > small, .skin-list small { color:#b5c6d4; font-size:10px; }
+.project-folder-children .skin-list .skin-pin { display:grid; place-items:center; flex:0 0 24px; width:24px; height:24px; padding:2px; }
+.skin-pin .ui-icon { color:#a3a9aa; }
+.skin-pin[aria-pressed="true"] .ui-icon { color:#ffc17d; fill:#775335; }
+.skin-row:hover .skin-pin[aria-pressed="false"] .ui-icon, .skin-pin:focus-visible .ui-icon { color:#e4e8e6; }
+.skin-pins { margin:6px 0 0; border-top:1px solid #666a6b; }
+.skin-pins-heading, .skin-pin-row { display:flex; align-items:center; gap:5px; padding:3px; min-width:0; }
+.skin-pins-heading { min-height:24px; color:#ebdbcb; }
+.skin-pins-heading > .ui-icon { width:14px; height:14px; color:#efb57e; }
+.skin-pins-heading strong { font-size:11px; font-weight:600; }
+.skin-pins-heading small { margin-left:auto; color:var(--muted); font-size:10px; }
+.skin-pin-row { min-height:22px; padding:0 2px; }
+.skin-pin-row:nth-child(even) { background:#ffffff06; }
+.skin-pin-row > .ui-icon-grip { width:12px; height:15px; flex:0 0 12px; color:#bbc0bd; cursor:grab !important; }
+.skin-pin-row button { background:transparent; width:20px; height:22px; padding:1px; }
+.skin-pin-row .skin-pin-name { flex:1; min-width:0; text-align:left; padding:2px 3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skin-pin-row .skin-pin-name[aria-pressed="true"] { font-weight:600; color:var(--skin); }
+.skin-mix-note { margin:5px 3px 2px; color:#d4c3df; font-size:11px; line-height:1.35; }
+.project-folder-children .constraint-manager { padding:0; border:0; }
+.project-folder-children .constraint-manager > .panel-help { font-size:10px; margin:5px 0; }
+.project-folder-children .constraint-summary { padding:0; margin:2px 0; background:transparent; }
+.project-folder-children .constraint-summary > button:not(:first-child) { width:20px; padding:2px; }
+.constraint-create { display:flex; align-items:center; gap:5px; padding:3px 0 6px; }
+.constraint-create > select { flex:1; min-width:0; font-size:11px; }
+.constraint-create > button { padding:4px 7px; font-size:11px; }
+.project-properties { flex:1 1 auto; min-height:100px; overflow:auto; background:#454545; scrollbar-width:thin; }
+.property-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-bottom:1px solid #606060; background:#4c4c4c; }
+.property-heading h2 { margin:0; overflow:hidden; text-overflow:ellipsis; }
+.property-empty { padding:12px; }
+.property-empty strong { color:#e4e4e4; font-weight:500; }
+.property-empty p { margin:5px 0; font-size:12px; line-height:1.5; }
+.property-empty > .help-button { margin-top:6px; }
+.project-properties .skin-actions { padding:8px 10px; }
+.project-properties > .polygon-create { padding:3px 10px; }
+.project-properties .constraint-item { margin-top:5px; }
+.project-properties .panel-help { font-size:11px; }
+.project-warnings { flex:none; max-height:80px; overflow:auto; padding:0 10px; border-top:1px solid var(--edge); }

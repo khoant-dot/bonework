@@ -8,7 +8,7 @@ import { poseAt } from '../src/core/animation';
 import { transformPoint } from '../src/core/pose';
 import { createProject, serializeProject } from '../src/io/project';
 import { heroImages } from '../tests/helpers/hero';
-import { launchApp, sidebarTab } from './fixtures';
+import { launchApp, sidebarTab, newConstraint } from './fixtures';
 
 /**
  * Walks the right-hand panels on the real app and checks what each one does to the saved skeleton and its pose:
@@ -47,7 +47,7 @@ test('right panel tour: constraints, events, draw order, animations and polygons
   try {
     // ---- IK: a two-bone chain reaches the target.
     await bone('upper');
-    await sidebarTab(page, 'Rig');
+    await newConstraint(page, 'IK');
     await scrollTo('.ik-panel');
     await page.getByRole('combobox', { name: 'IK second bone', exact: true }).selectOption({ label: 'lower' });
     await page.getByRole('combobox', { name: 'IK target', exact: true }).selectOption({ label: 'target' });
@@ -87,6 +87,7 @@ test('right panel tour: constraints, events, draw order, animations and polygons
 
     // ---- Transform constraint: the follower copies the driver's world position and rotation.
     await bone('follower');
+    await newConstraint(page, 'Transform');
     await scrollTo('.constraint-panel');
     await page.getByRole('combobox', { name: 'Transform target', exact: true }).selectOption({ label: 'driver' });
     await button('+ Transform').click();
@@ -101,7 +102,9 @@ test('right panel tour: constraints, events, draw order, animations and polygons
 
     // ---- Path constraint: the rider moves onto a new path.
     await bone('rider');
+    await newConstraint(page, 'Path');
     await button('+ Path slot').click();
+    await sidebarTab(page, 'Rig');
     await page.getByRole('combobox', { name: 'Path target', exact: true }).selectOption({ index: 1 });
     await button('+ Path constraint').click();
     await save();
@@ -114,15 +117,15 @@ test('right panel tour: constraints, events, draw order, animations and polygons
 
     // ---- Clipping and bounding box on a bone.
     await bone('upper');
-    await sidebarTab(page, 'Rig');
+    await sidebarTab(page, 'Slots');
     await button('Add clipping').click();
-    await sidebarTab(page, 'Rig'); // adding the clipping selected its new slot, which opened the Slots tab
+    await bone('upper'); // The new clipping slot is selected; polygons are created from a selected bone.
     await button('Add bounding box').click();
     await save();
     await expect.poll(() => saved().skins[0].entries.filter(e => e.attachment.type === 'preserved').length).toBe(3); // + the path
 
     // ---- Event, draw order, animations.
-    await sidebarTab(page, 'Rig');
+    await button('Events').click();
     await button('+ Event').click();
     await save();
     await expect.poll(() => Object.keys((saved().extras.events ?? {}) as object).length).toBe(1);
@@ -135,12 +138,14 @@ test('right panel tour: constraints, events, draw order, animations and polygons
 
     await button('+ Animation').click();
     await page.getByRole('spinbutton', { name: 'Frame', exact: true }).fill('10');
-    await sidebarTab(page, 'Rig');
+    await button('Events').click();
+    await button('Edit event event').click();
     await button('Key event').click();
     await sidebarTab(page, 'Slots');
     await button('Key draw order').click();
     await bone('upper');
     await sidebarTab(page, 'Rig');
+    await button(`Edit ik constraint ${ikName}`).click();
     await scrollTo('.ik-panel');
     await page.getByRole('spinbutton', { name: `${ikName} mix`, exact: true }).fill('0.5');
     await page.getByRole('spinbutton', { name: `${ikName} mix`, exact: true }).press('Enter');

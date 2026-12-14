@@ -1,16 +1,17 @@
 import type { RGBA } from './color';
 import { getIndex } from './lookup';
 import { cosDeg, sinDeg } from './math';
-import type { Animation, SkeletonDoc, Skin, TransformMode } from './model';
+import type { DeformContext } from './deform';
+import type { SkeletonDoc, Skin, TransformMode } from './model';
 import { activeBoneFlags } from './skin-activation';
 
 export interface LocalTransform { x: number; y: number; rotation: number; scaleX: number; scaleY: number; shearX: number; shearY: number }
 /** Affine matrix [a b; c d] plus translation, bone space to world space. */
 export interface BoneWorld { a: number; b: number; c: number; d: number; worldX: number; worldY: number }
-export interface SlotState { color: RGBA; attachmentKey: string | null }
+export interface SlotState { color: RGBA; darkColor: RGBA | null; attachmentKey: string | null }
 /** Every array matches the doc's array index for the same thing; `drawOrder` lists slot indices back to front. */
 export interface Pose { locals: LocalTransform[]; world: BoneWorld[]; slots: SlotState[]; drawOrder: number[]; activeBones: boolean[];
-  deformContext?: { animation: Animation; time: number } }
+  deformContext?: DeformContext }
 
 /** A copy of the doc's setup values. World transforms are all 0 until `updateWorldTransforms` runs. */
 export function createSetupPose(doc: SkeletonDoc, skin: Skin | null = doc.skins[0] ?? null): Pose {
@@ -18,7 +19,9 @@ export function createSetupPose(doc: SkeletonDoc, skin: Skin | null = doc.skins[
     activeBones: activeBoneFlags(doc, skin),
     locals: doc.bones.map(b => ({ x: b.x, y: b.y, rotation: b.rotation, scaleX: b.scaleX, scaleY: b.scaleY, shearX: b.shearX, shearY: b.shearY })),
     world: doc.bones.map(() => ({ a: 0, b: 0, c: 0, d: 0, worldX: 0, worldY: 0 })),
-    slots: doc.slots.map(s => ({ color: { r: s.color.r, g: s.color.g, b: s.color.b, a: s.color.a }, attachmentKey: s.attachmentName })),
+    slots: doc.slots.map(s => ({ color: { r: s.color.r, g: s.color.g, b: s.color.b, a: s.color.a },
+      darkColor: s.darkColor ? { r: s.darkColor.r, g: s.darkColor.g, b: s.darkColor.b, a: 1 } : null,
+      attachmentKey: s.attachmentName })),
     drawOrder: doc.slots.map((_, i) => i),
   };
 }

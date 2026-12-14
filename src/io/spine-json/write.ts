@@ -1,4 +1,5 @@
 import { setupBounds } from '../../core/bounds';
+import { normalizedConstraintExtras } from '../../core/constraint-order';
 import { DEFAULT_BONE_COLOR, formatColor, WHITE, type RGBA } from '../../core/color';
 import type { Id } from '../../core/ids';
 import { getIndex, type DocIndex } from '../../core/lookup';
@@ -55,7 +56,14 @@ function indexOf(map: ReadonlyMap<Id, number>, id: Id, what: string): number {
  * Throws Error when the document refers to a bone or slot it does not contain, or has a draw order that is
  * not a permutation of its slots.
  */
-export function writeSpineJson(doc: SkeletonDoc): string {
+export interface SpineWriteOptions {
+  prettyPrint?: boolean;
+  nonessential?: boolean;
+  /** Bonework metadata ignored by Spine runtimes; 3.8 atlas syntax has no PMA field. */
+  atlasPremultiplied?: boolean;
+}
+
+export function writeSpineJson(doc: SkeletonDoc, options: SpineWriteOptions = {}): string {
   const ix = getIndex(doc);
   const bounds = setupBounds(doc);
   const skeleton: Json = {
@@ -63,7 +71,8 @@ export function writeSpineJson(doc: SkeletonDoc): string {
     x: roundNum(bounds.x), y: roundNum(bounds.y), width: roundNum(bounds.width), height: roundNum(bounds.height),
     fps: roundNum(doc.fps), images: IMAGES_PATH,
   };
-  const { ik, transform, path, events } = doc.extras;
+  if (options.atlasPremultiplied !== undefined) skeleton.bonework = { atlasPremultiplied: options.atlasPremultiplied };
+  const { ik, transform, path, events } = normalizedConstraintExtras(doc);
   const root: Json = { skeleton, bones: doc.bones.map(b => writeBone(b, doc, ix)), slots: doc.slots.map(s => writeSlot(s, doc, ix)) };
   if (ik !== undefined && ik.length > 0) root.ik = ik;
   if (transform !== undefined && transform.length > 0) root.transform = transform;
@@ -71,8 +80,28 @@ export function writeSpineJson(doc: SkeletonDoc): string {
   root.skins = doc.skins.map(k => writeSkin(k, doc, ix));
   if (events !== undefined && Object.keys(events).length > 0) root.events = events;
   root.animations = Object.fromEntries(doc.animations.map(a => [a.name, writeAnimation(a, doc, ix)]));
+  if (options.nonessential === false) omitEditorData(root);
   root.skeleton = { hash: sha1Base64(JSON.stringify(root)), ...skeleton };
-  return JSON.stringify(root);
+  return JSON.stringify(root, null, options.prettyPrint ? 2 : undefined);
+}
+
+/** Keep runtime fields (including bone lengths and region sizes). Never mutate the document. */
+function omitEditorData(root: Json): void {
+  const skeleton = root.skeleton as Json;
+  delete skeleton.fps; delete skeleton.images;
+  for (const bone of root.bones as Json[]) delete bone.color;
+  for (const skin of root.skins as Json[]) {
+    for (const slot of Object.values(skin.attachments as Record<string, Json>)) {
+      for (const [key, value] of Object.entries(slot)) {
+        const att = { ...(value as Json) };
+        if (att.type === 'mesh' || att.type === 'linkedmesh') {
+          delete att.edges; delete att.width; delete att.height;
+        }
+        if (att.type === 'boundingbox' || att.type === 'path' || att.type === 'point' || att.type === 'clipping') delete att.color;
+        slot[key] = att;
+      }
+    }
+  }
 }
 
 function writeBone(b: Bone, doc: SkeletonDoc, ix: DocIndex): Json {
@@ -170,9 +199,24 @@ function writeAnimation(anim: Animation, doc: SkeletonDoc, ix: DocIndex): Json {
   if (anim.drawOrder !== undefined && anim.drawOrder.length > 0) out.drawOrder = writeDrawOrder(anim.drawOrder, doc, ix);
   // 3.6 named the path constraint timelines "paths", 3.8 reads "path"; an animation that has both keeps both as they are.
   const renamePaths = !Object.hasOwn(anim.preserved, 'path');
-  const preserved = Object.entries(anim.preserved).map(([section, value]): [string, unknown] =>
-    [section === 'paths' && renamePaths ? 'path' : section, upgradeCurves(value)]);
+  const depths: Record<string, number> = { ik: 1, transform: 1, path: 2, paths: 2, deform: 3, ffd: 3, events: 0 };
+  const preserved = Object.entries(anim.preserved).flatMap(([section, value]): Array<[string, unknown]> => {
+    const cleaned = Object.hasOwn(depths, section) ? pruneEmptyTimelines(value, depths[section]) : upgradeCurves(value);
+    return cleaned === undefined ? [] : [[section === 'paths' && renamePaths ? 'path' : section, cleaned]];
+  });
   return { ...out, ...Object.fromEntries(preserved) };
+}
+
+/** Only prune timeline containers. An empty vertices array inside a deform key means reset. */
+function pruneEmptyTimelines(value: unknown, depth: number): unknown {
+  if (depth === 0) return Array.isArray(value) && value.length === 0 ? undefined : upgradeCurves(value);
+  if (Array.isArray(value)) return value.length === 0 ? undefined : upgradeCurves(value);
+  if (!value || typeof value !== 'object') return value;
+  const entries = Object.entries(value).flatMap(([key, child]): Array<[string, unknown]> => {
+    const cleaned = pruneEmptyTimelines(child, depth - 1);
+    return cleaned === undefined ? [] : [[key, cleaned]];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 /** `[name, json]` for each bone or slot that has timelines, in skeleton order, without the ones that write nothing. */
@@ -259,7 +303,11 @@ function writeSlotTimelines(t: SlotTimelines): Json {
   const out: Json = {};
   if (t.attachment !== undefined && t.attachment.length > 0) out.attachment = t.attachment.map(writeAttachmentKey);
   if (t.color !== undefined && t.color.length > 0) out.color = t.color.map(writeColorKey);
-  return { ...out, ...(upgradeCurves(t.preserved) as Json | undefined) };
+  const preserved = Object.fromEntries(Object.entries(t.preserved ?? {}).flatMap(([key, value]): Array<[string, unknown]> => {
+    const cleaned = key === 'twoColor' ? pruneEmptyTimelines(value, 0) : upgradeCurves(value);
+    return cleaned === undefined ? [] : [[key, cleaned]];
+  }));
+  return { ...out, ...preserved };
 }
 
 /** A key with `order: null`, or an order equal to the setup order, is just its time; otherwise it lists the offsets by slot name. */

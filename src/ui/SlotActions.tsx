@@ -13,6 +13,7 @@ interface Props {
   attachmentKey: string | null;
   attachmentSkinId: Id | null;
   onRenameSlot(name: string): void;
+  onDuplicateSlot(): void;
   onDeleteSlot(): void;
   onRenameAttachment(key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
@@ -25,7 +26,7 @@ export function SlotActions(props: Props) {
   </div>;
 }
 
-function SlotActionForm({ doc, slot, attachmentKey, attachmentSkinId, onRenameSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
+function SlotActionForm({ doc, slot, attachmentKey, attachmentSkinId, onRenameSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
   const [slotName, setSlotName] = useState(slot.name);
   const [attachmentName, setAttachmentName] = useState(attachmentKey ?? '');
   const [confirm, setConfirm] = useState<'slot' | 'attachment' | null>(null);
@@ -45,6 +46,7 @@ function SlotActionForm({ doc, slot, attachmentKey, attachmentSkinId, onRenameSl
     <form onSubmit={e => { e.preventDefault(); perform(() => onRenameSlot(slotName)); }}>
       <div className="name-row"><SlotIcon /><input aria-label="Slot name" title="Slot name" value={slotName} onChange={e => { setSlotName(e.target.value); setError(''); }} />
         <IconButton type="submit" icon="rename" label="Rename slot" disabled={slotName === slot.name} />
+        <IconButton icon="duplicate" label="Duplicate slot" onClick={() => perform(onDuplicateSlot)} />
         <IconButton icon="trash" label="Delete slot" onClick={() => { setConfirm('slot'); setError(''); }} />
       </div>
     </form>

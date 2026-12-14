@@ -85,6 +85,13 @@ export function GraphIcon({ name }: { name: GraphIconName }) {
 
 /** General UI icons for icon-only buttons; the button's hidden label carries the name. */
 const UI_ICONS = {
+  brand: <><path d="m3 14 5-9 9 6-6 5Z" fill="currentColor" stroke="none" /><path d="m7.3 9.7 4 2.7-3.6.4Z" fill="var(--chrome, #292b2d)" stroke="none" /><circle cx="8" cy="5" r="2" fill="var(--chrome, #292b2d)" /><circle cx="17" cy="11" r="1.5" fill="var(--chrome, #292b2d)" /><circle cx="3" cy="14" r="1.6" fill="var(--chrome, #292b2d)" /></>,
+  pin: <><path d="m11 3 6 6-2 1-2-1-2 4 1 2-2 1-6-6 1-2 2 1 4-2-1-2Z" /><path d="m7 13-4 4" /></>,
+  grip: <>{[6,14].map(x => [4,10,16].map(y => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.25" fill="currentColor" stroke="none" />))}</>,
+  drawOrder: <><path d="M3 4h10v3H3Zm0 6h7m-7 4h5" /><path d="M15 7v10m-3-3 3 3 3-3" /></>,
+  constraint: <><circle cx="4" cy="14.5" r="2.1" /><circle cx="10" cy="7" r="2.2" /><circle cx="16.5" cy="12" r="1.7" /><path d="m5.3 12.9 3.4-4.2m3.1-.5 3.3 2.6M4.5 18h12" /></>,
+  event: <><path d="M4 17V3" /><path d="M4 4h12l-3.2 3.5L16 11H4Z" fill="currentColor" fillOpacity=".18" /></>,
+  disclosure: <path d="m7.25 4.5 5.5 5.5-5.5 5.5" strokeWidth="1.9" />,
   newFile: <><path d="M5 2.5h6.5L15 6v11.5H5Z" /><path d="M11.5 2.5V6H15M10 9v5M7.5 11.5h5" /></>,
   open: <path d="M2.5 15.5V4.5h5l1.5 2h7.5v2M2.5 15.5l2.5-7h13l-2.5 7Z" />,
   save: <><path d="M3.5 3.5h10l3 3v10h-13Z" /><path d="M6.5 3.5v4h6v-4M6 16.5v-5h8v5" /></>,

@@ -142,3 +142,33 @@ test('advanced IK remains finite with reflected parent scale', () => {
   expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
   expect(Math.hypot(x + 12, y - 8)).toBeLessThan(0.2);
 });
+
+test('two bone IK matches Spine 3.8 with sheared parent, sheared child, and transformed grandparent', () => {
+  const shearedParent = arm(true);
+  shearedParent.bones[1].shearX = 18;
+  shearedParent.bones[1].shearY = -12;
+  shearedParent.bones[3].x = 12; shearedParent.bones[3].y = 9;
+  const p1 = poseAt(shearedParent, null, 0);
+  const [x1, y1] = transformPoint(p1.world[2], 10, 0);
+  expect(Math.hypot(x1 - 12, y1 - 9)).toBeLessThan(1e-4);
+  expect(p1.locals[1].shearX).toBe(0);
+  expect(p1.locals[1].shearY).toBe(0);
+
+  const shearedChild = arm(true);
+  shearedChild.bones[2].shearX = 22;
+  shearedChild.bones[2].scaleX = -1.2;
+  shearedChild.bones[3].x = 11; shearedChild.bones[3].y = 10;
+  const p2 = poseAt(shearedChild, null, 0);
+  const [x2, y2] = transformPoint(p2.world[2], 10, 0);
+  expect(Math.hypot(x2 - 11, y2 - 10)).toBeLessThan(1e-4);
+
+  const scaledGrandparent = arm(true);
+  scaledGrandparent.bones[0].rotation = 30;
+  scaledGrandparent.bones[0].scaleX = 1.5;
+  scaledGrandparent.bones[0].scaleY = 1.5;
+  scaledGrandparent.bones[3].x = 14; scaledGrandparent.bones[3].y = 7;
+  const p3 = poseAt(scaledGrandparent, null, 0);
+  const targetWorld = p3.world[3];
+  const [x3, y3] = transformPoint(p3.world[2], 10, 0);
+  expect(Math.hypot(x3 - targetWorld.worldX, y3 - targetWorld.worldY)).toBeLessThan(1e-4);
+});

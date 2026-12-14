@@ -1,0 +1,40 @@
+.export-dialog { width: min(660px, 92vw); max-height: 88vh; padding: 0; color: #ededed; background: #3a3a3a; border: 1px solid #707070; border-radius: 6px; box-shadow: 0 18px 70px #0009; }
+.export-dialog::backdrop { background: #0007; }
+.export-dialog[open] { display: flex; flex-direction: column; }
+.export-dialog > header, .export-dialog > footer { flex: 0 0 auto; }
+.export-dialog header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #454545; }
+.export-dialog header strong { font-size: 16px; margin-right: 16px; }
+.export-dialog header span, .export-hint, .export-dialog footer span { color: #a8a8a8; font-size: 12px; }
+.export-body { display: grid; grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); max-height: 64vh; min-height: 0; overflow: hidden; }
+.export-dialog nav { padding: 10px 6px; background: #303030; border-right: 1px solid #505050; }
+.export-dialog nav button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 12px; margin-bottom: 4px; border: 1px solid transparent; background: transparent; }
+.export-dialog nav button[aria-pressed=true] { background: #3d4d5d; border-color: #65798d; }
+.export-dialog nav small { font-size: 11px; color: #aaa; margin-top: 3px; }
+.export-options { padding: 14px 18px; overflow-y: auto; min-height: 0; }
+.export-options fieldset { border: 0; border-bottom: 1px solid #414141; margin: 0 0 14px; padding: 0 0 14px; min-width: 0; }
+.export-options legend { font-size: 12px; font-weight: 600; color: #bbb; padding: 0 0 10px; }
+.export-options label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; margin: 7px 0; }
+.export-options input:not([type=checkbox]), .export-options select { width: 208px; min-width: 0; box-sizing: border-box; }
+.export-options input[type=color] { height: 27px; }
+.export-options .export-check { justify-content: flex-start; gap: 8px; }
+.export-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.export-pair label { display: block; }
+.export-pair input { width: 100% !important; display: block; margin-top: 6px; }
+.export-summary { font-size: 12px; margin-bottom: 12px; }
+.export-hint { margin: 8px 0 0; line-height: 1.5; }
+.export-dialog footer { padding: 12px 16px; border-top: 1px solid #555; background: #303030; }
+.export-dialog footer > div { display: flex; align-items: center; gap: 8px; }
+.export-dialog footer span { margin-right: auto; }
+.export-dialog footer [role=alert] { color: #ffb0a6; max-height: 90px; overflow: auto; white-space: pre-wrap; }
+.export-dialog .export-primary { background: #465e73; border-color: #71879b; }
+.export-check-grid { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.export-packing { margin: 0 0 14px; padding: 10px 12px; background: #333; border: 1px solid #525252; border-radius: 4px; }
+.export-packing > summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.export-packing > summary span { float: right; font-weight: 400; color: #bcbcbc; }
+.export-packing fieldset { padding: 8px 0 0; margin: 0; border: 0; }
+.export-output { margin-bottom: 0 !important; padding-bottom: 0 !important; border: 0 !important; }
+.export-output code { display: block; overflow-wrap: anywhere; font-size: 11px; color: #d2dce7; }
+.export-warnings { margin-top: 8px; font-size: 12px; }
+.export-warnings summary { cursor: pointer; }
+.export-warnings ul { max-height: 160px; overflow: auto; padding-left: 18px; margin-bottom: 0; }
+@media(max-width: 600px) { .export-body { grid-template-columns: 110px 1fr; } .export-options { padding: 12px; } .export-options input:not([type=checkbox]), .export-options select { width: 120px; } .export-dialog footer span { display: none; } }

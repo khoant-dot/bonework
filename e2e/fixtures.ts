@@ -10,7 +10,8 @@ const MAIN = join(import.meta.dirname, '..', 'out', 'main', 'index.js');
 
 /** Starts the built app (run `npm run build` first) and waits for its first window. */
 export async function launchApp(args: string[] = []): Promise<{ app: ElectronApplication; page: Page }> {
-  const app = await _electron.launch({ args: [MAIN, ...args] });
+  const executablePath = process.env.BONEWORK_TEST_EXECUTABLE;
+  const app = await _electron.launch(executablePath ? { executablePath, args } : { args: [MAIN, ...args] });
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page };
@@ -46,7 +47,13 @@ export function writeBrokenProject(dir: string): string {
   return path;
 }
 
-/** Opens one of the right sidebar's tabs: Slots (draw order, slot panel), Skins, or Rig (constraints, events, polygons). */
+/** Selects a project-tree folder; historical names keep existing fixtures readable. */
 export async function sidebarTab(page: Page, name: 'Slots' | 'Skins' | 'Rig'): Promise<void> {
-  await page.getByRole('tablist', { name: 'Sidebar sections' }).getByRole('tab', { name, exact: true }).click();
+  await page.getByRole('button', { name: name === 'Slots' ? 'Draw Order' : name === 'Rig' ? 'Constraints' : name, exact: true }).click();
+}
+
+export async function newConstraint(page: Page, kind: 'IK' | 'Transform' | 'Path'): Promise<void> {
+  await sidebarTab(page, 'Rig');
+  await page.getByRole('combobox', { name: 'New constraint type', exact: true }).selectOption({ label: kind });
+  await page.getByRole('button', { name: 'New constraint', exact: true }).click();
 }

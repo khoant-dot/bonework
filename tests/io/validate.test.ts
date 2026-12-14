@@ -57,14 +57,14 @@ test('scaleDoc scales lengths, not angles or scale keys', () => {
 });
 
 // Beyond the brief: the scale warning, the other attachment kinds, and "does not touch its input".
-test('the scale warning needs a scale other than 1 and kept constraint data', () => {
+test('supported constraint and skin data no longer produces an incomplete scale warning', () => {
   const d = ok(); const warn = (doc: typeof d, scale?: number) => validateForExport(doc, all, scale === undefined ? undefined : { scale }).warnings;
   expect(warn(d, 0.5)).toEqual([]);
   d.extras.path = [{ name: 'p', bones: ['arm'], target: 's' }];
-  expect(warn(d, 0.5)).toEqual(['Scale is not applied to kept constraint data.']);
+  expect(warn(d, 0.5)).toEqual([]);
   expect(warn(d, 1)).toEqual([]); expect(warn(d)).toEqual([]);
   const e = ok(); e.skins[0].preserved = { bones: ['arm'] };
-  expect(warn(e, 2)).toEqual(['Scale is not applied to kept constraint data.']);
+  expect(warn(e, 2)).toEqual([]);
 });
 test('kept data that names a missing slot is an error; slot names inside deform count', () => {
   const d = ok(); const a = createAnimation('wobble');

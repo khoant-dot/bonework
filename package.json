@@ -1,12 +1,13 @@
 {
   "name": "bonework",
-  "version": "0.28.13",
+  "version": "0.28.31",
   "description": "Bonework: a 2D skeletal animation editor that exports Spine 3.8 data.",
   "main": "out/main/index.js",
   "scripts": {
     "test": "vitest run",
     "compare:spine38:ik": "node --import tsx scripts/compare-spine38-ik.mjs",
     "compare:spine38:inheritance": "node --import tsx scripts/compare-spine38-inheritance.mjs",
+    "compare:spine38:mix": "node --import tsx scripts/compare-spine38-mix.mjs",
     "compare:spine38:path": "node --import tsx scripts/compare-spine38-path.mjs",
     "compare:spine38:polygons": "node --import tsx scripts/compare-spine38-polygons.mjs",
     "compare:spine38:skins": "node --import tsx scripts/compare-spine38-skins.mjs",
@@ -18,7 +19,8 @@
     "app": "electron-vite preview",
     "start": "electron .",
     "test:e2e": "electron-vite build && playwright test",
-    "dist:win": "electron-vite build && electron-builder --win portable --x64 --config.compression=store"
+    "dist:win": "electron-vite build && electron-builder --win portable --x64 --config.compression=store",
+    "dist:win:release": "electron-vite build && electron-builder --win portable --x64 --config.compression=maximum"
   },
   "keywords": [],
   "author": "Athena Studio",

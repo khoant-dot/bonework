@@ -16,7 +16,6 @@ test('bone icons, collapse/search and reparent keep setup placement through undo
   const { app, page } = await launchApp([file]);
   try {
     await page.getByRole('listitem').filter({ hasText: 'Setup pose' }).click();
-    await page.getByRole('button', { name: 'Collapse animation editors', exact: true }).click();
     await expect(page.locator('.bone-tree-icon')).toHaveCount(4);
     await page.getByRole('button', { name: 'Collapse arm', exact: true }).click();
     await expect(page.locator('.bone-list').getByRole('button', { name: 'tip', exact: true })).toHaveCount(0);
@@ -43,7 +42,6 @@ test('bone icons, collapse/search and reparent keep setup placement through undo
   try {
     const { page } = reopened;
     await page.getByRole('listitem').filter({ hasText: 'Setup pose' }).click();
-    await page.getByRole('button', { name: 'Collapse animation editors', exact: true }).click();
     const armRow = page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true });
     await armRow.click(); await expect(page.getByRole('combobox', { name: 'Bone parent', exact: true })).toHaveValue(parent.id);
     await armRow.dragTo(page.locator('.bone-list').getByRole('button', { name: 'root', exact: true }));

@@ -6,7 +6,7 @@ import { addImageSlot } from '../src/core/edit-attachments';
 import { convertRegionToMesh } from '../src/core/edit-mesh';
 import { createBone, createDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp, sidebarTab } from './fixtures';
+import { launchApp, sidebarTab, newConstraint } from './fixtures';
 
 test('IK and mesh deform can be authored and saved in the editor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bonework-ik-deform-'));
@@ -22,7 +22,7 @@ test('IK and mesh deform can be authored and saved in the editor', async () => {
   const { app, page } = await launchApp([path]);
   try {
     await page.getByRole('button', { name: 'arm', exact: true }).click();
-    await sidebarTab(page, 'Rig');
+    await newConstraint(page, 'IK');
     await page.getByRole('combobox', { name: 'IK target', exact: true }).selectOption(target.id);
     await page.getByRole('button', { name: '+ IK' }).click();
     await expect(page.locator('.ik-constraint')).toHaveCount(1);

@@ -54,10 +54,11 @@ test('Tree supports multi bone selection and shows each selected name', async ()
   try {
     await page.locator('.bone-list').getByRole('button', { name: 'root', exact: true }).click();
     await page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true }).click({ modifiers: ['Control'] });
+    // The Selecting bar belongs to the animation editors, which Setup hides.
+    await page.getByRole('listitem').filter({ hasText: 'move' }).click();
     await expect(page.locator('.selection-chip')).toHaveText(['root', 'arm']);
     await page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true }).click({ modifiers: ['Control'] });
     await expect(page.locator('.selection-chip')).toHaveText(['root']);
-    await page.getByRole('listitem').filter({ hasText: 'move' }).click();
     await page.getByRole('tab', { name: 'Graph' }).click();
     await expect(page.locator('circle[aria-label="arm / rotation key at frame 30"]')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Graph' }).click();

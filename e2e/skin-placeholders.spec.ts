@@ -114,6 +114,7 @@ test('a Spine 3.8 JSON with skins opens with its placeholders, switches skins an
     await expect(grid.getByRole('button', { name: 'hat in default (empty)', exact: true })).toBeVisible();
     await page.locator('summary').filter({ hasText: 'Export' }).click();
     await page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect.poll(() => { try { return JSON.parse(readFileSync(out, 'utf8')).skins.length; } catch { return 0; } }).toBe(3);
     const skins = JSON.parse(readFileSync(out, 'utf8')).skins;
     expect(skins[1].attachments.head.head.name).toBe('head_red');

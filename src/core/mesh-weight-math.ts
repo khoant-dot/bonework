@@ -1,5 +1,5 @@
 import type { Id } from './ids';
-import type { MeshAttachment, SkeletonDoc, WeightedVertex } from './model';
+import type { MeshAttachment, SkeletonDoc, Skin, WeightedVertex } from './model';
 import { poseAt } from './animation';
 import { inverseTransformPoint, type BoneWorld, type Pose } from './pose';
 import { meshWorldVertices } from './vertices';
@@ -8,10 +8,10 @@ import { meshWorldVertices } from './vertices';
 export type VertexWeights = Map<Id, number>;
 
 /** The setup pose and the slot bone's world transform, which mesh edits are measured against. */
-export function setupOf(doc: SkeletonDoc, slotId: Id): { pose: Pose; slotBone: BoneWorld } {
+export function setupOf(doc: SkeletonDoc, slotId: Id, skin: Skin | null = null): { pose: Pose; slotBone: BoneWorld } {
   const slot = doc.slots.find(item => item.id === slotId);
   if (!slot) throw new Error('Slot no longer exists.');
-  const pose = poseAt(doc, null, 0);
+  const pose = poseAt(doc, null, 0, skin);
   const slotBone = pose.world[doc.bones.findIndex(bone => bone.id === slot.boneId)];
   if (!slotBone) throw new Error('The slot bone no longer exists.');
   return { pose, slotBone };

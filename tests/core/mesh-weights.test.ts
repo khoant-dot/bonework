@@ -43,7 +43,7 @@ test('an interior vertex splits the triangle under it and interpolates its UV', 
   expect(new Set(mesh.triangles.filter(i => i === 4)).size).toBe(1);
   expect(mesh.triangles.filter(i => i === 4)).toHaveLength(3);
   expect(() => addMeshVertex(doc, ...ids, 150, 0)).toThrow(/inside the mesh/);
-  expect(() => addMeshVertex(doc, ...ids, 100, 0)).toThrow(/edge/);
+  expect(meshOf(addMeshVertex(doc, ...ids, 100, 0)).hull).toBe(5);
   // Deleting it fills the hole again: back to two triangles over the four hull vertices.
   const removed = meshOf(deleteMeshVertex(doc, ...ids, 4));
   expect(removed.triangles).toHaveLength(6);

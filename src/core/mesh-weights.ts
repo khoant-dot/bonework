@@ -20,7 +20,17 @@ function reweight(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string,
     const { world } = setupPositions(doc, pose, slotBone, mesh);
     const current = mesh.vertices.weighted ? mesh.vertices.influences.map(weightsOf) : null;
     const next = compute(current, mesh, world, pose);
-    const influences = next.map((weights, i) => influenceAt(doc, pose, world[i * 2], world[i * 2 + 1], weights));
+    const influences = next.map((weights, i) => {
+      const total = [...weights.values()].reduce((sum, w) => sum + w, 0);
+      const old = current?.[i];
+      // Imported bind coordinates can differ between influences. Untouched weights must
+      // preserve those coordinates or painting elsewhere silently changes animation.
+      if (mesh.vertices.weighted && old && old.size === weights.size && total > 0
+        && [...weights].every(([id, w]) => old.has(id) && Math.abs(old.get(id)! - w / total) < 1e-12)) {
+        return mesh.vertices.influences[i];
+      }
+      return influenceAt(doc, pose, world[i * 2], world[i * 2 + 1], weights);
+    });
     return { ...mesh, vertices: { weighted: true, influences } };
   });
 }

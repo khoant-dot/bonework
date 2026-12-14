@@ -2,6 +2,19 @@ import { expect, test } from 'vitest';
 import { readSpineJson } from '../../src/io/spine-json/read';
 import { writeSpineJson } from '../../src/io/spine-json/write';
 
+test('removes deleted preserved timelines without removing deform reset keys or unknown metadata', () => {
+  const { doc } = readSpineJson(skeleton('3.8.99', { go: {
+    slots: { s: { twoColor: [] } },
+    ik: { empty: [] }, transform: { empty: [] }, path: { empty: { position: [], spacing: [], mix: [] } },
+    deform: { default: { s: { deleted: [], m: [{ time: 0, vertices: [] }, { time: 1 }] } }, emptySkin: {} },
+    events: [], vendor: { keep: [] },
+  } }));
+  const before = structuredClone(doc);
+  const out = JSON.parse(writeSpineJson(doc)).animations.go;
+  expect(out).toEqual({ deform: { default: { s: { m: [{ time: 0, vertices: [] }, { time: 1 }] } } }, vendor: { keep: [] } });
+  expect(doc).toEqual(before);
+});
+
 const skeleton = (spine: string, animations: unknown) => JSON.stringify({
   skeleton: { spine },
   bones: [{ name: 'root' }, { name: 'tip', parent: 'root' }],

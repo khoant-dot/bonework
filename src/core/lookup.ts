@@ -1,5 +1,5 @@
 import type { Id } from './ids';
-import type { Attachment, Skin, SkeletonDoc } from './model';
+import type { Attachment, Skin, SkinEntry, SkeletonDoc } from './model';
 
 export interface DocIndex {
   boneIndex: Map<Id, number>; slotIndex: Map<Id, number>;
@@ -45,31 +45,40 @@ export function getIndex(doc: SkeletonDoc): DocIndex {
 }
 
 // Attachment keys are user text ("__proto__", "constructor", ...), so they only ever go through a Map.
-// NUL cannot appear in a slot id, so slotId + NUL + key is unambiguous.
-const SEP = String.fromCharCode(0);
-const entryKey = (slotId: Id, key: string): string => slotId + SEP + key;
+const skinCache = new WeakMap<Skin, Map<Id, Map<string, SkinEntry>>>();
 
-const skinCache = new WeakMap<Skin, Map<string, Attachment>>();
-
-function entriesOf(skin: Skin): Map<string, Attachment> {
-  let map = skinCache.get(skin);
-  if (map === undefined) {
-    map = new Map();
-    for (const e of skin.entries) {
-      const k = entryKey(e.slotId, e.key);
-      if (!map.has(k)) map.set(k, e.attachment);
+function slotEntries(skin: Skin, slotId: Id): Map<string, SkinEntry> | undefined {
+  let slots = skinCache.get(skin);
+  if (!slots) {
+    slots = new Map();
+    for (const entry of skin.entries) {
+      let keys = slots.get(entry.slotId);
+      if (!keys) {
+        keys = new Map();
+        slots.set(entry.slotId, keys);
+      }
+      if (!keys.has(entry.key)) keys.set(entry.key, entry);
     }
-    skinCache.set(skin, map);
+    skinCache.set(skin, slots);
   }
-  return map;
+  return slots.get(slotId);
+}
+
+/** The entry defined by this skin, without the default skin fallback. */
+export function ownSkinEntry(skin: Skin, slotId: Id, key: string): SkinEntry | undefined {
+  return slotEntries(skin, slotId)?.get(key);
+}
+
+/** Enumerate the placeholders on one slot without rescanning the entire skin for each tree row. */
+export function ownSlotEntries(skin: Skin, slotId: Id): Iterable<SkinEntry> {
+  return slotEntries(skin, slotId)?.values() ?? [];
 }
 
 /** The attachment under `key` in `slotId`, looked up in `skin` first and then in the default skin (skins[0]). */
 export function findAttachment(doc: SkeletonDoc, skin: Skin, slotId: Id, key: string): Attachment | null {
-  const k = entryKey(slotId, key);
-  const found = entriesOf(skin).get(k);
-  if (found !== undefined) return found;
+  const found = ownSkinEntry(skin, slotId, key);
+  if (found !== undefined) return found.attachment;
   const base = doc.skins[0];
   if (base === undefined || base === skin) return null;
-  return entriesOf(base).get(k) ?? null;
+  return ownSkinEntry(base, slotId, key)?.attachment ?? null;
 }

@@ -1,9 +1,0 @@
-{
-  "runtime": "C:\\Users\\LENOVO\\AppData\\Local\\Temp\\bonework-spine-runtimes-3.8\\spine-ts\\build\\spine-core.js",
-  "runtimeSha256": "f43683438680d707db54cedf54248d3dba27c066018a76597e6a4f10ab2d3dbf",
-  "curves": 8,
-  "samples": 968,
-  "maximumProgressDifference": 7.076608588008071e-8,
-  "tolerance": 0.000001,
-  "passed": true
-}

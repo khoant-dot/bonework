@@ -8,6 +8,7 @@ const ease: Curve = { type: 'bezier', cx1: .2, cy1: -.2, cx2: .8, cy2: 1.2 };
 
 function fixture() {
   const doc = createDoc(), animation = createAnimation('move'), boneId = doc.bones[0].id;
+  doc.extras.ik = [{ name: 'aim', bones: ['root'], target: 'root', mix: 1 }];
   doc.animations.push(animation);
   animation.bones[boneId] = { translate: [
     { time: 0, x: 5, y: 8, curve: ease },
@@ -94,6 +95,7 @@ test('delete removes selected shared keys once and retains other timeline keys',
 test('cutting the last path/deform/color keys prunes empty timelines and pastes intact into another animation', () => {
   const { doc, animation } = fixture(), slot = createSlot('art', doc.bones[0].id);
   doc.slots.push(slot);
+  doc.extras.path = [{ name: 'rail', bones: ['root'], target: 'art', positionMode: 'fixed', spacingMode: 'fixed', rotateMode: 'tangent' }];
   const color = { r: .3, g: .4, b: .5, a: .6 };
   animation.slots[slot.id] = { color: [{ time: 0, color, curve: ease }] };
   animation.preserved.path = { rail: { position: [{ position: 7, custom: 'keep' }], mix: [{ time: 2, rotateMix: .5 }] } };

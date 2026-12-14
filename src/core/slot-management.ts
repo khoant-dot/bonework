@@ -114,6 +114,34 @@ export function renameSlot(doc: SkeletonDoc, id: Id, name: string): SkeletonDoc 
     animations: mapDeformData(doc.animations, (_, slots) => Object.hasOwn(slots, slot.name) ? renameKey(slots, slot.name, next) : slots) };
 }
 
+/** Copy one slot in place, including its skin entries and animation data. Its bone and image files stay shared. */
+export function duplicateSlot(doc: SkeletonDoc, id: Id): { doc: SkeletonDoc; slot: Slot } {
+  const source = slotOf(doc, id);
+  const slotId = freshId('s', new Set(doc.slots.map(slot => slot.id)));
+  const name = uniqueCopyName(new Set(doc.slots.map(slot => slot.name)), source.name, 'slot');
+  const slot: Slot = { ...copyData(source), id: slotId, name };
+  const slots = doc.slots.flatMap(item => item.id === id ? [item, slot] : [item]);
+  const setup = slots.map(item => item.id);
+  const skins = doc.skins.map(skin => ({ ...skin, entries: [
+    ...skin.entries,
+    ...skin.entries.filter(entry => entry.slotId === id).map(entry => {
+      const attachment = copyData(entry.attachment);
+      if (attachment.type === 'preserved' && attachment.spineType === 'clipping' && attachment.raw.end === source.name)
+        attachment.raw.end = name;
+      return { ...copyData(entry), slotId, attachment };
+    }),
+  ] }));
+  const animations = mapDeformData(doc.animations.map(anim => {
+    const timeline = anim.slots[id];
+    const next = timeline ? { ...anim, slots: { ...anim.slots, [slotId]: copyData(timeline) } } : anim;
+    const drawOrder = normalizedDrawOrder(next.drawOrder, setup,
+      order => order.flatMap(item => item === id ? [item, slotId] : [item]));
+    return drawOrder ? { ...next, drawOrder } : next;
+  }), (_, map) => Object.hasOwn(map, source.name)
+    ? Object.fromEntries([...Object.entries(map), [name, copyData(map[source.name])]]) : map);
+  return { doc: { ...doc, slots, skins, animations }, slot };
+}
+
 /** Links to the slots that would break (and cannot be repaired automatically) if they were deleted. */
 export function slotRemovalDependencies(doc: SkeletonDoc, ids: readonly Id[]): string[] {
   const gone = new Set(ids), names = new Set(doc.slots.filter(slot => gone.has(slot.id)).map(slot => slot.name));

@@ -41,12 +41,12 @@ function length(x: number, y: number): number { return Math.hypot(x, y); }
 
 /** Preview the four mix channels, including world/local and absolute/relative modes. */
 export function applyTransformConstraint(doc: SkeletonDoc, pose: Pose, anim: Animation | null,
-  time: number, info: TransformConstraintInfo, skin: Skin | null = null): void {
+  time: number, info: TransformConstraintInfo, skin: Skin | null = null, mixOverride?: Record<TransformMix, number>): void {
   if (!info.supported) return;
   if (!skinAllowsConstraint(skin, 'transform', info.name, info.skinRequired)) return;
   const targetIndex = doc.bones.findIndex(b => b.id === info.targetId);
   if (targetIndex < 0 || !pose.activeBones[targetIndex]) return;
-  const mix = transformMixAt(info, anim, time);
+  const mix = mixOverride ?? transformMixAt(info, anim, time);
   for (const id of info.boneIds) {
     const index = doc.bones.findIndex(b => b.id === id);
     if (index < 0 || index === targetIndex) continue;
@@ -105,7 +105,7 @@ export function addTransformConstraint(doc: SkeletonDoc, boneIds: Id[], targetId
   if (!target || bones.length === 0 || bones.some(b => !b || b.id === targetId)) throw new Error('Choose different target and constrained bones.');
   const names = new Set((doc.extras.transform ?? []).filter(record).map(v => v.name));
   let name = 'transform', n = 2; while (names.has(name)) name = `transform${n++}`;
-  const raw = { name, order: (doc.extras.ik?.length ?? 0) + (doc.extras.transform?.length ?? 0) + (doc.extras.path?.length ?? 0),
+  const raw = { name, order: nextConstraintOrder(doc),
     bones: bones.map(b => b!.name), target: target.name, rotateMix: 1, translateMix: 1, scaleMix: 1, shearMix: 1 };
   return { ...doc, extras: { ...doc.extras, transform: [...(doc.extras.transform ?? []), raw] } };
 }
@@ -156,3 +156,4 @@ export function removeTransformConstraint(doc: SkeletonDoc, name: string): Skele
   return { ...doc, extras: { ...doc.extras, transform: list }, animations,
     skins: withoutSkinConstraint(doc, 'transform', name) };
 }
+import { nextConstraintOrder } from './constraint-order';

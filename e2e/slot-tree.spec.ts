@@ -50,8 +50,8 @@ test('slots and attachments appear under their bones with a distinct icon per ki
     await expect(attachmentRows).toHaveCount(5);
     // The drawn attachment of each slot is marked with a lit eye (setup mode).
     await expect(tree.locator('.attachment-eye.on')).toHaveCount(4);
-    // The Draw order list carries the same icons.
-    await expect(page.locator('.draw-order-slot svg.icon-slot')).toHaveCount(4);
+    // The Draw Order list shows one artwork thumbnail per slot.
+    await expect(page.locator('.draw-order-slot .art-thumb')).toHaveCount(4);
 
     // Picking a slot selects it; picking an attachment that is not drawn edits it without drawing it.
     await tree.getByRole('button', { name: 'Slot c', exact: true }).click();
@@ -60,7 +60,8 @@ test('slots and attachments appear under their bones with a distinct icon per ki
     await expect(page.getByRole('heading', { name: 'Mesh: c2' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Slot image', exact: true })).toHaveValue('c');
     await expect(page.locator('.picked-hint')).toContainText('c2');
-    await expect(page.getByRole('button', { name: 'Edit vertices', exact: true })).toBeDisabled();
+    // The mesh button under the canvas acts on the drawn attachment, so it does not offer c2 yet.
+    await expect(page.getByRole('button', { name: 'Edit vertices', exact: true })).toHaveCount(0);
 
     // The eye draws it: the hint goes away, the image selector follows, canvas editing unlocks.
     await page.getByRole('button', { name: 'Show c2 on c', exact: true }).click();

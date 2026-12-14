@@ -33,3 +33,8 @@ export function seek(p: Playback, time: number, duration: number): Playback {
 export function frameOf(time: number, fps: number): number {
   return Math.round(time * fps);
 }
+
+/** Readable key positions, including subframes, without changing playback snapping. */
+export function displayKeyFrame(time: number, fps: number): number {
+  return Number((time * fps).toFixed(3));
+}

@@ -1,4 +1,5 @@
 import { resolveRenderableAttachment } from './linked-mesh';
+import { findAttachment } from './lookup';
 import { pathEditorData } from './edit-path';
 import { polygonWorldVertices } from './polygon-attachment';
 import type { SkeletonDoc, Skin } from './model';
@@ -28,7 +29,7 @@ export function setupBounds(doc: SkeletonDoc, skin: Skin | undefined = doc.skins
       const resolved = resolveRenderableAttachment(doc, skin, slot.id, key);
       let vertices = resolved === null ? null : attachmentWorldVertices(doc, pose, i, resolved.attachment);
       if (!vertices) vertices = polygonWorldVertices(doc, pose, skin, i);
-      const path = pathEditorData(doc, slot.id, skin.entries.find(entry => entry.slotId === slot.id && entry.key === key)?.attachment, pose);
+      const path = pathEditorData(doc, slot.id, findAttachment(doc, skin, slot.id, key) ?? undefined, pose);
       if (!vertices && path) {
         const bone = pose.world[doc.bones.findIndex(item => item.id === slot.boneId)];
         if (bone) vertices = Float64Array.from(path.xy.map((_, index) => {

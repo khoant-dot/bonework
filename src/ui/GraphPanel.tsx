@@ -1,8 +1,10 @@
 ﻿import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Curve } from '../core/model';
+import { HelpButton } from './HelpWindow';
 import type { GraphTrack } from '../core/graph-tracks';
-import type { GraphKeySelection, GraphPasteMode } from '../core/graph-clipboard';
+import { sameTimelineKey, type GraphKeySelection, type GraphPasteMode } from '../core/graph-clipboard';
 import { fitGraph, graphTicks, groupGraphTracks, zoomGraph, type GraphView } from './graph-view';
+import { displayKeyFrame } from './playback';
 import { CurvePanel } from './CurvePanel';
 import { tangentCurves, type TangentMode } from '../core/graph-tangents';
 import { GraphIcon, type GraphIconName } from './icons';
@@ -12,6 +14,7 @@ interface KeyRef { trackId: string; time: number }
 const sameKey = (a: KeyRef, b: KeyRef) => a.trackId === b.trackId && Math.abs(a.time - b.time) < 1e-8;
 const timelineId = (track: GraphTrack) => { const { field, coordinate, ...rest } = track.target as Record<string, unknown>; return JSON.stringify(rest); };
 interface Props {
+  selection: GraphKeySelection[]; onSelection(selection: GraphKeySelection[]): void;
   tracks: GraphTrack[]; fps: number; time: number; canPaste: boolean;
   pasteMode: GraphPasteMode; onPasteMode(mode: GraphPasteMode): void;
   deformVertexCount?: number; deformVertex?: number; onDeformVertex?(vertex: number): void;
@@ -65,13 +68,19 @@ function ToolButton({ icon, label, hint, onClick, disabled, pressed }: { icon: G
     onClick={onClick}><GraphIcon name={icon} /></button>;
 }
 
-export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode, deformVertexCount = 0, deformVertex = 0,
+export function GraphPanel({ selection, onSelection, tracks, fps, time, canPaste, pasteMode, onPasteMode, deformVertexCount = 0, deformVertex = 0,
   onDeformVertex, onSeek, onChange, onCurve, onPreviewCurve, onEditKeys, onPreviewKeys,
   onCopyKeys, onDeleteKeys, onPasteKeys, onCurves }: Props) {
   const [chosenId, setChosenId] = useState('');
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const [preview, setPreview] = useState<GraphKeyEdit[]>([]);
-  const [selectedKeys, setSelectedKeys] = useState<KeyRef[]>([]);
+  const selectionRefs = () => tracks.flatMap(track => track.keys.flatMap(key => selection.some(item =>
+    sameTimelineKey(item, { target: track.target, time: key.time }) && (item.whole || JSON.stringify(item.target) === track.id)) ? [{ trackId: track.id, time: key.time }] : []));
+  const [selectedKeys, setSelectedKeysState] = useState<KeyRef[]>(selectionRefs);
+  const setSelectedKeys = (refs: KeyRef[]) => {
+    setSelectedKeysState(refs);
+    onSelection(refs.flatMap(ref => { const track = tracks.find(t => t.id === ref.trackId); return track ? [{ target: track.target, time: ref.time }] : []; }));
+  };
   const [moveAxes, setMoveAxes] = useState<'both' | 'time' | 'value'>('both');
   const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; endX: number; endY: number; additive: boolean } | null>(null);
   const [curvePreview, setCurvePreview] = useState<{ time: number; curve: Bezier } | null>(null);
@@ -96,8 +105,10 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
   const keyedTracks = tracks.filter(item => item.keys.length > 0);
   const track = tracks.find(item => item.id === chosenId) ?? keyedTracks[0] ?? tracks[0];
   const selectionSignature = tracks.map(t => t.id).join('|');
-  useEffect(() => { setView(null); setSelectedTime(null); setSelectedKeys([]); setShown(null); }, [selectionSignature]);
-  useEffect(() => { setSelectedKeys(current => { const valid = current.filter(ref => tracks.some(t => t.id === ref.trackId && t.keys.some(k => Math.abs(k.time - ref.time) < 1e-8))); return valid.length === current.length ? current : valid; }); }, [tracks]);
+  useEffect(() => { setView(null); setSelectedTime(null); setShown(null); }, [selectionSignature]);
+  const sharedSignature = JSON.stringify(selection);
+  useEffect(() => { setSelectedKeysState(selectionRefs()); }, [sharedSignature, selectionSignature]);
+  useEffect(() => { setSelectedKeysState(current => { const valid = current.filter(ref => tracks.some(t => t.id === ref.trackId && t.keys.some(k => Math.abs(k.time - ref.time) < 1e-8))); return valid.length === current.length ? current : valid; }); }, [tracks]);
   useEffect(() => {
     const host = area.current; if (!host) return;
     const update = () => { const box = host.getBoundingClientRect();
@@ -139,7 +150,8 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
   const pasteSelection = () => {
     if (drag.current || tangentDrag.current || scrub.current) return;
     const pasted = onPasteKeys(time, pasteMode); if (!pasted?.length) return;
-    setSelectedKeys(pasted.map(item => ({ trackId: JSON.stringify(item.target), time: item.time })));
+    onSelection(pasted);
+    setSelectedKeysState(pasted.map(item => ({ trackId: JSON.stringify(item.target), time: item.time })).filter(ref => tracks.some(t => t.id === ref.trackId)));
     setChosenId(JSON.stringify(pasted[0].target)); setSelectedTime(pasted[0].time);
     const first = Math.min(...pasted.map(item => item.time)), last = Math.max(...pasted.map(item => item.time));
     const margin = Math.max(2 / fps, (last - first) * .1);
@@ -312,6 +324,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
     if (e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); setView(null); }
   }}>
     <div className="graph-toolbar" role="toolbar" aria-label="Graph tools">
+      <HelpButton topic="graph" />
       <div className="graph-tool-group" role="group" aria-label="Graph view">
         <ToolButton icon="frameAll" label="Frame all" hint="Frame all visible curves (A)" onClick={() => setView(null)} />
         <ToolButton icon="frameKey" label="Focus key" hint="Frame the selected keys (F)" disabled={selectedTime === null} onClick={focusKey} />
@@ -323,7 +336,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
         {TANGENTS.map(t => <ToolButton key={t.mode} icon={t.icon} label={t.label} disabled={!selectedKeys.length}
           hint={selectedKeys.length ? `${t.hint} (${selectedKeys.length} selected)` : `${t.hint}. Select keys first.`} onClick={() => applyTangent(t.mode)} />)}
         {a && b && shownCurve && <span className="graph-segment-type" role="img" aria-label={`Selected segment: ${shownCurve.type}`}
-          title={`Segment from frame ${Math.round(a.time * fps)} to ${Math.round(b.time * fps)}: ${shownCurve.type === 'bezier' ? 'Bézier' : shownCurve.type}`}>
+          title={`Segment from frame ${displayKeyFrame(a.time, fps)} to ${displayKeyFrame(b.time, fps)}: ${shownCurve.type === 'bezier' ? 'Bézier' : shownCurve.type}`}>
           <GraphIcon name={shownCurve.type === 'stepped' ? 'tangentStep' : shownCurve.type === 'linear' ? 'tangentLinear' : 'easeSmooth'} /></span>}
       </div>
       <div className="graph-tool-group" role="group" aria-label="Graph move axes">
@@ -426,7 +439,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
               <text x={sx(frame / fps) + 3} y={16}>{Number(frame.toPrecision(4))}</text></g>)}
             {sx(time) >= PAD && sx(time) <= W - PAD && <g aria-label="Current frame handle">
               <rect className="graph-time-label" x={sx(time) - 19} y={1} width={38} height={24} rx={3} />
-              <text className="graph-current-frame" x={sx(time)} y={17}>{Math.round(time * fps)}</text>
+              <text className="graph-current-frame" x={sx(time)} y={17}>{displayKeyFrame(time, fps)}</text>
             </g>}
           </g>
           <defs><clipPath id="graph-plot-clip"><rect x={PAD - 8} y={PAD - 8} width={W - PAD * 2 + 16} height={H - PAD * 2 + 16} /></clipPath></defs>
@@ -462,7 +475,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
           {[...visibleTracks.filter(item => item.id !== track.id), ...visibleTracks.filter(item => item.id === track.id)].flatMap(item => shownKeys(item).map(key => <circle key={`${item.id}-${key.originalTime}`}
             className={(item.id === track.id ? 'graph-key' : 'other-key') + (selectedKeys.some(k => sameKey(k, { trackId: item.id, time: key.originalTime })) ? ' selected-key' : '')} cx={sx(key.time)} cy={sy(key.value)}
             r={selectedKeys.some(k => sameKey(k, { trackId: item.id, time: key.originalTime })) ? 5 : 3.5}
-            aria-label={item.label + ' key at frame ' + Math.round(key.originalTime * fps)}
+            aria-label={item.label + ' key at frame ' + displayKeyFrame(key.originalTime, fps)}
             onPointerDown={e => beginKeyDrag(e, item, key.originalTime)} />))}
           </g>
           {selectionBox && <rect className="graph-selection-box" x={Math.min(selectionBox.x, selectionBox.endX)} y={Math.min(selectionBox.y, selectionBox.endY)} width={Math.abs(selectionBox.endX - selectionBox.x)} height={Math.abs(selectionBox.endY - selectionBox.y)} />}
@@ -477,7 +490,7 @@ export function GraphPanel({ tracks, fps, time, canPaste, pasteMode, onPasteMode
           {EASE_PRESETS.map(preset => <ToolButton key={preset.label} icon={preset.icon} label={preset.label} hint={`${preset.label} for this segment`}
             onClick={() => applyCurve(preset.curve)} />)}
         </div>
-        <CurvePanel curve={shownCurve ?? BEZIER} frame={Math.round(a.time * fps)} nextFrame={Math.round(b.time * fps)} onChange={applyCurve} />
+        <CurvePanel curve={shownCurve ?? BEZIER} frame={displayKeyFrame(a.time, fps)} nextFrame={displayKeyFrame(b.time, fps)} onChange={applyCurve} />
       </> : <p>Select a key to edit its easing.</p>}</div>}
     </div>
   </div>;

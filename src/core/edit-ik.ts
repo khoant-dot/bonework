@@ -1,6 +1,7 @@
 import type { Id } from './ids';
 import type { SkeletonDoc } from './model';
 import { withoutSkinConstraint } from './constraint-values';
+import { nextConstraintOrder } from './constraint-order';
 
 type Raw = Record<string, unknown>;
 const record = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -22,7 +23,7 @@ export function addIkConstraint(doc: SkeletonDoc, boneIds: Id[], targetId: Id): 
   const names = new Set((doc.extras.ik ?? []).filter(record).map(v => v.name));
   let name = 'ik', n = 2;
   while (names.has(name)) name = `ik${n++}`;
-  const raw = { name, order: (doc.extras.ik ?? []).length, bones: bones.map(b => b!.name), target: target.name,
+  const raw = { name, order: nextConstraintOrder(doc), bones: bones.map(b => b!.name), target: target.name,
     mix: 1, bendPositive: true };
   return { ...doc, extras: { ...doc.extras, ik: [...(doc.extras.ik ?? []), raw] } };
 }

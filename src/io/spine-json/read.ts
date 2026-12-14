@@ -13,7 +13,7 @@ import {
 import { decodeMeshVertices } from './mesh';
 import { readAnimations, type SkeletonNames } from './read-animations';
 
-export interface SpineReadResult { doc: SkeletonDoc; warnings: string[]; version: string | null; imagesPath: string | null }
+export interface SpineReadResult { doc: SkeletonDoc; warnings: string[]; version: string | null; imagesPath: string | null; atlasPremultiplied?: boolean }
 
 const ARE_KEPT = 'are kept on export but cannot be edited in this version.';
 const TRANSFORM_MODES: readonly TransformMode[] = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];
@@ -30,6 +30,8 @@ export function readSpineJson(text: string): SpineReadResult {
   const version = readVersion(skeleton, warnings);
   const fps = optNumber(skeleton, 'fps', 30, 'skeleton');
   const images = optString(skeleton, 'images', 'skeleton');
+  const metadata = field(skeleton, 'bonework');
+  const atlasPremultiplied = isObject(metadata) && typeof metadata.atlasPremultiplied === 'boolean' ? metadata.atlasPremultiplied : undefined;
   const { list: bones, byName: boneByName } = readBones(rawBones, warnings);
   const slots = readSlots(field(root, 'slots'), boneByName);
   const slotIndex = new Map<string, number>();
@@ -43,6 +45,7 @@ export function readSpineJson(text: string): SpineReadResult {
     warnings,
     version,
     imagesPath: images === undefined || images === '' ? null : images,
+    ...(atlasPremultiplied === undefined ? {} : { atlasPremultiplied }),
   };
 }
 

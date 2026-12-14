@@ -23,17 +23,25 @@ void main() {
 const FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
 uniform sampler2D uTex;
+uniform vec3 uDark;
 in vec2 vUv;
 in vec4 vTint;
 out vec4 outColor;
 void main() {
-  outColor = texture(uTex, vUv) * vTint;
+  vec4 texColor = texture(uTex, vUv);
+  outColor = vec4(
+    texColor.rgb * vTint.rgb + max(vec3(0.0), vec3(texColor.a) - texColor.rgb) * vTint.a * uDark,
+    texColor.a * vTint.a
+  );
 }`;
+
+const ZERO_DARK = new Float32Array([0, 0, 0]);
 
 export class GlRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly clipLocation: WebGLUniformLocation;
+  private readonly darkLocation: WebGLUniformLocation;
   private readonly vao: WebGLVertexArrayObject;
   private readonly vertexBuffer: WebGLBuffer;
   private readonly indexBuffer: WebGLBuffer;
@@ -46,6 +54,7 @@ export class GlRenderer {
     this.gl = gl;
     this.program = linkProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
     this.clipLocation = gl.getUniformLocation(this.program, 'uClip')!;
+    this.darkLocation = gl.getUniformLocation(this.program, 'uDark')!;
     this.vao = gl.createVertexArray()!;
     this.vertexBuffer = gl.createBuffer()!;
     this.indexBuffer = gl.createBuffer()!;
@@ -98,6 +107,7 @@ export class GlRenderer {
     for (const cmd of commands) {
       if (cmd.indices.length === 0) continue;
       setBlend(gl, cmd.blend);
+      gl.uniform3fv(this.darkLocation, cmd.dark ?? ZERO_DARK);
       gl.bindTexture(gl.TEXTURE_2D, (cmd.texture !== null && this.textures.get(cmd.texture)) || this.white);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, cmd.vertices, gl.STREAM_DRAW);

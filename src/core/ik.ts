@@ -2,7 +2,7 @@ import { curvePercent } from './curve';
 import { wrapDeg } from './math';
 import type { Animation, SkeletonDoc, Skin } from './model';
 import { skinAllowsConstraint } from './constraint-values';
-import { inverseTransformPoint, transformPoint, updateWorldBranch, type BoneWorld, type Pose } from './pose';
+import { inverseTransformPoint, updateWorldBranch, type BoneWorld, type Pose } from './pose';
 import { parseCurveJson } from '../io/spine-json/curves';
 
 const DEG = 180 / Math.PI;
@@ -93,19 +93,7 @@ export function ikBendAt(doc: SkeletonDoc, anim: Animation | null, time: number,
   return ik ? ikStateAt(ik, anim, time).bendPositive : null;
 }
 
-function angle(w: BoneWorld): number { return Math.atan2(w.c, w.a) * DEG; }
-function uniform(w: BoneWorld): boolean {
-  const sx = Math.hypot(w.a, w.c), sy = Math.hypot(w.b, w.d);
-  return sx > EPS && sy > EPS && Math.abs(sx - sy) < 1e-5 * Math.max(sx, sy)
-    && Math.abs(w.a * w.b + w.c * w.d) < 1e-5 * sx * sy && w.a * w.d - w.b * w.c > 0;
-}
-
-function softenedDistance(distance: number, reach: number, softness: number): number {
-  if (softness <= 0 || distance <= reach - softness) return distance;
-  const excess = distance - reach + softness;
-  const u = Math.max(0, Math.min(1, excess / (2 * softness)));
-  return distance - excess + softness * (2 * u - u * u);
-}
+const IDENTITY_WORLD: BoneWorld = Object.freeze({ a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0 });
 
 function applyOne(doc: SkeletonDoc, pose: Pose, boneIndex: number, targetIndex: number, mix: number,
   ik: IkInfo, state: IkPoseValues): void {
@@ -128,129 +116,148 @@ function applyOne(doc: SkeletonDoc, pose: Pose, boneIndex: number, targetIndex: 
   updateWorldBranch(doc, pose, boneIndex, true);
 }
 
-/** Solve the endpoint directly when signed/nonuniform scales or a child Y offset prevent the simple triangle solution. */
-function applyTwoGeneral(doc: SkeletonDoc, pose: Pose, first: number, second: number, targetIndex: number,
-  mix: number, positive: boolean, state: IkPoseValues): void {
-  const a = pose.locals[first], b = pose.locals[second];
-  const originalA = a.rotation, originalB = b.rotation;
-  if (Math.abs(Math.abs(a.scaleX) - Math.abs(a.scaleY)) > 1e-5 || state.stretch) b.y = 0;
-  updateWorldBranch(doc, pose, first, true);
-  const target = pose.world[targetIndex], origin = pose.world[first];
-  let tx = target.worldX, ty = target.worldY;
-  const child = pose.world[second];
-  const [endX, endY] = transformPoint(child, doc.bones[second].length, 0);
-  const reach = Math.hypot(child.worldX - origin.worldX, child.worldY - origin.worldY)
-    + Math.hypot(endX - child.worldX, endY - child.worldY);
-  const distance = Math.hypot(tx - origin.worldX, ty - origin.worldY);
-  const scaledSoftness = state.softness * Math.abs(a.scaleX) * (Math.abs(b.scaleX) + 1) / 2;
-  if (scaledSoftness > 0 && distance > reach - scaledSoftness && distance > EPS) {
-    const softened = softenedDistance(distance, reach, scaledSoftness);
-    tx = origin.worldX + (tx - origin.worldX) * softened / distance;
-    ty = origin.worldY + (ty - origin.worldY) * softened / distance;
-  } else if (state.stretch && state.softness === 0 && reach > EPS && distance > reach
-    && Math.abs(Math.abs(a.scaleX) - Math.abs(a.scaleY)) < 1e-5) {
-    a.scaleX *= 1 + (distance / reach - 1) * mix;
-    updateWorldBranch(doc, pose, first, true);
-    const [exactX, exactY] = transformPoint(pose.world[second], doc.bones[second].length, 0);
-    if (Math.hypot(tx - exactX, ty - exactY) < 1e-4) return;
-  }
-  // A slight bend keeps the straight-chain Jacobian from losing its second degree of freedom.
-  const parentWorld = pose.world[first];
-  const reflected = parentWorld.a * parentWorld.d - parentWorld.b * parentWorld.c < 0;
-  b.rotation = originalB + (positive ? 25 : -25) * (reflected ? -1 : 1);
-  updateWorldBranch(doc, pose, first, true);
-  const tip = (): [number, number] => transformPoint(pose.world[second], doc.bones[second].length, 0);
-  for (let iteration = 0; iteration < 50; iteration++) {
-    const [x, y] = tip(), ex = tx - x, ey = ty - y;
-    if (Math.hypot(ex, ey) < 1e-4) break;
-    const step = 0.05;
-    a.rotation += step; updateWorldBranch(doc, pose, first, true);
-    const [ax, ay] = tip(); a.rotation -= step;
-    b.rotation += step; updateWorldBranch(doc, pose, first, true);
-    const [bx, by] = tip(); b.rotation -= step; updateWorldBranch(doc, pose, first, true);
-    const jax = (ax - x) / step, jay = (ay - y) / step;
-    const jbx = (bx - x) / step, jby = (by - y) / step;
-    const aa = jax * jax + jay * jay + 1e-4, bb = jbx * jbx + jby * jby + 1e-4;
-    const ab = jax * jbx + jay * jby, det = aa * bb - ab * ab;
-    if (det < 1e-12) break;
-    const ea = jax * ex + jay * ey, eb = jbx * ex + jby * ey;
-    const da = Math.max(-25, Math.min(25, (bb * ea - ab * eb) / det));
-    const db = Math.max(-25, Math.min(25, (aa * eb - ab * ea) / det));
-    const beforeA = a.rotation, beforeB = b.rotation;
-    let accepted = false;
-    const gradientLength = Math.hypot(ea, eb);
-    const directions: [number, number][] = [[da, db],
-      gradientLength > EPS ? [ea / gradientLength * 15, eb / gradientLength * 15] : [0, 0],
-      [15, 0], [-15, 0], [0, 15], [0, -15]];
-    for (const [stepA, stepB] of directions) {
-      for (let fraction = 1; fraction >= 1 / 64; fraction /= 2) {
-        a.rotation = beforeA + stepA * fraction; b.rotation = beforeB + stepB * fraction;
-        updateWorldBranch(doc, pose, first, true);
-        const [nx, ny] = tip();
-        if (Math.hypot(tx - nx, ty - ny) < Math.hypot(ex, ey) - 1e-8) { accepted = true; break; }
-      }
-      if (accepted) break;
-    }
-    if (!accepted) { a.rotation = beforeA; b.rotation = beforeB; break; }
-  }
-  const solvedA = a.rotation, solvedB = b.rotation;
-  a.rotation = originalA + wrapDeg(solvedA - originalA) * mix;
-  b.rotation = originalB + wrapDeg(solvedB - originalB) * mix;
-  updateWorldBranch(doc, pose, first, true);
-}
-
+/**
+ * Closed-form Spine 3.8 two-bone IK solver supporting uniform/nonuniform scales, reflected axes,
+ * child Y offsets, stretch, softness, and sheared parent/child transforms.
+ */
 function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, targetIndex: number,
-  mix: number, positive: boolean, state: IkPoseValues): void {
-  const parent = pose.world[first], child = pose.world[second], target = pose.world[targetIndex];
-  const childLocal = pose.locals[second];
-  if (!uniform(parent) || !uniform(child) || Math.abs(childLocal.y) > EPS || childLocal.x <= EPS
-    || doc.bones[second].length <= EPS || state.stretch) {
-    applyTwoGeneral(doc, pose, first, second, targetIndex, mix, positive, state);
+  mix: number, positive: boolean, ik: IkInfo, state: IkPoseValues): void {
+  const pLocal = pose.locals[first], cLocal = pose.locals[second];
+  const pWorld = pose.world[first], target = pose.world[targetIndex];
+  const bendDir = positive ? 1 : -1;
+
+  const px = pLocal.x, py = pLocal.y;
+  let psx = pLocal.scaleX, sx = psx, psy = pLocal.scaleY, csx = cLocal.scaleX;
+  let os1 = 0, os2 = 0, s2 = 1;
+  if (psx < 0) { psx = -psx; os1 = 180; s2 = -1; }
+  if (psy < 0) { psy = -psy; s2 = -s2; }
+  if (csx < 0) { csx = -csx; os2 = 180; }
+
+  const uniformScale = Math.abs(psx - psy) <= 1e-4;
+  const cx = cLocal.x;
+  const cy = uniformScale ? cLocal.y : 0;
+  const cwx = pWorld.a * cx + pWorld.b * cy + pWorld.worldX;
+  const cwy = pWorld.c * cx + pWorld.d * cy + pWorld.worldY;
+
+  const grandIndex = doc.bones[first].parentId ? doc.bones.findIndex(b => b.id === doc.bones[first].parentId) : -1;
+  const pp = grandIndex >= 0 ? pose.world[grandIndex] : IDENTITY_WORLD;
+  const det = pp.a * pp.d - pp.b * pp.c;
+  if (Math.abs(det) < 1e-10) return;
+  const invDet = 1 / det;
+
+  const rx = cwx - pp.worldX, ry = cwy - pp.worldY;
+  const dx = (rx * pp.d - ry * pp.b) * invDet - px;
+  const dy = (ry * pp.a - rx * pp.c) * invDet - py;
+  const l1 = Math.hypot(dx, dy);
+  let l2 = doc.bones[second].length * csx;
+  if (l1 < 1e-4) {
+    applyOne(doc, pose, first, targetIndex, mix, ik, { ...state, compress: false });
+    cLocal.y = cy;
+    cLocal.rotation = 0;
+    updateWorldBranch(doc, pose, second, true);
     return;
   }
-  const px = parent.worldX, py = parent.worldY;
-  const l1 = Math.hypot(child.worldX - px, child.worldY - py);
-  const [tipX, tipY] = transformPoint(child, doc.bones[second].length, 0);
-  const l2 = Math.hypot(tipX - child.worldX, tipY - child.worldY);
-  let dx = target.worldX - px, dy = target.worldY - py;
-  let d = Math.hypot(dx, dy);
-  if (l1 < EPS || l2 < EPS || d < EPS) return;
-  const maxReach = l1 + l2;
-  const scaledSoftness = state.softness * Math.abs(pose.locals[first].scaleX)
-    * (Math.abs(pose.locals[second].scaleX) + 1) / 2;
-  if (scaledSoftness > 0 && d > maxReach - scaledSoftness) {
-    const eased = softenedDistance(d, maxReach, scaledSoftness);
-    dx *= eased / d; dy *= eased / d; d = eased;
+
+  const wx = target.worldX - pp.worldX, wy = target.worldY - pp.worldY;
+  let tx = (wx * pp.d - wy * pp.b) * invDet - px;
+  let ty = (wy * pp.a - wx * pp.c) * invDet - py;
+  let dd = tx * tx + ty * ty;
+
+  if (state.softness > 0) {
+    const softness = state.softness * psx * (csx + 1) / 2;
+    const td = Math.sqrt(dd);
+    const sd = td - l1 - l2 * psx + softness;
+    if (sd > 0 && td > EPS) {
+      const u = Math.min(1, sd / (softness * 2)) - 1;
+      const factor = (sd - softness * (1 - u * u)) / td;
+      tx -= factor * tx;
+      ty -= factor * ty;
+      dd = tx * tx + ty * ty;
+    }
   }
-  const reach = Math.min(l1 + l2, Math.max(Math.abs(l1 - l2), d));
-  const shoulder = Math.acos(Math.max(-1, Math.min(1, (reach * reach + l1 * l1 - l2 * l2) / (2 * reach * l1))));
-  const elbow = Math.acos(Math.max(-1, Math.min(1, (reach * reach - l1 * l1 - l2 * l2) / (2 * l1 * l2))));
-  const sign = positive ? 1 : -1;
-  const desiredParent = Math.atan2(dy, dx) * DEG - sign * shoulder * DEG;
-  const parentDelta = wrapDeg(desiredParent - angle(parent));
-  const original = pose.locals[first].rotation;
-  pose.locals[first].rotation += parentDelta;
-  updateWorldBranch(doc, pose, first, true);
-  const desiredChild = desiredParent + sign * elbow * DEG;
-  const childDelta = wrapDeg(desiredChild - angle(pose.world[second]));
-  pose.locals[first].rotation = original + parentDelta * mix;
-  pose.locals[second].rotation += childDelta * mix;
+
+  let a1 = 0, a2 = 0;
+  let solved = false;
+  if (uniformScale) {
+    l2 *= psx;
+    let cos = l1 * l2 > EPS ? (dd - l1 * l1 - l2 * l2) / (2 * l1 * l2) : 1;
+    if (cos < -1) cos = -1;
+    else if (cos > 1) {
+      cos = 1;
+      if (state.stretch && l1 + l2 > EPS) sx *= (Math.sqrt(dd) / (l1 + l2) - 1) * mix + 1;
+    }
+    a2 = Math.acos(cos) * bendDir;
+    const a = l1 + l2 * cos;
+    const b = l2 * Math.sin(a2);
+    a1 = Math.atan2(ty * a - tx * b, tx * a + ty * b);
+    solved = true;
+  } else {
+    const a = psx * l2, b = psy * l2;
+    const aa = a * a, bb = b * b, ta = Math.atan2(ty, tx);
+    const c = bb * l1 * l1 + aa * dd - aa * bb;
+    const c1 = -2 * bb * l1, c2 = bb - aa;
+    const disc = c1 * c1 - 4 * c2 * c;
+    if (disc >= 0) {
+      let q = Math.sqrt(disc);
+      if (c1 < 0) q = -q;
+      q = -(c1 + q) / 2;
+      const r0 = q / c2, r1 = c / q;
+      const r = Math.abs(r0) < Math.abs(r1) ? r0 : r1;
+      if (r * r <= dd) {
+        const y = Math.sqrt(dd - r * r) * bendDir;
+        a1 = ta - Math.atan2(y, r);
+        a2 = Math.atan2(y / psy, (r - l1) / psx);
+        solved = true;
+      }
+    }
+    if (!solved) {
+      let minAngle = Math.PI, minX = l1 - a, minDist = minX * minX, minY = 0;
+      let maxAngle = 0, maxX = l1 + a, maxDist = maxX * maxX, maxY = 0;
+      const crit = -a * l1 / (aa - bb);
+      if (crit >= -1 && crit <= 1) {
+        const angleCrit = Math.acos(crit);
+        const ex = a * Math.cos(angleCrit) + l1;
+        const ey = b * Math.sin(angleCrit);
+        const dist = ex * ex + ey * ey;
+        if (dist < minDist) { minAngle = angleCrit; minDist = dist; minX = ex; minY = ey; }
+        if (dist > maxDist) { maxAngle = angleCrit; maxDist = dist; maxX = ex; maxY = ey; }
+      }
+      if (dd <= (minDist + maxDist) / 2) {
+        a1 = ta - Math.atan2(minY * bendDir, minX);
+        a2 = minAngle * bendDir;
+      } else {
+        a1 = ta - Math.atan2(maxY * bendDir, maxX);
+        a2 = maxAngle * bendDir;
+      }
+    }
+  }
+
+  const os = Math.atan2(cy, cx) * s2;
+  const a1Delta = wrapDeg((a1 - os) * DEG + os1 - pLocal.rotation);
+  pLocal.rotation += a1Delta * mix;
+  pLocal.scaleX = sx;
+  pLocal.shearX = 0;
+  pLocal.shearY = 0;
+
+  const a2Delta = wrapDeg(((a2 + os) * DEG - cLocal.shearX) * s2 + os2 - cLocal.rotation);
+  cLocal.y = cy;
+  cLocal.rotation += a2Delta * mix;
   updateWorldBranch(doc, pose, first, true);
 }
 
 /** Apply supported one/two bone IK after FK, in exported constraint order. */
 export function applyIkConstraint(doc: SkeletonDoc, pose: Pose, anim: Animation | null, time: number,
-  ik: IkInfo, skin: Skin | null = null): void {
+  ik: IkInfo, skin: Skin | null = null, stateOverride?: IkPoseValues): void {
     if (!ik.supported) return;
     if (!skinAllowsConstraint(skin, 'ik', ik.name, ik.skinRequired)) return;
-    const state = ikStateAt(ik, anim, time);
+    const state = stateOverride ?? ikStateAt(ik, anim, time);
     const { mix, bendPositive } = state;
     if (!Number.isFinite(mix) || mix === 0) return;
     const [a, b] = ik.boneIds.map(id => doc.bones.findIndex(bone => bone.id === id));
     const target = doc.bones.findIndex(bone => bone.id === ik.targetId);
     if (a < 0 || target < 0 || !pose.activeBones[target]) return;
     if (b === undefined) applyOne(doc, pose, a, target, mix, ik, state);
-    else applyTwo(doc, pose, a, b, target, mix, bendPositive, state);
+    else applyTwo(doc, pose, a, b, target, mix, bendPositive, ik, state);
 }
 
 export function applyIk(doc: SkeletonDoc, pose: Pose, anim: Animation | null, time: number): void {

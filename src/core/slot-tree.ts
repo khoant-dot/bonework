@@ -1,5 +1,7 @@
 import type { Id } from './ids';
+import { ownSlotEntries } from './lookup';
 import type { Attachment, SkeletonDoc, Skin, Slot } from './model';
+import { skinAttachmentSource } from './skin-preview';
 
 export type AttachmentKind = 'region' | 'mesh' | 'linkedmesh' | 'clipping' | 'boundingbox' | 'path' | 'point' | 'other';
 
@@ -16,9 +18,9 @@ export const ATTACHMENT_LABEL: Record<AttachmentKind, string> = {
 export interface AttachmentNode {
   key: string;
   kind: AttachmentKind;
-  /** The skin that supplies this attachment for the viewed skin: the viewed skin when it overrides the key, else default. */
+  /** Document skin supplying this placeholder in the preview. */
   skinId: Id;
-  /** The viewed skin (not the default) defines this key itself. */
+  /** A variant skin supplies this placeholder. */
   ownedBySkin: boolean;
   /** This is the slot's setup attachment, i.e. the one drawn in the setup pose. */
   visible: boolean;
@@ -31,14 +33,15 @@ export interface SlotNode { slot: Slot; attachments: AttachmentNode[] }
  */
 export function slotNodes(doc: SkeletonDoc, skin: Skin | null, boneId: Id): SlotNode[] {
   const defaultSkin = doc.skins[0];
+  const layers = skin && skin !== defaultSkin ? [defaultSkin, skin] : [defaultSkin];
   return doc.slots.filter(slot => slot.boneId === boneId).map(slot => {
     const found = new Map<string, AttachmentNode>();
-    for (const source of [defaultSkin, skin]) {
+    for (const source of layers) {
       if (!source) continue;
-      for (const entry of source.entries) {
-        if (entry.slotId !== slot.id) continue;
-        found.set(entry.key, { key: entry.key, kind: attachmentKind(entry.attachment), skinId: source.id,
-          ownedBySkin: source.id !== defaultSkin?.id, visible: slot.attachmentName === entry.key });
+      for (const entry of ownSlotEntries(source, slot.id)) {
+        const owner = skinAttachmentSource(doc, source, slot.id, entry.key)!;
+        found.set(entry.key, { key: entry.key, kind: attachmentKind(entry.attachment), skinId: owner.id,
+          ownedBySkin: owner.id !== defaultSkin?.id, visible: slot.attachmentName === entry.key });
       }
     }
     return { slot, attachments: [...found.values()] };

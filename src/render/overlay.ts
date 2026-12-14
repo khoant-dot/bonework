@@ -6,8 +6,9 @@ import type { SkeletonDoc } from '../core/model';
 import { transformPoint, type BoneWorld, type Pose } from '../core/pose';
 import { screenToWorld, worldToScreen, type Camera, type Viewport } from './camera';
 import { heatColor } from './weight-colors';
+import { boneDisplayColor } from './bone-colors';
 
-export const BONE_HALF_WIDTH_PX = 5;
+export const BONE_HALF_WIDTH_PX = 8;
 
 type Point = [number, number];
 
@@ -57,11 +58,19 @@ export function gridLines(c: Camera, v: Viewport, targetSpacingPx = 50): { x: nu
   return { x, y, step };
 }
 
+export interface GhostBoneLayer {
+  pose: Pose;
+  color: string;
+  alpha: number;
+}
+
 export interface OverlayOptions {
   showBones: boolean;
   showGrid: boolean;
   selectedBone: number | null;
   selectedBones?: readonly number[];
+  ghosts?: readonly GhostBoneLayer[];
+  ghostBoneIds?: ReadonlySet<string>;
 }
 
 /** Paints the overlay. `ctx` is expected to be scaled so that one unit is one CSS pixel. */
@@ -82,10 +91,51 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
     ctx.moveTo(0, Math.round(oy) + 0.5); ctx.lineTo(v.width, Math.round(oy) + 0.5);
     ctx.stroke();
   }
+  if (o.ghosts?.length) {
+    ctx.save();
+    for (const ghost of o.ghosts) {
+      ctx.globalAlpha = Math.max(0.08, Math.min(0.85, ghost.alpha));
+      ctx.strokeStyle = ghost.color;
+      ctx.fillStyle = ghost.color;
+      ctx.lineWidth = 1.25;
+      doc.bones.forEach((bone, i) => {
+        if (o.ghostBoneIds && !o.ghostBoneIds.has(bone.id)) return;
+        const w = ghost.pose.world[i];
+        if (!w || !ghost.pose.activeBones[i]) return;
+        const outline = boneOutline(w, bone.length, c, v);
+        if (outline) {
+          const [origin, , tip] = outline;
+          const dx = tip[0] - origin[0], dy = tip[1] - origin[1];
+          const length = Math.hypot(dx, dy);
+          const nx = -dy / length, ny = dx / length;
+          const base = Math.min(10, length * 0.25), half = Math.min(7, length * 0.18);
+          ctx.beginPath();
+          ctx.moveTo(origin[0] + dx / length * base + nx * half, origin[1] + dy / length * base + ny * half);
+          ctx.lineTo(tip[0], tip[1]);
+          ctx.lineTo(origin[0] + dx / length * base - nx * half, origin[1] + dy / length * base - ny * half);
+          ctx.closePath();
+          ctx.save();
+          ctx.globalAlpha *= 0.35;
+          ctx.fill();
+          ctx.restore();
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+        const [jx, jy] = worldToScreen(c, v, w.worldX, w.worldY);
+        ctx.beginPath();
+        ctx.arc(jx, jy, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
   if (!o.showBones) return;
   doc.bones.forEach((bone, i) => {
     const w = pose.world[i];
     if (!w || !pose.activeBones[i]) return;
+    const tint = boneDisplayColor(bone,i);
     const selected = o.selectedBone === i || !!o.selectedBones?.includes(i);
     const outline = boneOutline(w, bone.length, c, v);
     if (outline) {
@@ -93,25 +143,25 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
       const dx = tip[0] - origin[0], dy = tip[1] - origin[1];
       const length = Math.hypot(dx, dy);
       const nx = -dy / length, ny = dx / length;
-      const base = Math.min(10, length * 0.25), half = Math.min(5, length * 0.15);
+      const base = Math.min(10, length * 0.25), half = Math.min(8, length * 0.2);
       ctx.beginPath();
       ctx.moveTo(origin[0] + dx / length * base + nx * half, origin[1] + dy / length * base + ny * half);
       ctx.lineTo(tip[0] - dx / length * Math.min(7, length * 0.1), tip[1] - dy / length * Math.min(7, length * 0.1));
       ctx.lineTo(origin[0] + dx / length * base - nx * half, origin[1] + dy / length * base - ny * half);
       ctx.closePath();
-      ctx.fillStyle = selected ? 'rgba(79,195,247,0.24)' : 'rgba(224,224,224,0.12)';
+      ctx.fillStyle = selected ? '#ffffff55' : `${tint}55`;
       ctx.fill();
-      ctx.strokeStyle = selected ? '#4fc3f7' : '#e0e0e0';
+      ctx.strokeStyle = selected ? '#ffffff' : tint;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.beginPath(); ctx.arc(tip[0], tip[1], 5.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tip[0], tip[1], 6.5, 0, Math.PI * 2); ctx.stroke();
     }
     const [jx, jy] = worldToScreen(c, v, w.worldX, w.worldY);
     ctx.beginPath();
-    ctx.arc(jx, jy, selected ? 8 : 7, 0, Math.PI * 2);
-    ctx.strokeStyle = selected ? '#4fc3f7' : '#e0e0e0'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.arc(jx, jy, selected ? 10 : 8, 0, Math.PI * 2);
+    ctx.strokeStyle = selected ? '#ffffff' : tint; ctx.lineWidth = 2; ctx.stroke();
     ctx.beginPath(); ctx.arc(jx, jy, 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = selected ? '#4fc3f7' : '#e0e0e0';
+    ctx.fillStyle = selected ? '#ffffff' : tint;
     ctx.fill();
   });
 }

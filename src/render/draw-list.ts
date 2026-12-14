@@ -2,7 +2,8 @@
  * Turns a posed skeleton into GPU-ready batches: interleaved vertices (x, y, u, v, premultiplied tint)
  * and triangle indices, grouped by texture and blend mode in draw order.
  */
-import { deformAt } from '../core/deform';
+import type { RGBA } from '../core/color';
+import { poseDeformAt } from '../core/deform';
 import { resolveRenderableAttachment } from '../core/linked-mesh';
 import { findAttachment } from '../core/lookup';
 import { polygonWorldVertices } from '../core/polygon-attachment';
@@ -23,11 +24,24 @@ export interface DrawCommand {
   blend: BlendMode;
   vertices: Float32Array;
   indices: Uint16Array;
+  /** Optional Spine 3.8 dark-tint RGB in 0..1; omitted when zero or single-color. */
+  dark?: readonly [number, number, number];
 }
 
-interface Batch { texture: string | null; blend: BlendMode; vertices: number[]; indices: number[] }
+interface Batch { texture: string | null; blend: BlendMode; dark?: readonly [number, number, number]; vertices: number[]; indices: number[] }
 
-export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTexture: (image: string) => boolean): DrawCommand[] {
+function sameDark(a: readonly [number, number, number] | undefined, b: readonly [number, number, number] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+export interface DrawListOptions {
+  tint?: RGBA;
+  onlySlotIds?: ReadonlySet<string>;
+}
+
+export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTexture: (image: string) => boolean, onlySlotId?: string, options?: DrawListOptions): DrawCommand[] {
   const batches: Batch[] = [];
   let current: Batch | null = null;
   let clipping: { triangles: NonNullable<ReturnType<typeof triangulateClipPolygon>>; end: string | null } | null = null;
@@ -50,11 +64,14 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
       }
       continue;
     }
+    // Keep processing clipping boundaries even when drawing only the selection.
+    if (onlySlotId !== undefined && slot.id !== onlySlotId) continue;
+    if (options?.onlySlotIds && !options.onlySlotIds.has(slot.id)) continue;
     const resolved = resolveRenderableAttachment(doc, skin, slot.id, state.attachmentKey);
     if (!resolved) continue;
     const att = resolved.attachment;
     const deform = att.type === 'mesh' && pose.deformContext
-      ? deformAt(pose.deformContext.animation, resolved.deformSkin, slot.name, resolved.deformKey, att, pose.deformContext.time)
+      ? poseDeformAt(pose.deformContext, resolved.deformSkin, slot.name, resolved.deformKey, att)
       : undefined;
     const world = att.type === 'mesh' ? (() => {
       const bi = doc.bones.findIndex(b => b.id === slot.boneId);
@@ -66,7 +83,13 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
     const triangles = att.type === 'region' ? REGION_TRIANGLES : att.triangles;
     const image = resolved.image;
     const texture = hasTexture(image) ? image : null;
-    const tint = texture === null ? PLACEHOLDER_TINT : premultipliedTint(state.color, att.color);
+    const tint = texture === null ? PLACEHOLDER_TINT : premultipliedTint(state.color, att.color, options?.tint);
+    const blend: BlendMode = options?.tint ? 'normal' : slot.blend;
+    const dark: readonly [number, number, number] | undefined =
+      texture !== null && !options?.tint && state.darkColor
+      && (state.darkColor.r > 0 || state.darkColor.g > 0 || state.darkColor.b > 0)
+        ? [state.darkColor.r, state.darkColor.g, state.darkColor.b]
+        : undefined;
     const count = world.length / 2;
 
     if (clipping) {
@@ -76,9 +99,9 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
         for (const triangle of clipping.triangles) {
           const clipped = clipTriangle(subject, triangle);
           if (clipped.length < 3) continue;
-          if (!current || current.texture !== texture || current.blend !== slot.blend
+          if (!current || current.texture !== texture || current.blend !== blend || !sameDark(current.dark, dark)
             || current.vertices.length / FLOATS_PER_VERTEX + clipped.length > MAX_VERTICES) {
-            current = { texture, blend: slot.blend, vertices: [], indices: [] }; batches.push(current);
+            current = { texture, blend, dark, vertices: [], indices: [] }; batches.push(current);
           }
           const base = current.vertices.length / FLOATS_PER_VERTEX;
           for (const v of clipped) current.vertices.push(v.x, v.y, v.u, v.v, ...tint);
@@ -88,9 +111,9 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
       continue;
     }
 
-    if (!current || current.texture !== texture || current.blend !== slot.blend
+    if (!current || current.texture !== texture || current.blend !== blend || !sameDark(current.dark, dark)
       || current.vertices.length / FLOATS_PER_VERTEX + count > MAX_VERTICES) {
-      current = { texture, blend: slot.blend, vertices: [], indices: [] };
+      current = { texture, blend, dark, vertices: [], indices: [] };
       batches.push(current);
     }
     const base = current.vertices.length / FLOATS_PER_VERTEX;
@@ -107,12 +130,20 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
   return batches.map(b => ({
     texture: b.texture,
     blend: b.blend,
+    ...(b.dark ? { dark: b.dark } : {}),
     vertices: new Float32Array(b.vertices),
     indices: new Uint16Array(b.indices),
   }));
 }
 
-function premultipliedTint(slot: { r: number; g: number; b: number; a: number }, att: { r: number; g: number; b: number; a: number }): [number, number, number, number] {
-  const a = slot.a * att.a;
-  return [slot.r * att.r * a, slot.g * att.g * a, slot.b * att.b * a, a];
+function premultipliedTint(
+  slot: { r: number; g: number; b: number; a: number },
+  att: { r: number; g: number; b: number; a: number },
+  extra?: RGBA,
+): [number, number, number, number] {
+  const a = slot.a * att.a * (extra ? extra.a : 1);
+  const r = slot.r * att.r * (extra ? extra.r : 1);
+  const g = slot.g * att.g * (extra ? extra.g : 1);
+  const b = slot.b * att.b * (extra ? extra.b : 1);
+  return [r * a, g * a, b * a, a];
 }

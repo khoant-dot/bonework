@@ -27,7 +27,7 @@ test('exports transparent PNG frames with a stable crop and refuses to overwrite
     await page.getByRole('button', { name: 'Choose location and export' }).click();
     const first = join(dir, 'render_0000.png'), last = join(dir, 'render_0015.png');
     await expect.poll(() => existsSync(first) && existsSync(last), { timeout: 30000 }).toBe(true);
-    await expect(page.getByRole('status')).toContainText('Exported 16 PNG frames');
+    await expect(page.locator('.notice')).toContainText('Exported 16 PNG frames');
     const initial = readFileSync(first), a = decodePng(initial), b = decodePng(readFileSync(last));
     expect([a.width, a.height, b.width, b.height]).toEqual([64, 64, 64, 64]);
     expect(getPixel(a, 0, 0)[3]).toBe(0);

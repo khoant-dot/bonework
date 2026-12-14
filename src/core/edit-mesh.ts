@@ -1,5 +1,7 @@
 import type { Id } from './ids';
 import { deformKeys } from './deform';
+import { record } from './constraint-values';
+import { resolveRenderableAttachment } from './linked-mesh';
 import { type MeshAttachment, type RegionAttachment, type SkeletonDoc } from './model';
 import { REGION_TRIANGLES, REGION_UVS, regionWorldVertices, meshWorldVertices } from './vertices';
 import { poseAt } from './animation';
@@ -42,7 +44,7 @@ export function convertRegionToMesh(doc: SkeletonDoc, skinId: Id, slotId: Id, ke
 const cross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
   (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
 
-function triangulate(xy: readonly number[]): number[] {
+export function triangulate(xy: readonly number[]): number[] {
   const n = xy.length / 2;
   if (n < 3) throw new Error('A mesh needs at least three vertices.');
   const point = (i: number): [number, number] => [xy[i * 2], xy[i * 2 + 1]];
@@ -98,6 +100,22 @@ export function guardDeformTopology(doc: SkeletonDoc, skinId: Id, slotId: Id, ke
   if (!skin || !slot) return;
   if (doc.animations.some(anim => deformKeys(anim, skin.name, slot.name, key).length > 0)) {
     throw new Error('Remove this mesh\'s deform keys before adding or deleting vertices or changing its weights.');
+  }
+  const own = (value: unknown, name: string): unknown => record(value) && Object.hasOwn(value, name) ? value[name] : undefined;
+  if (doc.animations.some(anim => {
+    const keys = own(own(own(anim.preserved.ffd, skin.name), slot.name), key);
+    return Array.isArray(keys) && keys.length > 0;
+  })) throw new Error('Legacy FFD keys must be converted or removed before changing mesh topology or bindings.');
+  const source = skin.entries.find(e => e.slotId === slotId && e.key === key)?.attachment;
+  if (source?.type !== 'mesh') return;
+  for (const linkedSkin of doc.skins) for (const entry of linkedSkin.entries) {
+    if (entry.slotId !== slotId || entry.attachment.type !== 'preserved' || entry.attachment.spineType !== 'linkedmesh') continue;
+    const resolved = resolveRenderableAttachment(doc, linkedSkin, slotId, entry.key);
+    if (resolved?.attachment.type !== 'mesh' || resolved.attachment.vertices !== source.vertices) continue;
+    if (doc.animations.some(anim => ['deform', 'ffd'].some(section => {
+      const keys = own(own(own(anim.preserved[section], linkedSkin.name), slot.name), entry.key);
+      return Array.isArray(keys) && keys.length > 0;
+    }))) throw new Error(`Linked mesh '${entry.key}' has deform or FFD keys. Remove them before changing its source topology or bindings.`);
   }
 }
 
@@ -181,13 +199,24 @@ export function removeVertexInfluence(doc: SkeletonDoc, skinId: Id, slotId: Id, 
     if (item.boneIds.length === 1) throw new Error('A vertex needs at least one influence.');
     item.boneIds.splice(i, 1); item.xs.splice(i, 1); item.ys.splice(i, 1); item.weights.splice(i, 1);
     const sum = item.weights.reduce((a, b) => a + b, 0);
-    item.weights = item.weights.map(w => w / sum);
+    item.weights = item.weights.map(w => sum > 0 ? w / sum : 1 / item.weights.length);
     return item;
   });
 }
 
 const isSimple = (mesh: MeshAttachment) => !mesh.vertices.weighted
-  && mesh.hull === vertexCount(mesh) && mesh.triangles.length === 3 * (mesh.hull - 2);
+  && !mesh.edges?.length && mesh.hull === vertexCount(mesh) && mesh.triangles.length === 3 * (mesh.hull - 2);
+
+function checkMovedTriangles(before: readonly number[], after: readonly number[], triangles: readonly number[], vertex: number): void {
+  for (let t = 0; t < triangles.length; t += 3) {
+    const ids = triangles.slice(t, t + 3); if (!ids.includes(vertex)) continue;
+    const area = (xy: readonly number[]) => { const [a, b, c] = ids.map(i => i * 2); return cross(xy[a], xy[a + 1], xy[b], xy[b + 1], xy[c], xy[c + 1]); };
+    const a = area(before), b = area(after);
+    if (!Number.isFinite(b) || Math.abs(b) <= Math.max(1e-14, Math.abs(a) * 1e-10) || Math.sign(a) !== Math.sign(b)) {
+      throw new Error('This move would fold or collapse a mesh triangle. Keep the vertex inside its surrounding edges.');
+    }
+  }
+}
 
 /** Move a vertex to (x, y) in the slot bone's setup space. A weighted vertex keeps its weights. */
 export function moveMeshVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string, vertex: number, x: number, y: number): SkeletonDoc {
@@ -197,9 +226,13 @@ export function moveMeshVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: st
     if (!mesh.vertices.weighted) {
       const xy = mesh.vertices.xy.slice();
       xy[vertex * 2] = x; xy[vertex * 2 + 1] = y;
+      if (!isSimple(mesh)) checkMovedTriangles(mesh.vertices.xy, xy, mesh.triangles, vertex);
       return { ...mesh, vertices: { weighted: false, xy }, triangles: isSimple(mesh) ? triangulate(xy) : mesh.triangles };
     }
     const { pose, slotBone } = setupOf(doc, slotId);
+    const before = setupPositions(doc, pose, slotBone, mesh).local, after = before.slice();
+    after[vertex * 2] = x; after[vertex * 2 + 1] = y;
+    checkMovedTriangles(before, after, mesh.triangles, vertex);
     const influences = mesh.vertices.influences.slice();
     influences[vertex] = influenceAt(doc, pose, ...transformPoint(slotBone, x, y), weightsOf(influences[vertex]));
     return { ...mesh, vertices: { weighted: true, influences } };
@@ -219,8 +252,12 @@ function assemble(doc: SkeletonDoc, mesh: MeshAttachment, parts: ReturnType<type
   weights: ReturnType<typeof weightsOf>[] | null, triangles: number[], hull: number): MeshAttachment {
   const { edges: _edges, ...rest } = mesh;
   const vertices: MeshAttachment['vertices'] = weights
-    ? { weighted: true, influences: weights.map((w, i) => influenceAt(doc, parts.pose,
-      ...transformPoint(parts.slotBone, local[i * 2], local[i * 2 + 1]), w)) }
+    ? { weighted: true, influences: weights.map((w, i) => {
+      const oldIndex = parts.weights?.indexOf(w) ?? -1;
+      if (mesh.vertices.weighted && oldIndex >= 0 && local[i * 2] === parts.local[oldIndex * 2]
+        && local[i * 2 + 1] === parts.local[oldIndex * 2 + 1]) return mesh.vertices.influences[oldIndex];
+      return influenceAt(doc, parts.pose, ...transformPoint(parts.slotBone, local[i * 2], local[i * 2 + 1]), w);
+    }) }
     : { weighted: false, xy: local };
   return { ...rest, vertices, uvs, triangles, hull };
 }
@@ -260,8 +297,14 @@ export function insertMeshVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: 
     const midpoint = (list: readonly number[]) => [(list[after * 2] + list[next * 2]) / 2, (list[after * 2 + 1] + list[next * 2 + 1]) / 2];
     const weights = parts.weights && insert(parts.weights,
       [blendWeights([{ weights: parts.weights[after], amount: 0.5 }, { weights: parts.weights[next], amount: 0.5 }])]);
-    return assemble(doc, mesh, parts, insert(parts.local, midpoint(parts.local)), insert(mesh.uvs, midpoint(mesh.uvs)),
-      weights, triangles, mesh.hull + 1);
+    const edges:number[]=[];
+    for(let i=0;i<(mesh.edges?.length??0);i+=2) {
+      const c=mesh.edges![i]/2,d=mesh.edges![i+1]/2;
+      if((c===after&&d===next)||(c===next&&d===after)) edges.push(shift(c)*2,at*2,at*2,shift(d)*2);
+      else edges.push(shift(c)*2,shift(d)*2);
+    }
+    return {...assemble(doc, mesh, parts, insert(parts.local, midpoint(parts.local)), insert(mesh.uvs, midpoint(mesh.uvs)),
+      weights, triangles, mesh.hull + 1), ...(mesh.edges ? {edges} : {})};
   });
 }
 
@@ -281,13 +324,30 @@ export function addMeshVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: str
       const u = cross(x, y, p[j * 2], p[j * 2 + 1], p[k * 2], p[k * 2 + 1]) / area;
       const v = cross(p[i * 2], p[i * 2 + 1], x, y, p[k * 2], p[k * 2 + 1]) / area, w = 1 - u - v;
       if (u < -1e-9 || v < -1e-9 || w < -1e-9) continue;
-      if (Math.min(u, v, w) < 1e-4) throw new Error('That point is on a mesh edge. Click inside a triangle.');
       const blend = (list: readonly number[]) => [0, 1].map(c => list[i * 2 + c] * u + list[j * 2 + c] * v + list[k * 2 + c] * w);
+      if (Math.max(u,v,w)>1-1e-8) return mesh;
+      if (Math.min(u, v, w) < 1e-8) {
+        const [a,b]=u<1e-8?[j,k]:v<1e-8?[k,i]:[i,j];
+        const hullEdge=a<mesh.hull&&b<mesh.hull&&((a+1)%mesh.hull===b||(b+1)%mesh.hull===a);
+        const at=hullEdge?(Math.abs(a-b)===1?Math.max(a,b):mesh.hull):n;
+        const shift=(v:number)=>v>=at?v+1:v, triangles:number[]=[];
+        for(let q=0;q<mesh.triangles.length;q+=3) {
+          const tri=mesh.triangles.slice(q,q+3);
+          if(tri.includes(a)&&tri.includes(b)) triangles.push(...tri.map(v=>v===a?at:shift(v)),...tri.map(v=>v===b?at:shift(v)));
+          else triangles.push(...tri.map(shift));
+        }
+        const insert=<T>(list:T[], values:T[])=>[...list.slice(0,at*values.length),...values,...list.slice(at*values.length)];
+        const weights=parts.weights&&insert(parts.weights,[blendWeights([{weights:parts.weights[i],amount:u},{weights:parts.weights[j],amount:v},{weights:parts.weights[k],amount:w}])]);
+        const edges:number[]=[];
+        for(let q=0;q<(mesh.edges?.length??0);q+=2) {const c=mesh.edges![q]/2,d=mesh.edges![q+1]/2;
+          if((c===a&&d===b)||(c===b&&d===a)) edges.push(shift(c)*2,at*2,at*2,shift(d)*2);else edges.push(shift(c)*2,shift(d)*2);}
+        return {...assemble(doc,mesh,parts,insert(p,[x,y]),insert(mesh.uvs,blend(mesh.uvs)),weights,triangles,mesh.hull+(hullEdge?1:0)),edges};
+      }
       const triangles = mesh.triangles.slice();
       triangles.splice(t, 3, i, j, n, j, k, n, k, i, n);
       const weights = parts.weights && [...parts.weights, blendWeights([{ weights: parts.weights[i], amount: u },
         { weights: parts.weights[j], amount: v }, { weights: parts.weights[k], amount: w }])];
-      return assemble(doc, mesh, parts, [...p, x, y], [...mesh.uvs, ...blend(mesh.uvs)], weights, triangles, mesh.hull);
+      return {...assemble(doc, mesh, parts, [...p, x, y], [...mesh.uvs, ...blend(mesh.uvs)], weights, triangles, mesh.hull), ...(mesh.edges ? {edges:mesh.edges.slice()} : {})};
     }
     throw new Error('Click inside the mesh to add a vertex.');
   });
@@ -338,7 +398,12 @@ export function deleteMeshVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: 
     }
     const drop = <T>(list: T[], size: number) => [...list.slice(0, vertex * size), ...list.slice((vertex + 1) * size)];
     if (!kept.length) throw new Error('A mesh needs at least one triangle.');
-    return assemble(doc, mesh, parts, drop(p, 2), drop(mesh.uvs, 2), parts.weights && drop(parts.weights, 1),
-      kept.map(i => i > vertex ? i - 1 : i), vertex < mesh.hull ? mesh.hull - 1 : mesh.hull);
+    const edges:number[]=[];
+    for(let i=0;i<(mesh.edges?.length??0);i+=2) {
+      const a=mesh.edges![i]/2,b=mesh.edges![i+1]/2;
+      if(a!==vertex&&b!==vertex) edges.push((a>vertex?a-1:a)*2,(b>vertex?b-1:b)*2);
+    }
+    return {...assemble(doc, mesh, parts, drop(p, 2), drop(mesh.uvs, 2), parts.weights && drop(parts.weights, 1),
+      kept.map(i => i > vertex ? i - 1 : i), vertex < mesh.hull ? mesh.hull - 1 : mesh.hull), ...(mesh.edges ? {edges} : {})};
   });
 }

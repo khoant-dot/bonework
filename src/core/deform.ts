@@ -1,8 +1,8 @@
 import { curvePercent } from './curve';
 import { parseCurveJson } from '../io/spine-json/curves';
 import type { Id } from './ids';
-import type { Animation, MeshAttachment, SkeletonDoc, Skin } from './model';
-import { deformAttachment } from './deform-attachment';
+import type { Animation, MeshAttachment, SkeletonDoc } from './model';
+import { deformTimelineMesh } from './deform-attachment';
 
 type Raw = Record<string, unknown>;
 const record = (value: unknown): value is Raw => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -47,6 +47,61 @@ export function deformAt(anim: Animation | null, skin: string, slot: string, att
   return a.map((value, i) => value + (b[i] - value) * p);
 }
 
+export interface DeformStackLayer {
+  animation: Animation;
+  time: number;
+  alpha: number;
+  blend: 'replace' | 'add';
+}
+
+export type DeformContext =
+  | { animation: Animation; time: number }
+  | { mode: 'crossfade' | 'layer'; from: Animation; fromTime: number; to: Animation; toTime: number; alpha: number }
+  | { mode: 'stack'; base: { animation: Animation; time: number }; layers: readonly DeformStackLayer[] };
+
+export function hasDeformKeyAt(anim: Animation | null, skin: string, slot: string, attachment: string, time: number): boolean {
+  return keys(anim, skin, slot, attachment).some(key => {
+    const at = keyTime(key);
+    return Number.isFinite(at) && at <= time;
+  });
+}
+
+/** Resolve mesh/polygon/path deform offsets for a single animation or a mixed pose context. */
+export function poseDeformAt(context: DeformContext | undefined, skin: string, slot: string, attachment: string,
+  mesh: MeshAttachment): number[] | undefined {
+  if (!context) return undefined;
+  if ('animation' in context) return deformAt(context.animation, skin, slot, attachment, mesh, context.time);
+  if (context.mode === 'stack') {
+    const out = deformAt(context.base.animation, skin, slot, attachment, mesh, context.base.time).slice();
+    for (const layer of context.layers) {
+      const alpha = Math.max(0, Math.min(1, layer.alpha));
+      if (alpha <= 0 || !hasDeformKeyAt(layer.animation, skin, slot, attachment, layer.time)) continue;
+      const overlay = deformAt(layer.animation, skin, slot, attachment, mesh, layer.time);
+      if (layer.blend === 'add') {
+        for (let i = 0; i < out.length; i++) out[i] += overlay[i] * alpha;
+      } else if (alpha >= 1) {
+        for (let i = 0; i < out.length; i++) out[i] = overlay[i];
+      } else {
+        for (let i = 0; i < out.length; i++) out[i] += (overlay[i] - out[i]) * alpha;
+      }
+    }
+    return out;
+  }
+  const alpha = Math.max(0, Math.min(1, context.alpha));
+  if (alpha <= 0) return deformAt(context.from, skin, slot, attachment, mesh, context.fromTime);
+  if (context.mode === 'crossfade') {
+    if (alpha >= 1) return deformAt(context.to, skin, slot, attachment, mesh, context.toTime);
+    const a = deformAt(context.from, skin, slot, attachment, mesh, context.fromTime);
+    const b = deformAt(context.to, skin, slot, attachment, mesh, context.toTime);
+    return a.map((value, i) => value + (b[i] - value) * alpha);
+  }
+  const base = deformAt(context.from, skin, slot, attachment, mesh, context.fromTime);
+  if (!hasDeformKeyAt(context.to, skin, slot, attachment, context.toTime)) return base;
+  const overlay = deformAt(context.to, skin, slot, attachment, mesh, context.toTime);
+  if (alpha >= 1) return overlay;
+  return base.map((value, i) => value + (overlay[i] - value) * alpha);
+}
+
 export function deformKeys(anim: Animation | null, skin: string, slot: string, attachment: string): readonly { time: number }[] {
   return keys(anim, skin, slot, attachment).filter(key => Number.isFinite(keyTime(key)))
     .map(key => ({ ...key, time: keyTime(key) }));
@@ -58,7 +113,7 @@ export function setDeformKey(doc: SkeletonDoc, animId: Id, skinId: Id, slotId: I
   const animIndex = doc.animations.findIndex(a => a.id === animId);
   const skin = doc.skins.find(s => s.id === skinId);
   const slot = doc.slots.find(s => s.id === slotId);
-  const mesh = deformAttachment(doc, skin?.entries.find(e => e.slotId === slotId && e.key === attachment)?.attachment);
+  const mesh = deformTimelineMesh(doc, skin, slotId, attachment);
   if (animIndex < 0 || !skin || !slot || !mesh) throw new Error('Deform attachment or animation no longer exists.');
   const oldFfd = own(own(own(own(doc.animations[animIndex].preserved, 'ffd'), skin.name), slot.name), attachment);
   if (Array.isArray(oldFfd) && oldFfd.length) throw new Error('Legacy FFD keys cannot yet be edited; preserve them or convert the source before editing.');
@@ -86,7 +141,7 @@ export function setUnweightedDeformVertexKey(doc: SkeletonDoc, animId: Id, skinI
   attachment: string, time: number, vertex: number, x: number, y: number): SkeletonDoc {
   const skin = doc.skins.find(s => s.id === skinId);
   const slot = doc.slots.find(s => s.id === slotId);
-  const mesh = deformAttachment(doc, skin?.entries.find(e => e.slotId === slotId && e.key === attachment)?.attachment);
+  const mesh = deformTimelineMesh(doc, skin, slotId, attachment);
   const anim = doc.animations.find(a => a.id === animId);
   if (!skin || !slot || !anim || !mesh || mesh.vertices.weighted) throw new Error('Choose an unweighted deform attachment.');
   if (!Number.isInteger(vertex) || vertex < 0 || vertex >= mesh.vertices.xy.length / 2 || !Number.isFinite(x) || !Number.isFinite(y)) {

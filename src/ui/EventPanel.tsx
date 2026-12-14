@@ -7,6 +7,9 @@ import { KeyChips, NumField } from './compact';
 
 interface Props {
   doc: SkeletonDoc; animation: Animation | null; time: number;
+  /** Supplying this selects one event from the project tree instead of the local chooser. */
+  selectedName?: string | null;
+  onSelectName?(name: string): void;
   onAdd(): void; onChange(name: string, patch: Partial<EventValues>): void; onRemove(name: string): void;
   onKey(name: string, patch?: Partial<EventValues>): void; onDeleteKey(name: string, time: number): void;
   onSeek(time: number): void;
@@ -14,10 +17,11 @@ interface Props {
 
 const EVENT_LABEL = { int: 'Int', float: 'Float', string: 'Text', audio: 'Audio', volume: 'Vol', balance: 'Bal' } as const;
 
-export function EventPanel({ doc, animation, time, onAdd, onChange, onRemove, onKey, onDeleteKey, onSeek }: Props) {
+export function EventPanel({ doc, animation, time, selectedName, onSelectName, onAdd, onChange, onRemove, onKey, onDeleteKey, onSeek }: Props) {
   const defs = eventDefinitions(doc);
   const [chosen, setChosen] = useState('');
-  const current = defs.find(d => d.name === chosen) ?? defs[0];
+  const controlled = selectedName !== undefined;
+  const current = controlled ? defs.find(d => d.name === selectedName) : defs.find(d => d.name === chosen) ?? defs[0];
   const list = eventKeys(animation).filter(key => key.name === current?.name);
   const frameTime = Math.round(time * doc.fps) / doc.fps;
   const atFrame = list.find(key => Math.abs(key.time - frameTime) < 1e-8);
@@ -28,12 +32,13 @@ export function EventPanel({ doc, animation, time, onAdd, onChange, onRemove, on
   };
   return <div className="bone-properties event-panel">
     <div className="section-heading"><h2 className="icon-heading"><EventIcon />Events<span className="count-badge">{defs.length}</span></h2>
-      <IconButton icon="plus" label="+ Event" title="New event" onClick={onAdd} /></div>
+      {!controlled && <IconButton icon="plus" label="+ Event" title="New event" onClick={onAdd} />}</div>
+    {controlled && !current && <p className="panel-help">Choose an event in the tree to edit its values.</p>}
     {current && <>
       <div className="create-row">
-        <select aria-label="Event name" title="Event" value={current.name} onChange={e => setChosen(e.target.value)}>
+        {controlled ? <strong className="list-name">{current.name}</strong> : <select aria-label="Event name" title="Event" value={current.name} onChange={e => { setChosen(e.target.value); onSelectName?.(e.target.value); }}>
           {defs.map(def => <option key={def.name} value={def.name}>{def.name}</option>)}
-        </select>
+        </select>}
         {animation
           ? <IconButton icon="key" label="Key event" title={`Key ${current.name} at this frame`} className={`key-btn${atFrame ? ' has-key' : ''}`}
             onClick={() => onKey(current.name)} />

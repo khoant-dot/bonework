@@ -14,7 +14,19 @@
 html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
 
 .app { height: 100%; display: flex; flex-direction: column; }
-.app-content { display: contents; }
+.app-content { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.app-content:has(> .right-dock) { grid-template-columns: minmax(0, 1fr) 310px; }
+.app-content:has(> .right-dock .inspector-popover) { grid-template-columns: minmax(0, 1fr) 580px; }
+.app-content > .toolbar { grid-column: 1 / -1; grid-row: 1; }
+.app-content > .workspace { grid-column: 1; grid-row: 2; min-width: 0; }
+.app-content > .right-dock { grid-column: 2; grid-row: 2 / 5; min-height: 0; }
+.app-content > .right-dock .inspector-popover { position: static; order: -1; flex: 0 0 270px; width: 270px; box-shadow: none; }
+.app-content > .bottom-dock { grid-column: 1; grid-row: 3; min-width: 0; }
+.app-content > .playback { grid-column: 1; grid-row: 4; min-width: 0; overflow-x: auto; }
+@media(max-width:1100px) {
+  .app-content:has(> .right-dock .inspector-popover) { grid-template-columns: minmax(0, 1fr) 480px; }
+  .app-content > .right-dock .inspector-popover { flex-basis: 200px; width: 200px; }
+}
 .document-loading { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: #191c21d9; font-size: 16px; cursor: progress; }
 .skeleton-picker { width: min(520px, calc(100vw - 48px)); box-sizing: border-box; padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
 .skeleton-picker::backdrop { background: #090c11bb; }
@@ -459,6 +471,10 @@ button:disabled { opacity: 0.5; }
 .toolbar .filename { font-size: 12px; }
 .tool-rail button .tree-icon { width: 18px; height: 18px; flex-basis: 18px; }
 .tool-rail button { display: grid; place-items: center; }
+.dark-color-row { gap: 6px; margin-top: 2px; }
+.dark-tint-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.dark-color-row input[type='color'] { width: 32px; height: 22px; padding: 1px; }
+
 .playback { gap: 4px; padding: 4px 10px; }
 .playback .icon-btn { width: 28px; height: 26px; }
 .playback .frame { min-width: 0; }

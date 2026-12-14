@@ -1,23 +1,36 @@
 import { moveBonePoseKey, moveSlotColorKey, boneGraphValue, setBoneGraphKeyValue, setBoneKeyCurve, setSlotColorKeyCurve, type BoneChannel, type GraphField } from './edit-animation';
+import { formatColor, parseColor, WHITE } from './color';
 import { constraintTimeline, finite, record, type Raw } from './constraint-values';
 import { ikConstraints } from './ik';
 import { deformAt, deformKeys } from './deform';
-import { resolveRenderableAttachment } from './linked-mesh';
-import { findAttachment } from './lookup';
-import { deformAttachment } from './deform-attachment';
+import { resolveDeformTarget } from './deform-attachment';
 import { pathConstraints, type PathKeyChannel } from './path-constraint';
 import { transformConstraints, type TransformMix } from './transform-constraint';
+import { BLACK, twoColorKeys } from './two-color';
 import { curveToJson, parseCurveJson } from '../io/spine-json/curves';
 import { LINEAR, type Animation, type Curve, type SkeletonDoc, type Skin } from './model';
 import type { Id } from './ids';
 
+export type TwoColorField = 'r' | 'g' | 'b' | 'a' | 'darkR' | 'darkG' | 'darkB';
+
 export type GraphTarget =
   | { kind: 'bone'; boneId: Id; channel: BoneChannel; field: GraphField }
   | { kind: 'slot'; slotId: Id; field: 'r' | 'g' | 'b' | 'a' }
+  | { kind: 'twoColor'; slotId: Id; field: TwoColorField }
   | { kind: 'ik'; name: string; field: 'mix' | 'softness' }
   | { kind: 'transform'; name: string; field: TransformMix }
   | { kind: 'path'; name: string; channel: PathKeyChannel; field: 'position' | 'spacing' | 'rotateMix' | 'translateMix' }
   | { kind: 'deform'; skinName: string; slotId: Id; attachment: string; coordinate: number };
+
+const TWO_COLOR_FIELDS: readonly { field: TwoColorField; label: string }[] = [
+  { field: 'r', label: 'twoColor light r' },
+  { field: 'g', label: 'twoColor light g' },
+  { field: 'b', label: 'twoColor light b' },
+  { field: 'a', label: 'twoColor light a' },
+  { field: 'darkR', label: 'twoColor dark r' },
+  { field: 'darkG', label: 'twoColor dark g' },
+  { field: 'darkB', label: 'twoColor dark b' },
+];
 
 export interface GraphTrack { id: string; label: string; target: GraphTarget;
   keys: { time: number; value: number; curve: Curve }[]; min?: number; max?: number }
@@ -40,12 +53,8 @@ function targetTrack(label: string, target: GraphTarget,
 
 function deformMesh(doc: SkeletonDoc, skin: Skin, slotId: Id | null, attachmentKey: string | null) {
   if (!slotId || !attachmentKey) return null;
-  const resolved = resolveRenderableAttachment(doc, skin, slotId, attachmentKey);
-  if (resolved?.attachment.type === 'mesh') return resolved;
-  const mesh = deformAttachment(doc, findAttachment(doc, skin, slotId, attachmentKey));
-  if (!mesh) return null;
-  const source = skin.entries.some(entry => entry.slotId === slotId && entry.key === attachmentKey) ? skin : doc.skins[0];
-  return source ? { attachment: mesh, deformSkin: source.name, deformKey: attachmentKey } : null;
+  const target = resolveDeformTarget(doc, skin, slotId, attachmentKey);
+  return target ? { attachment: target.mesh, deformSkin: target.skin.name, deformKey: target.key } : null;
 }
 
 export function graphDeformVertexCount(doc: SkeletonDoc, skin: Skin, slotId: Id | null,
@@ -68,10 +77,21 @@ export function graphTracks(doc: SkeletonDoc, animation: Animation, boneId: Id |
     })));
   }
   const slot = doc.slots.find(s => s.id === slotId);
-  if (slot) for (const field of ['r', 'g', 'b', 'a'] as const) {
-    const source = animation.slots?.[slot.id]?.color ?? [];
-    result.push(targetTrack(`${slot.name} / color ${field}`, { kind: 'slot', slotId: slot.id, field },
-      source.map(key => ({ time: key.time, value: key.color[field], curve: key.curve })), { min: 0, max: 1 }));
+  if (slot) {
+    for (const field of ['r', 'g', 'b', 'a'] as const) {
+      const source = animation.slots?.[slot.id]?.color ?? [];
+      result.push(targetTrack(`${slot.name} / color ${field}`, { kind: 'slot', slotId: slot.id, field },
+        source.map(key => ({ time: key.time, value: key.color[field], curve: key.curve })), { min: 0, max: 1 }));
+    }
+    const twoKeys = twoColorKeys(animation, slot.id);
+    for (const { field, label } of TWO_COLOR_FIELDS) {
+      result.push(targetTrack(`${slot.name} / ${label}`, { kind: 'twoColor', slotId: slot.id, field },
+        twoKeys.map(key => {
+          const value = field === 'darkR' ? key.dark.r : field === 'darkG' ? key.dark.g : field === 'darkB' ? key.dark.b
+            : key.light[field];
+          return { time: key.time, value, curve: curve(key.raw, 'twoColor') };
+        }), { min: 0, max: 1 }));
+    }
   }
   const resolved = slot && skin ? deformMesh(doc, skin, slot.id, attachmentKey ?? slot.attachmentName) : null;
   if (slot && resolved?.attachment.type === 'mesh') {
@@ -118,7 +138,7 @@ export function graphTracks(doc: SkeletonDoc, animation: Animation, boneId: Id |
 export function setGraphTrackKeyValue(doc: SkeletonDoc, animationId: Id, target: GraphTarget,
   time: number, value: number): SkeletonDoc {
   if (!Number.isFinite(value)) throw new Error('Graph value must be finite.');
-  if ((target.kind === 'slot' || ('field' in target && target.field.toLowerCase().includes('mix'))) && (value < 0 || value > 1))
+  if ((target.kind === 'slot' || target.kind === 'twoColor' || ('field' in target && target.field.toLowerCase().includes('mix'))) && (value < 0 || value > 1))
     throw new Error('Graph mix and color values must be between 0 and 1.');
   if (target.kind === 'ik' && target.field === 'softness' && value < 0) throw new Error('IK softness cannot be negative.');
   if (target.kind === 'bone') return setBoneGraphKeyValue(doc, animationId, target.boneId,
@@ -132,6 +152,33 @@ export function setGraphTrackKeyValue(doc: SkeletonDoc, animationId: Id, target:
     if (!timeline?.some(key => key.time === time)) throw new Error('Graph key no longer exists.');
     changed = { ...anim, slots: { ...anim.slots, [target.slotId]: { ...anim.slots[target.slotId],
       color: timeline.map(key => key.time === time ? { ...key, color: { ...key.color, [target.field]: value } } : key) } } };
+  } else if (target.kind === 'twoColor') {
+    const slotTl = anim.slots?.[target.slotId];
+    const preserved = record(slotTl?.preserved) ? slotTl.preserved : {};
+    const timeline = preserved.twoColor;
+    if (!Array.isArray(timeline) || !timeline.some(key => record(key) && Math.abs(finite(key.time, 0) - time) < 1e-8))
+      throw new Error('Graph key no longer exists.');
+    const safeParse = (raw: unknown, fallback: typeof WHITE) => {
+      if (typeof raw !== 'string') return { ...fallback };
+      try { return parseColor(raw); } catch { return { ...fallback }; }
+    };
+    const nextKeys = timeline.map(key => {
+      if (!record(key) || Math.abs(finite(key.time, 0) - time) >= 1e-8) return key;
+      if (target.field === 'darkR' || target.field === 'darkG' || target.field === 'darkB') {
+        const dark = safeParse(key.dark, BLACK);
+        const channel = target.field === 'darkR' ? 'r' : target.field === 'darkG' ? 'g' : 'b';
+        return { ...key, dark: formatColor({ ...dark, [channel]: value, a: 1 }, false) };
+      }
+      const light = safeParse(key.light, WHITE);
+      return { ...key, light: formatColor({ ...light, [target.field]: value }, true) };
+    });
+    changed = {
+      ...anim,
+      slots: {
+        ...anim.slots,
+        [target.slotId]: { ...slotTl, preserved: { ...preserved, twoColor: nextKeys } },
+      },
+    };
   } else if (target.kind === 'deform') {
     const slot = doc.slots.find(s => s.id === target.slotId);
     const skin = doc.skins.find(s => s.name === target.skinName);
@@ -187,7 +234,7 @@ export function graphTracksForSelection(doc: SkeletonDoc, animation: Animation, 
     slot.id === slotId ? attachmentKey ?? slot.attachmentName : slot.attachmentName, vertex));
   return [...tracks.values()].filter(track => {
     const target = track.target;
-    if (target.kind === 'bone' || target.kind === 'slot' || target.kind === 'deform') return true;
+    if (target.kind === 'bone' || target.kind === 'slot' || target.kind === 'twoColor' || target.kind === 'deform') return true;
     const definition = doc.extras[target.kind]?.find(item => record(item) && item.name === target.name);
     if (!record(definition)) return false;
     return (Array.isArray(definition.bones) && definition.bones.some(name => names.has(String(name))))
@@ -216,6 +263,20 @@ export function setGraphTrackKeyCurve(doc: SkeletonDoc, animationId: Id, target:
       return { ...clean, ...curveToJson(nextCurve) };
     });
   };
+  if (target.kind === 'twoColor') {
+    const slotTl = animation.slots?.[target.slotId];
+    const preservedSlot = record(slotTl?.preserved) ? slotTl.preserved : {};
+    const nextKeys = replace(preservedSlot.twoColor);
+    const animations = doc.animations.slice();
+    animations[index] = {
+      ...animation,
+      slots: {
+        ...animation.slots,
+        [target.slotId]: { ...slotTl, preserved: { ...preservedSlot, twoColor: nextKeys } },
+      },
+    };
+    return { ...doc, animations };
+  }
   let preserved: Raw;
   if (target.kind === 'deform') {
     const slot = doc.slots.find(s => s.id === target.slotId);
@@ -259,6 +320,21 @@ export function moveGraphTrackKey(doc: SkeletonDoc, animationId: Id, target: Gra
       throw new Error('A key already exists at that frame.');
     return keys.map((key, i) => i === at ? { ...key, time: toTime } : key).sort((a, b) => timeOf(a) - timeOf(b));
   };
+  if (target.kind === 'twoColor') {
+    const slotTl = animation.slots?.[target.slotId];
+    const preservedSlot = record(slotTl?.preserved) ? slotTl.preserved : {};
+    const nextKeys = move(preservedSlot.twoColor);
+    if (Math.abs(fromTime - toTime) < 1e-8) return doc;
+    const animations = doc.animations.slice();
+    animations[index] = {
+      ...animation,
+      slots: {
+        ...animation.slots,
+        [target.slotId]: { ...slotTl, preserved: { ...preservedSlot, twoColor: nextKeys } },
+      },
+    };
+    return { ...doc, animations };
+  }
   let preserved: Raw;
   if (target.kind === 'deform') {
     const slot = doc.slots.find(s => s.id === target.slotId);
@@ -290,6 +366,7 @@ export function moveGraphKeys(doc: SkeletonDoc, animationId: Id,
   const pathFor = (target: GraphTarget): string[] => {
     if (target.kind === 'bone') return ['bones', target.boneId, target.channel];
     if (target.kind === 'slot') return ['slots', target.slotId, 'color'];
+    if (target.kind === 'twoColor') return ['slots', target.slotId, 'preserved', 'twoColor'];
     if (target.kind === 'deform') {
       const slot = doc.slots.find(s => s.id === target.slotId);
       if (!slot) throw new Error('Slot no longer exists.');

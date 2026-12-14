@@ -15,6 +15,10 @@ type PathPatch = Partial<Pick<PathConstraintInfo,
 
 interface Props {
   doc: SkeletonDoc; animation: Animation | null; time: number; selectedBoneId: Id | null;
+  kind?: 'transform' | 'path';
+  /** Undefined keeps the full list; null shows no selected constraint. */
+  selectedName?: string | null;
+  create?: boolean;
   onAddTransform(targetId: Id): void; onChangeTransform(name: string, patch: TransformPatch): void;
   onRemoveTransform(name: string): void; onKeyTransform(name: string, mix: Record<TransformMix, number>): void;
   onDeleteTransformKey(name: string, time: number): void;
@@ -29,7 +33,7 @@ const pathFields = ['position', 'spacing', 'rotateMix', 'translateMix'] as const
 const pathChannel = (field: typeof pathFields[number]): PathKeyChannel =>
   field === 'position' || field === 'spacing' ? field : 'mix';
 
-export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTransform, onChangeTransform,
+export function ConstraintPanel({ doc, animation, time, selectedBoneId, kind, selectedName, create = true, onAddTransform, onChangeTransform,
   onRemoveTransform, onKeyTransform, onDeleteTransformKey, onAddPathSlot, onAddPath, onChangePath,
   onRemovePath, onKeyPath, onDeletePathKey, onSeek }: Props) {
   const [targetBoneId, setTargetBoneId] = useState('');
@@ -40,7 +44,8 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
   const transforms = transformConstraints(doc), paths = pathConstraints(doc);
   const boneName = (id: Id | null | undefined) => doc.bones.find(b => b.id === id)?.name ?? '?';
   return <div className="bone-properties constraint-panel">
-    <h2 className="icon-heading"><TransformConstraintIcon />Transform constraints<span className="count-badge">{transforms.length}</span></h2>
+    {kind !== 'path' && <><h2 className="icon-heading"><TransformConstraintIcon />Transform constraints<span className="count-badge">{transforms.length}</span></h2>
+    {create && <><p className="panel-help">Copy transforms from a target. Following bone: {boneName(selectedBoneId)}. Select a target below.</p>
     <div className="create-row" title={selectedBoneId ? `${boneName(selectedBoneId)} follows a target` : 'Select the bone that follows'}>
       <select aria-label="Transform target" title="Target bone" value={targetBoneId} disabled={!selectedBoneId} onChange={e => setTargetBoneId(e.target.value)}>
         <option value="">Target…</option>
@@ -48,11 +53,12 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
       </select>
       <IconButton icon="plus" label="+ Transform" title="Add transform constraint" disabled={!selectedBoneId || !targetBoneId}
         onClick={() => onAddTransform(targetBoneId)} />
-    </div>
-    {transforms.map(info => {
+    </div></>}
+    {transforms.filter(info => selectedName === undefined || info.name === selectedName).map(info => {
       const mix = transformMixAt(info, animation, time);
       const keys = constraintTimeline(animation, 'transform', info.name);
-      return <div className="constraint-item" key={info.name}>
+      return <details className="constraint-item" key={info.name} data-constraint-kind="transform" data-constraint-name={info.name} open>
+        <summary>{info.name}<small>{info.boneIds.map(boneName).join(', ')} → {boneName(info.targetId)}</small></summary>
         <h3 className="item-title"><span className="list-name">{info.name}</span><small>→ {boneName(info.targetId)}</small>
           {animation
             ? <IconButton icon="key" label="Key transform" className={`key-btn${keys.some(k => k.time === frameTime) ? ' has-key' : ''}`}
@@ -74,9 +80,10 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
         </>}
         {animation && <KeyChips times={keys.map(k => Number(k.time))} fps={doc.fps} onSeek={onSeek}
           deleteLabel={frame => `Delete ${info.name} transform key at frame ${frame}`} onDelete={t => onDeleteTransformKey(info.name, t)} />}
-      </div>;
-    })}
-    <h2 className="icon-heading"><PathConstraintIcon />Path constraints<span className="count-badge">{paths.length}</span></h2>
+      </details>;
+    })}</>}
+    {kind !== 'transform' && <><h2 className="icon-heading"><PathConstraintIcon />Path constraints<span className="count-badge">{paths.length}</span></h2>
+    {create && <><p className="panel-help">Move {boneName(selectedBoneId)} along a path slot. Create a path or choose an existing one.</p>
     <div className="create-row" title={selectedBoneId ? `${boneName(selectedBoneId)} moves along a path` : 'Select the bone that moves along a path'}>
       <IconButton icon="path" label="+ Path slot" title="New path slot" disabled={!selectedBoneId} onClick={() => onAddPathSlot(false)} />
       <IconButton icon="pathClosed" label="+ Closed path slot" title="New closed path slot" disabled={!selectedBoneId} onClick={() => onAddPathSlot(true)} />
@@ -86,10 +93,11 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
       </select>
       <IconButton icon="plus" label="+ Path constraint" title="Add path constraint" disabled={!selectedBoneId || !targetSlotId}
         onClick={() => onAddPath(targetSlotId)} />
-    </div>
-    {paths.map(info => {
+    </div></>}
+    {paths.filter(info => selectedName === undefined || info.name === selectedName).map(info => {
       const values = pathValuesAt(info, animation, time);
-      return <div className="constraint-item" key={info.name}>
+      return <details className="constraint-item" key={info.name} data-constraint-kind="path" data-constraint-name={info.name} open>
+        <summary>{info.name}<small>{info.boneIds.map(boneName).join(', ')} → {doc.slots.find(s=>s.id===info.targetSlotId)?.name}</small></summary>
         <h3 className="item-title"><span className="list-name">{info.name}</span><small>→ {doc.slots.find(s => s.id === info.targetSlotId)?.name}</small>
           {!animation && <IconButton icon="trash" label="Delete path constraint" onClick={() => onRemovePath(info.name)} />}</h3>
         {info.skinRequired && <p className="panel-help">Only in skins that include it.</p>}
@@ -121,8 +129,8 @@ export function ConstraintPanel({ doc, animation, time, selectedBoneId, onAddTra
               deleteLabel={frame => `Delete ${info.name} ${channel} key at frame ${frame}`} onDelete={t => onDeletePathKey(info.name, channel, t)} />
           </div>;
         })}
-      </div>;
-    })}
+      </details>;
+    })}</>}
   </div>;
 }
 

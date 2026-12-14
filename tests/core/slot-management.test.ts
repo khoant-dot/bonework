@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { attachmentRemovalDependencies, removeAttachment, removeSlot, renameAttachment, renameSlot, slotRemovalDependencies } from '../../src/core/slot-management';
+import { attachmentRemovalDependencies, duplicateSlot, removeAttachment, removeSlot, renameAttachment, renameSlot, slotRemovalDependencies } from '../../src/core/slot-management';
 import { addImageSlot, addRegionToSlot } from '../../src/core/edit-attachments';
 import { setDrawOrderKey, setSlotAttachmentKey } from '../../src/core/edit-animation';
 import { convertRegionToMesh } from '../../src/core/edit-mesh';
@@ -42,6 +42,46 @@ function fixture() {
 }
 
 const deform = (doc: SkeletonDoc, skin: string, slot: string, key: string) => (doc.animations[0].preserved.deform as any)?.[skin]?.[slot]?.[key];
+
+test('duplicating one slot copies its skins, keys, draw order and deform data independently', () => {
+  const { doc, bodySlot, root } = fixture(), original = JSON.stringify(doc);
+  const { doc: copied, slot } = duplicateSlot(doc, bodySlot.id);
+  expect(copied.slots.map(item => item.name)).toEqual(['body', 'body copy', 'clipping', 'path']);
+  expect(slot.boneId).toBe(root.id);
+  expect(slot.id).not.toBe(bodySlot.id);
+  expect(copied.skins.map(skin => skin.entries.filter(entry => entry.slotId === slot.id).map(entry => entry.key)))
+    .toEqual([['body', 'alt', 'alias'], ['body']]);
+  expect(copied.animations[0].slots[slot.id]).toEqual(copied.animations[0].slots[bodySlot.id]);
+  expect(copied.animations[0].slots[slot.id]).not.toBe(copied.animations[0].slots[bodySlot.id]);
+  expect(copied.animations[0].drawOrder![0].order).toEqual([doc.slots[2].id, doc.slots[1].id, bodySlot.id, slot.id]);
+  expect(deform(copied, 'default', slot.name, 'body')).toEqual(deform(doc, 'default', bodySlot.name, 'body'));
+  expect(deform(copied, 'default', slot.name, 'body')).not.toBe(deform(copied, 'default', bodySlot.name, 'body'));
+  expect((copied.animations[0].preserved.ffd as any).default[slot.name].body).toEqual((doc.animations[0].preserved.ffd as any).default.body.body);
+  const sourceMesh = copied.skins[0].entries.find(entry => entry.slotId === bodySlot.id && entry.key === 'body')!.attachment;
+  const copyMesh = copied.skins[0].entries.find(entry => entry.slotId === slot.id && entry.key === 'body')!.attachment;
+  expect(copyMesh).toEqual(sourceMesh);
+  expect(copyMesh).not.toBe(sourceMesh);
+  expect(resolveRenderableAttachment(copied, copied.skins[0], slot.id, 'alias')).not.toBeNull();
+  expect(JSON.stringify(doc)).toBe(original);
+  expect(() => readSpineJson(writeSpineJson(copied))).not.toThrow();
+  expect(duplicateSlot(copied, bodySlot.id).slot.name).toBe('body copy 2');
+});
+
+test('duplicating a slot preserves special names and redirects a clipping end on itself', () => {
+  let { doc, bodySlot, clipSlot } = fixture();
+  doc = renameSlot(doc, bodySlot.id, '__proto__');
+  const first = duplicateSlot(doc, bodySlot.id);
+  expect(Object.hasOwn((first.doc.animations[0].preserved.deform as any).default, first.slot.name)).toBe(true);
+  expect(Object.hasOwn((first.doc.animations[0].preserved.ffd as any).default, first.slot.name)).toBe(true);
+  doc = renameSlot(doc, clipSlot.id, 'clip');
+  const source = doc.skins[0].entries.find(entry => entry.slotId === clipSlot.id)!.attachment;
+  if (source.type !== 'preserved') throw new Error('Expected clipping.');
+  source.raw.end = 'clip';
+  const second = duplicateSlot(doc, clipSlot.id);
+  const copy = second.doc.skins[0].entries.find(entry => entry.slotId === second.slot.id)!.attachment;
+  expect(copy.type === 'preserved' && copy.raw.end).toBe(second.slot.name);
+  expect(source.raw.end).toBe('clip');
+});
 
 test('renaming a slot updates every by-name reference without touching the original', () => {
   const { doc, pathSlot, bodySlot, clipSlot } = fixture(), original = JSON.stringify(doc);

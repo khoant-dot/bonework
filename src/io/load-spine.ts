@@ -72,9 +72,10 @@ async function indexFolder(list: (folder: string) => Promise<string[]>, folder: 
 
 /** Atlas files next to the JSON (`files` is the folder's own listing, not the tree below it): `<name>.atlas.txt`, `<name>.atlas`, then the other `.atlas.txt` and `.atlas` files. */
 function atlasCandidates(files: string[], name: string): string[] {
-  const atlases = files.filter(f => f.endsWith('.atlas') || f.endsWith('.atlas.txt'));
+  const atlases = files.filter(f => /\.atlas(?:\.txt)?$/i.test(f));
   const own = [`${name}.atlas.txt`, `${name}.atlas`].filter(f => atlases.includes(f));
-  return [...own, ...atlases.filter(f => !own.includes(f))];
+  const folded = [`${name}.atlas.txt`, `${name}.atlas`].flatMap(wanted => atlases.filter(f => f.toLowerCase() === wanted.toLowerCase() && !own.includes(f)));
+  return [...own, ...folded, ...atlases.filter(f => !own.includes(f) && !folded.includes(f))];
 }
 
 /** Takes each image from the first folder that has it: by exact file name, else by a name that differs in letter case only. */
@@ -153,7 +154,7 @@ export async function loadSpineSkeleton(fs: FileAccess, jsonPath: string, opts: 
 
 /** Loads exported text without writing a JSON beside the source project. jsonPath supplies asset context only. */
 export async function loadSpineSkeletonFromJson(fs: FileAccess, jsonPath: string, json: string, opts: LoadOptions): Promise<LoadedSkeleton> {
-  const name = basenamePath(jsonPath, '.json');
+  const name = basenamePath(jsonPath).replace(/\.json$/i, '');
   const jsonDir = dirnamePath(jsonPath);
   const read = readSpineJson(json);
   const warnings = [...read.warnings];
@@ -165,7 +166,7 @@ export async function loadSpineSkeletonFromJson(fs: FileAccess, jsonPath: string
   const folders = await Promise.all((await imageFolders(fs, jsonDir, read.imagesPath)).map(folder => indexFolder(list, folder)));
   await findInFolders(fs, folders, needed, found, warnings);
   const missing = new Set(needed.filter(image => !found.has(image)));
-  if (missing.size > 0) await cutFromAtlases(fs, listAtlasFolder, jsonDir, name, missing, found, warnings, opts.atlasPremultiplied);
+  if (missing.size > 0) await cutFromAtlases(fs, listAtlasFolder, jsonDir, name, missing, found, warnings, read.atlasPremultiplied ?? opts.atlasPremultiplied);
 
   const images = new Map<string, Uint8Array>();
   const notFound: string[] = [];

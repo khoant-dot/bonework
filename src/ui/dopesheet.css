@@ -1,0 +1,46 @@
+.dopesheet-heading { flex-wrap: wrap; gap: 6px 10px; }
+.dopesheet-heading .dopesheet-animation { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dopesheet-heading .dopesheet-selection-count { color: #c7d8e8; white-space: nowrap; }
+.dopesheet-actions { display: flex; gap: 3px; margin-left: auto; align-items: center; }
+.dopesheet-heading .dopesheet-actions button { margin: 0; padding: 3px 5px; min-width: 26px; height: 25px; display: inline-flex; align-items: center; justify-content: center; }
+.dopesheet-actions svg { width: 16px; height: 16px; }
+.dopesheet-actions select { max-width: 118px; padding: 3px; font-size: 11px; }
+.dopesheet-key.selected { outline: 2px solid #8bc9ff; outline-offset: 1px; }
+.dopesheet-marquee { position: fixed; pointer-events: none; border: 1px solid #8bc9ff; background: #60a9ed25; z-index: 20; }
+.dopesheet-track { touch-action: none; user-select: none; }
+.retime-menu { position: relative; }
+.dopesheet-heading .dopesheet-actions .retime-toggle { gap: 3px; padding: 3px 5px; font-weight: 550; }
+.retime-toggle[aria-expanded="true"] { color: #b8dbfc; }
+.retime-form {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 12; box-sizing: border-box;
+  width: 205px; padding: 10px; border: 1px solid #657179; border-radius: 3px;
+  background: #33393d; color: #e3e5e6; box-shadow: 0 4px 12px #161a1d88;
+}
+.retime-frame-fields, .retime-form-actions { display: flex; gap: 8px; }
+.retime-frame-fields label { display: grid; flex: 1; min-width: 0; gap: 4px; color: #d3d7da; font-size: 11px; }
+.retime-frame-fields input { box-sizing: border-box; width: 100%; padding: 3px 5px; font-variant-numeric: tabular-nums; }
+.retime-form-actions { margin-top: 9px; justify-content: space-between; }
+.dopesheet-heading .retime-form-actions button { padding: 3px 6px; border: 1px solid #647078; }
+.dopesheet-heading .retime-form-actions button[type="submit"] { background: #395669; border-color: #7195ab; color: #f1f7fa; }
+.retime-range { position: absolute; inset: 0; pointer-events: none; }
+.retime-range-line { position: absolute; bottom: 0; height: 6px; box-sizing: border-box; border-bottom: 2px solid #f0c15c; background: #f0c15c38; }
+/* The handles sit outside the range so the first and last frames stay clickable on the ruler. */
+.retime-handle {
+  position: absolute; bottom: 0; z-index: 3; width: 14px; height: 15px; padding: 0; border: 0; border-radius: 0;
+  box-shadow: none; background: transparent; touch-action: none; pointer-events: auto; cursor: ew-resize;
+}
+.retime-handle:focus { outline: none; }
+.retime-handle.start { transform: translateX(-11px); }
+.retime-handle.end { transform: translateX(-3px); }
+.retime-handle::before { content: ''; position: absolute; bottom: 0; width: 7px; height: 13px; box-sizing: border-box; border: 2px solid #f0c15c; background: #f0c15c59; }
+.retime-handle.start::before { right: 3px; border-right: 0; }
+.retime-handle.end::before { left: 3px; border-left: 0; }
+.retime-handle:hover::before, .retime-handle:active::before, .retime-range.previewing .retime-handle::before { border-color: #ffe2a0; background: #f0c15cc7; }
+.retime-range.previewing .retime-handle::after {
+  content: attr(data-frame); position: absolute; bottom: 0; padding: 0 3px; height: 13px; background: #f0c15c; color: #2c2414;
+  font-size: 10px; font-weight: 650; line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.retime-range.previewing .retime-handle.start::after { right: 12px; }
+.retime-range.previewing .retime-handle.end::after { left: 12px; }
+.retime-error { display: flex; align-items: center; gap: 6px; padding: 3px 8px; color: #f5d6a5; border-top: 1px solid #786348; background: #403a32; font-size: 11px; }
+.retime-error button { margin-left: auto; padding: 0 6px; }

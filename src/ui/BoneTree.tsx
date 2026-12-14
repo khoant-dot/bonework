@@ -1,3 +1,4 @@
+import { boneDisplayColor } from '../render/bone-colors';
 import { useEffect, useState } from 'react';
 import type { Id } from '../core/ids';
 import type { Bone } from '../core/model';
@@ -131,7 +132,7 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
             aria-pressed={selected.has(bone.id)} title={active ? bone.name : `${bone.name} is inactive in this skin`}
             draggable={setup && !!bone.parentId} onDragStart={e => { e.dataTransfer.setData('application/x-bonework-bone', bone.id); e.dataTransfer.effectAllowed = 'move'; }}
             onDragEnd={() => setDropTarget(null)} onClick={e => e.ctrlKey || e.metaKey || e.shiftKey ? onToggle(bone.id) : onSelect(bone.id)}>
-            <svg className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
+            <svg style={{color:boneDisplayColor(bone,bones.indexOf(bone))}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
               <circle cx="5" cy="15" r="3" /><circle cx="5" cy="15" r=".7" fill="currentColor" />
               <path d="M4 12 15 3 8 16" /><circle cx="15.5" cy="3.5" r="1.5" />
             </svg><span className="bone-tree-name">{bone.name}</span>

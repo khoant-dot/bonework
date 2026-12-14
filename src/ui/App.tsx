@@ -1,9 +1,11 @@
+import { moveConstraint } from '../core/constraint-order';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { animationDuration, poseAt } from '../core/animation';
 import { duplicateAnimation, removeAnimation, renameAnimation } from '../core/animation-management';
 import { duplicateSkin, removeSkin, renameSkin } from '../core/skin-management';
+import { composeSkinPreview, normalizeSkinPins, skinAttachmentSource } from '../core/skin-preview';
 import { duplicateBoneSubtree, removeBoneSubtree } from '../core/hierarchy-management';
-import { removeAttachment, removeSlot, renameAttachment, renameSlot } from '../core/slot-management';
+import { duplicateSlot, removeAttachment, removeSlot, renameAttachment, renameSlot } from '../core/slot-management';
 import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
 import { rotateBoneFromDrag } from '../core/rotate-bone';
 import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
@@ -16,7 +18,7 @@ import { copyAttachmentToSkin } from '../core/skin-placeholders';
 import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
 import type { IkPoseValues } from '../core/ik';
 import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
-import { deformAttachment } from '../core/deform-attachment';
+import { deformAttachment, deformTimelineMesh } from '../core/deform-attachment';
 import { addPathInfluence, bindPathToBone, changePathInfluence, changePathTopology, movePathVertex, paintPathWeights, pathInfluences, removePathInfluence,
   type PathPaintOptions } from '../core/edit-path';
 import { addEvent, changeEvent, removeEvent, removeEventKey, setEventKey, type EventValues } from '../core/events';
@@ -33,11 +35,12 @@ import { addAnimation, moveBonePoseKey, moveDrawOrderKey, moveSlotAttachmentKey,
   removeBonePoseKey, removeDrawOrderKey, removeSlotAttachmentKey, removeSlotColorKey,
   setBoneKeyCurve, setBonePoseKey, setDrawOrderKey, setSlotAttachmentKey, setSlotColorKey,
   setSlotColorKeyCurve, type BoneChannel } from '../core/edit-animation';
-import { graphDeformVertexCount, graphTracksForSelection, moveGraphKeys, setGraphTrackKeyCurve, setGraphTrackKeyValue, type GraphTrack } from '../core/graph-tracks';
-import { copyGraphKeys, deleteGraphKeys, pasteGraphKeys, type GraphKeyClipboard, type GraphKeySelection, type GraphPasteMode } from '../core/graph-clipboard';
+import { graphDeformVertexCount, graphTracks, graphTracksForSelection, moveGraphKeys, setGraphTrackKeyCurve, setGraphTrackKeyValue, type GraphTrack } from '../core/graph-tracks';
+import { copyGraphKeys, deleteGraphKeys, pasteGraphKeys, moveTimelineKeys, retimeTimelineKeys, sameTimelineKey, type GraphKeyClipboard, type GraphKeySelection, type GraphPasteMode, type TimelineRetime } from '../core/graph-clipboard';
+import { dopesheetTracks } from '../core/dopesheet-tracks';
 import type { RGBA } from '../core/color';
 import type { Id } from '../core/ids';
-import { createDoc, type BlendMode, type Bone, type Curve, type RegionAttachment, type SkeletonDoc } from '../core/model';
+import { createDoc, imageNameOf, type BlendMode, type Bone, type Curve, type RegionAttachment, type SkeletonDoc } from '../core/model';
 import { inverseTransformPoint, transformPoint, type LocalTransform } from '../core/pose';
 import { createProject, saveProject } from '../io/project';
 import { DEFAULT_EXPORT_SETTINGS, exportSkeleton } from '../io/export';
@@ -60,8 +63,20 @@ import type { FrameStats, ImportedSpineSkeleton, MediaFormat, MediaJob } from '.
 import { SpineSkeletonPicker } from './SpineSkeletonPicker';
 import { Viewport } from './Viewport';
 import { exportAnimationFrames } from '../render/export-frames';
+import { ExportDialog, type ExportFormat } from './ExportDialog';
+import { MeshToolbar, type MeshMode, type MeshView } from './MeshToolbar';
+import { HelpButton, HelpWindow } from './HelpWindow';
+import { GhostingPanel } from './GhostingPanel';
+import { MixPreview } from './MixPreview';
+import { DEFAULT_GHOSTING, type GhostingSettings } from '../core/ghosting';
+import { BLACK, removeSlotTwoColorKey, setSlotTwoColorKey, twoColorKeys } from '../core/two-color';
+import { authorMeshVertex, connectMeshVertices, generateMeshVertices, replaceMeshHull, replaceMeshUvHull } from '../core/mesh-authoring';
+import { DEFAULT_TRACE_OPTIONS, traceAlpha, type TraceOptions } from '../core/mesh-trace';
 
-interface EditorSnapshot { doc: SkeletonDoc; images: Map<string, RgbaImage>; animationId: Id | null; skinId: Id | null }
+interface EditorSnapshot {
+  doc: SkeletonDoc; images: Map<string, RgbaImage>; animationId: Id | null; skinId: Id | null; pinnedSkinIds: readonly Id[];
+  timelineSelection: GraphKeySelection[]; timelineGraphContext: GraphKeySelection[];
+}
 
 export function App() {
   const [loaded, setLoaded] = useState<LoadedDocument | null>(null);
@@ -69,6 +84,7 @@ export function App() {
   const [draftDoc, setDraftDoc] = useState<SkeletonDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
   const [skeletonChoice, setSkeletonChoice] = useState<{
@@ -76,6 +92,7 @@ export function App() {
     resolve: (skeleton: ImportedSpineSkeleton | null) => void;
   } | null>(null);
   const [selectedSkinId, setSelectedSkinId] = useState<Id | null>(null);
+  const [pinnedSkinIds, setPinnedSkinIds] = useState<Id[]>([]);
   const [animId, setAnimId] = useState<Id | null>(null);
   const [playback, setPlayback] = useState<Playback>(initialPlayback);
   const [showBones, setShowBones] = useState(true);
@@ -92,10 +109,23 @@ export function App() {
   const [autoKey, setAutoKey] = useState(true);
   const [graphVertex, setGraphVertex] = useState(0);
   const [graphClipboard, setGraphClipboard] = useState<GraphKeyClipboard | null>(null);
+  const [timelineSelection, setTimelineSelection] = useState<GraphKeySelection[]>([]);
+  const [timelineGraphContext, setTimelineGraphContext] = useState<GraphKeySelection[]>([]);
   const [graphPasteMode, setGraphPasteMode] = useState<GraphPasteMode>('merge');
   const [axes, setAxes] = useState<'local' | 'parent' | 'world'>('local');
   const [frameExportOpen, setFrameExportOpen] = useState(false);
-  const [frameFormat, setFrameFormat] = useState<MediaFormat | 'png'>('png');
+  const [mixPreviewOpen, setMixPreviewOpen] = useState(false);
+  const mixPreviewTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [ghosting, setGhosting] = useState<GhostingSettings>(DEFAULT_GHOSTING);
+  const [ghostingPanelOpen, setGhostingPanelOpen] = useState(false);
+  const ghostingTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [frameFormat, setFrameFormat] = useState<ExportFormat>('png');
+  const [exportAnimationId, setExportAnimationId] = useState('');
+  const [exportSkinId, setExportSkinId] = useState('');
+  const [exportFps, setExportFps] = useState(30);
+  const [exportTransparent, setExportTransparent] = useState(true);
+  const [exportBackground, setExportBackground] = useState('#000000');
+  const [atlasSettings, setAtlasSettings] = useState({ ...DEFAULT_EXPORT_SETTINGS });
   const [frameExportBusy, setFrameExportBusy] = useState(false);
   const [frameExportProgress, setFrameExportProgress] = useState('');
   const [frameWidth, setFrameWidth] = useState(512);
@@ -109,10 +139,14 @@ export function App() {
   // An attachment picked in the Tree to edit; it applies only while its slot stays selected.
   const [selectedAttachment, setSelectedAttachment] = useState<{ slotId: Id; key: string } | null>(null);
   const [meshEdit, setMeshEdit] = useState(false);
+  const [meshMode, setMeshMode] = useState<MeshMode>('modify');
+  const [meshView, setMeshView] = useState<MeshView>({triangles:true,dim:false,isolate:false});
+  const [meshOutline, setMeshOutline] = useState<number[]>([]);
+  const [meshTrace, setMeshTrace] = useState<TraceOptions | null>(null);
   const [pathPaint, setPathPaint] = useState<PathPaintOptions | null>(null);
   const [selectedMeshVertex, setSelectedMeshVertex] = useState<number | null>(null);
   const [selectedCurveKey, setSelectedCurveKey] = useState<{ boneId: Id; channel: BoneChannel; time: number } | null>(null);
-  const [selectedColorCurveKey, setSelectedColorCurveKey] = useState<{ slotId: Id; time: number } | null>(null);
+  const [selectedColorCurveKey, setSelectedColorCurveKey] = useState<{ slotId: Id; time: number; kind?: 'color' | 'twoColor' } | null>(null);
   const [tool, setTool] = useState<'select' | 'create' | 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear'>('select');
   const [undo, setUndo] = useState<EditorSnapshot[]>([]);
   const [redo, setRedo] = useState<EditorSnapshot[]>([]);
@@ -124,8 +158,35 @@ export function App() {
 
   const doc = loaded?.doc ?? null;
   const skin = useMemo(() => doc?.skins.find(s => s.id === selectedSkinId) ?? doc?.skins[0] ?? null, [doc, selectedSkinId]);
+  const pins = useMemo(() => doc ? normalizeSkinPins(doc, pinnedSkinIds) : [], [doc, pinnedSkinIds]);
+  const previewSkin = useMemo(() => doc && skin ? composeSkinPreview(doc, skin, pins) : null, [doc, skin, pins]);
+  const skinForDoc = (source: SkeletonDoc | null) => {
+    if (!source || !skin) return null;
+    if (source === doc) return previewSkin;
+    return composeSkinPreview(source, source.skins.find(item => item.id === skin.id) ?? source.skins[0], pins);
+  };
   const animation = useMemo(() => doc?.animations.find(a => a.id === animId) ?? null, [doc, animId]);
+  const meshSlot = doc?.slots.find(s=>s.id===selectedSlotId);
+  const meshKey = meshSlot?.attachmentName;
+  const meshOwner = doc && previewSkin && meshSlot && meshKey ? skinAttachmentSource(doc, previewSkin, meshSlot.id, meshKey) : undefined;
+  const meshSource = meshOwner?.id === skin?.id || meshOwner?.id === doc?.skins[0]?.id ? meshOwner : undefined;
+  const meshTarget = meshSource?.entries.find(e=>e.slotId===selectedSlotId&&e.key===meshKey)?.attachment;
+  useEffect(()=>{ setMeshMode('modify'); setMeshOutline([]); },[selectedSlotId,meshKey,meshEdit,animId]);
+  useEffect(()=>{ setMeshTrace(null); },[doc,selectedSlotId,meshKey,meshEdit,animId,selectedSkinId]);
+  const tracePreview = useMemo(() => {
+    if (!meshTrace || !doc || !meshSource || !meshSlot || !meshKey || meshTarget?.type !== 'mesh') return null;
+    try {
+      const imageName = imageNameOf(meshKey, meshTarget), image = imageName ? loaded?.images.get(imageName) : undefined;
+      if (!image) throw new Error('The image is missing. Relink it before tracing.');
+      const result = traceAlpha(image, meshTrace);
+      const previewDoc = replaceMeshUvHull(doc, meshSource.id, meshSlot.id, meshKey, result.uvs);
+      return { doc: previewDoc, count: result.uvs.length / 2,
+        note: result.enclosing ? 'Using one enclosing outline to keep all visible parts. Apply replaces the current mesh.' : undefined };
+    } catch (error) { return { count: 0, error: error instanceof Error ? error.message : String(error) }; }
+  }, [meshTrace,doc,meshSource,meshSlot,meshKey,meshTarget,loaded?.images]);
   const renderDoc = gestureDoc ?? draftDoc ?? doc;
+  const renderSkin = useMemo(() => skinForDoc(renderDoc), [renderDoc, previewSkin]);
+  const viewportSkin = useMemo(() => skinForDoc(tracePreview?.doc ?? renderDoc), [tracePreview, renderDoc, previewSkin]);
   const renderAnimation = renderDoc?.animations.find(a => a.id === animId) ?? animation;
   useEffect(() => { setDraftDoc(null); setGestureDoc(null); }, [animId, playback.time]);
   useEffect(() => { setGestureDoc(null); }, [doc, selectedBoneId]);
@@ -139,18 +200,36 @@ export function App() {
   }, [doc, skin, selectedSlotId, pathPaint]);
   const pose = useMemo(() => {
     if (!renderDoc || !renderAnimation) return null;
-    try { return poseAt(renderDoc, renderAnimation, playback.time, skin); } catch { return null; }
-  }, [renderDoc, renderAnimation, playback.time, skin]);
+    try { return poseAt(renderDoc, renderAnimation, playback.time, renderSkin); } catch { return null; }
+  }, [renderDoc, renderAnimation, playback.time, renderSkin]);
   const animatedLocal = doc && selectedBoneId && pose ? pose.locals[doc.bones.findIndex(b => b.id === selectedBoneId)] ?? null : null;
   const activeAttachmentKey = doc && selectedSlotId && animation && pose
     ? pose.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.attachmentKey ?? null : null;
+  const selectedOwner = doc && previewSkin && selectedSlotId && activeAttachmentKey
+    ? skinAttachmentSource(doc, previewSkin, selectedSlotId, activeAttachmentKey) : undefined;
+  const graphSkin = selectedOwner && (selectedOwner.id === skin?.id || selectedOwner.id === doc?.skins[0]?.id) ? previewSkin : null;
   const allGraphTracks = useMemo(() => {
     if (!doc || !animation) return [];
-    return graphTracksForSelection(doc, animation, selectedBoneIds, selectedSlotId, skin, activeAttachmentKey, graphVertex);
-  }, [doc, animation, skin, selectedBoneIds, selectedSlotId, activeAttachmentKey, graphVertex]);
+    const boneIds = [...new Set([...selectedBoneIds, ...timelineGraphContext.flatMap(key => key.target.kind === 'bone' ? [key.target.boneId] : [])])];
+    const tracks = graphTracksForSelection(doc, animation, boneIds, selectedSlotId, graphSkin, activeAttachmentKey, graphVertex);
+    for (const key of timelineGraphContext) {
+      if (key.target.kind === 'slot' || key.target.kind === 'twoColor' || key.target.kind === 'deform') {
+        const target = key.target, sourceSkin = target.kind === 'deform' ? doc.skins.find(s => s.name === target.skinName) ?? skin : null;
+        tracks.push(...graphTracks(doc, animation, null, target.slotId, sourceSkin, target.kind === 'deform' ? target.attachment : null, graphVertex));
+      }
+    }
+    return [...new Map(tracks.map(track => [track.id, track])).values()];
+  }, [doc, animation, skin, graphSkin, selectedBoneIds, selectedSlotId, activeAttachmentKey, graphVertex, timelineGraphContext]);
+  useEffect(() => {
+    const keys = doc && animation ? dopesheetTracks(doc, animation).flatMap(track => track.keys.map(key => ({ target: track.target, time: key.time }))) : [];
+    setTimelineSelection(current => { const next = current.filter(key => keys.some(item => sameTimelineKey(item, key))); return next.length === current.length ? current : next; });
+  }, [doc, animation]);
   const activeSlotColor = doc && selectedSlotId
     ? (pose?.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.color
       ?? doc.slots.find(s => s.id === selectedSlotId)?.color ?? null) : null;
+  const activeSlotDarkColor = doc && selectedSlotId
+    ? (pose?.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.darkColor
+      ?? doc.slots.find(s => s.id === selectedSlotId)?.darkColor ?? null) : null;
   const currentDrawOrder = doc ? (pose?.drawOrder.map(index => doc.slots[index]?.id).filter((id): id is Id => !!id)
     ?? doc.slots.map(slot => slot.id)) : [];
   // A broken animation reports its error when drawn (Viewport); here it just has no length.
@@ -178,11 +257,17 @@ export function App() {
       if (revision !== revisionRef.current) throw new Error('The current document changed while opening. Please open the file again.');
       documentSessionRef.current++; revisionRef.current++;
       setLoaded(next);
+      setAtlasSettings({ ...DEFAULT_EXPORT_SETTINGS, ...next.project?.exportSettings });
+      setExportWarnings([]);
       setGraphClipboard(null);
+      setTimelineSelection([]); setTimelineGraphContext([]);
       setDraftDoc(null);
       setError(null);
       setNotice(null);
-      setSelectedSkinId(next.doc.skins[0]?.id ?? null);
+      const savedPreview = next.project?.editor.skinPreview;
+      const saved = savedPreview && typeof savedPreview === 'object' ? savedPreview as Record<string, unknown> : {};
+      setSelectedSkinId(next.doc.skins.find(item => item.id === saved.activeSkinId)?.id ?? next.doc.skins[0]?.id ?? null);
+      setPinnedSkinIds(normalizeSkinPins(next.doc, saved.pinnedSkinIds));
       setAnimId(null);
       setPlayback(initialPlayback());
       setSelectedBoneId(next.doc.bones[0]?.id ?? null);
@@ -210,9 +295,12 @@ export function App() {
     const fresh = createDoc();
     documentSessionRef.current++; revisionRef.current++;
     setLoaded({ path: '', name: 'Untitled', doc: fresh, images: new Map(), warnings: [] });
+    setAtlasSettings({ ...DEFAULT_EXPORT_SETTINGS });
+    setExportWarnings([]);
     setGraphClipboard(null);
+    setTimelineSelection([]); setTimelineGraphContext([]);
     setDraftDoc(null);
-    setSelectedSkinId(fresh.skins[0]?.id ?? null); setAnimId(null); setPlayback(initialPlayback());
+    setPinnedSkinIds([]); setSelectedSkinId(fresh.skins[0]?.id ?? null); setAnimId(null); setPlayback(initialPlayback());
     setSelectedBoneId(fresh.bones[0].id); setSelectedBoneIds([fresh.bones[0].id]); setTool('select');
     setSelectedSlotId(null);
     setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
@@ -221,12 +309,25 @@ export function App() {
     setUndo([]); setRedo([]); setDirty(false); setError(null);
     setNotice(null);
     setFitToken(t => t + 1); document.title = 'Untitled — Bonework';
+    setOpenCount(count => count + 1);
   };
 
+  const snapshot = (current: LoadedDocument): EditorSnapshot => ({
+    doc: current.doc, images: current.images, animationId: animId, skinId: skin?.id ?? null, pinnedSkinIds: pins,
+    timelineSelection, timelineGraphContext,
+  });
+  const restoreSkinPreview = (next: EditorSnapshot) => {
+    const nextPins = normalizeSkinPins(next.doc, next.pinnedSkinIds);
+    if (next.skinId !== skin?.id || pins.length !== nextPins.length || nextPins.some((id, i) => id !== pins[i])) {
+      setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
+    }
+    setSelectedSkinId(next.skinId);
+    setPinnedSkinIds(nextPins);
+  };
   const commitDoc = (next: SkeletonDoc, images = loaded?.images) => {
     if (!doc || !loaded || next === doc) return;
     revisionRef.current++;
-    setUndo(h => [...h, { doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }].slice(-100));
+    setUndo(h => [...h, snapshot(loaded)].slice(-100));
     setRedo([]);
     setLoaded({ ...loaded, doc: next, images: images! });
     setDraftDoc(null);
@@ -239,13 +340,14 @@ export function App() {
     if (!loaded || !undo.length) return;
     revisionRef.current++;
     const next = undo[undo.length - 1];
-    setRedo(h => [...h, { doc: loaded.doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }]);
+    setRedo(h => [...h, snapshot(loaded)]);
     setLoaded({ ...loaded, doc: next.doc, images: next.images });
-    setSelectedSkinId(next.skinId);
+    restoreSkinPreview(next);
     if (next.doc.skins !== loaded.doc.skins) setGraphClipboard(null);
     setDraftDoc(null);
     if (next.animationId !== animId) selectAnimation(next.animationId);
     else setPlayback(p => ({ ...p, playing: false }));
+    setTimelineSelection(next.timelineSelection); setTimelineGraphContext(next.timelineGraphContext);
     setSelectedBoneId(id => id && next.doc.bones.some(b => b.id === id) ? id : next.doc.bones[0]?.id ?? null);
     setSelectedBoneIds(ids => ids.filter(id => next.doc.bones.some(b => b.id === id)));
     setSelectedSlotId(id => id && next.doc.slots.some(s => s.id === id) ? id : null);
@@ -255,13 +357,14 @@ export function App() {
     if (!loaded || !redo.length) return;
     revisionRef.current++;
     const next = redo[redo.length - 1];
-    setUndo(h => [...h, { doc: loaded.doc, images: loaded.images, animationId: animId, skinId: skin?.id ?? null }]);
+    setUndo(h => [...h, snapshot(loaded)]);
     setLoaded({ ...loaded, doc: next.doc, images: next.images });
-    setSelectedSkinId(next.skinId);
+    restoreSkinPreview(next);
     if (next.doc.skins !== loaded.doc.skins) setGraphClipboard(null);
     setDraftDoc(null);
     if (next.animationId !== animId) selectAnimation(next.animationId);
     else setPlayback(p => ({ ...p, playing: false }));
+    setTimelineSelection(next.timelineSelection); setTimelineGraphContext(next.timelineGraphContext);
     setSelectedBoneId(id => id && next.doc.bones.some(b => b.id === id) ? id : next.doc.bones[0]?.id ?? null);
     setSelectedBoneIds(ids => ids.filter(id => next.doc.bones.some(b => b.id === id)));
     setSelectedSlotId(id => id && next.doc.slots.some(s => s.id === id) ? id : null);
@@ -275,7 +378,8 @@ export function App() {
     try {
       const path = loaded.path.toLowerCase().endsWith('.bonework') ? loaded.path : await window.bonework.saveDialog(`${loaded.name}.bonework`);
       if (!path) return;
-      const project = loaded.project ? { ...loaded.project, doc: loaded.doc } : createProject(loaded.doc);
+      const project = { ...(loaded.project ?? createProject(loaded.doc)), doc: loaded.doc, exportSettings: { ...atlasSettings },
+        editor: { ...loaded.project?.editor, skinPreview: { activeSkinId: skin?.id ?? null, pinnedSkinIds: pins } } };
       const pngs = new Map([...loaded.images].map(([name, image]) => [name, encodePng(image)]));
       await saveProject(rendererFs(), path, project, pngs);
       if (documentSessionRef.current !== session) return;
@@ -288,13 +392,14 @@ export function App() {
   };
 
   const exportSpine = async () => {
-    if (!loaded) return;
+    if (!loaded || frameExportBusy) return;
+    setFrameExportBusy(true); setError(null); setNotice(null); setExportWarnings([]);
     try {
       const chosen = await window.bonework.exportDialog(`${loaded.name}.json`);
       if (!chosen) return;
       const path = chosen.toLowerCase().endsWith('.json') ? chosen : `${chosen}.json`;
       const name = basenamePath(path).replace(/\.json$/i, '');
-      const settings = { ...(loaded.project?.exportSettings ?? DEFAULT_EXPORT_SETTINGS), name };
+      const settings = { ...atlasSettings, name };
       const result = await exportSkeleton(loaded.doc, async imageName => {
         const image = loaded.images.get(imageName);
         return image ? encodePng(image) : null;
@@ -308,13 +413,20 @@ export function App() {
         else await fs.writeBytes(output, file.data);
       }
       setNotice(`Exported ${result.files.length} Spine files to ${folder}${result.warnings.length ? ` (${result.warnings.length} warnings)` : ''}.`);
+      setExportWarnings(result.warnings);
       setError(null);
+      setFrameExportOpen(false);
+      setMixPreviewOpen(false);
+      setGhostingPanelOpen(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setNotice(null); }
+    finally { setFrameExportBusy(false); }
   };
 
   const exportFrames = async () => {
-    if (!loaded || !skin || !animation || frameExportBusy) return;
-    setFrameExportBusy(true); setFrameExportProgress('Choosing location…'); setNotice(null); setError(null);
+    const animation = loaded?.doc.animations.find(a => a.id === exportAnimationId);
+    const skin = exportSkinId === '' && pins.length ? previewSkin : loaded?.doc.skins.find(s => s.id === exportSkinId);
+    if (!loaded || !skin || !animation || frameExportBusy || frameFormat === 'json') return;
+    setFrameExportBusy(true); setFrameExportProgress('Choosing location…'); setNotice(null); setError(null); setExportWarnings([]);
     let mediaJob: MediaJob | null = null;
     try {
       const base = `${loaded.name}-${animation.name}`.replace(/[\\/:*?"<>|]/g, '_');
@@ -323,16 +435,27 @@ export function App() {
       if (!path) return;
       setFrameExportProgress('Preparing frames…');
       const count = await exportAnimationFrames(rendererFs(), path, loaded.doc, animation, skin, loaded.images,
-        { width: frameWidth, height: frameHeight, startFrame: frameStart, endFrame: frameEnd },
+        { width: frameWidth, height: frameHeight, startFrame: frameStart, endFrame: frameEnd, fps: exportFps,
+          background: frameFormat !== 'mp4' && exportTransparent ? undefined
+            : [1, 3, 5].map(i => parseInt(exportBackground.slice(i, i + 2), 16) / 255) as [number, number, number] },
         (done, total) => setFrameExportProgress(`Exporting ${done} / ${total}…`));
       if (mediaJob) {
         setFrameExportProgress(`Encoding ${frameFormat.toUpperCase()}…`);
-        const output = await window.bonework.encodeMedia(mediaJob.id, frameStart, loaded.doc.fps);
+        const output = await window.bonework.encodeMedia(mediaJob.id, frameStart, exportFps);
         setNotice(`Exported ${count} frames as ${frameFormat.toUpperCase()} to ${output}.`);
       } else setNotice(`Exported ${count} PNG frames to ${dirnamePath(path)}.`);
-      setError(null); setFrameExportOpen(false);
+      setError(null); setFrameExportOpen(false); setMixPreviewOpen(false); setGhostingPanelOpen(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setNotice(null); }
     finally { if (mediaJob) await window.bonework.cancelMedia(mediaJob.id); setFrameExportBusy(false); setFrameExportProgress(''); }
+  };
+
+  const openExport = (format: ExportFormat) => {
+    if (!loaded) return;
+    const chosen = animation ?? loaded.doc.animations[0];
+    setExportAnimationId(chosen?.id ?? ''); setExportSkinId(pins.length ? '' : skin?.id ?? loaded.doc.skins[0]?.id ?? '');
+    setExportFps(loaded.doc.fps); setFrameFormat(format); setFrameStart(0);
+    setFrameEnd(chosen ? Math.ceil(animationDuration(chosen) * loaded.doc.fps) : 0);
+    setPlayback(p => ({ ...p, playing: false })); setError(null); setMixPreviewOpen(false); setGhostingPanelOpen(false); setFrameExportOpen(true);
   };
 
   const createBone = (start: readonly [number, number], end: readonly [number, number]) => {
@@ -354,7 +477,7 @@ export function App() {
       const index = doc.bones.findIndex(b => b.id === boneId);
       if (index < 0) return;
       const bone = doc.bones[index];
-      const currentPose = poseAt(source, sourceAnimation, playback.time, skin);
+      const currentPose = poseAt(source, sourceAnimation, playback.time, skinForDoc(source));
       const parentIndex = bone.parentId ? doc.bones.findIndex(b => b.id === bone.parentId) : -1;
       const [x, y] = parentIndex >= 0 ? inverseTransformPoint(currentPose.world[parentIndex], wx, wy) : [wx, wy];
       if (animation) {
@@ -368,21 +491,23 @@ export function App() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  const rotateBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number]) => {
+  const rotateBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number], preview = false) => {
     if (!doc || !skin) return;
     try {
       const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
-      const next = rotateBoneFromDrag(source, skin, boneId, sourceAnimation, playback.time, start, end);
+      const next = rotateBoneFromDrag(source, skinForDoc(source)!, boneId, sourceAnimation, playback.time, start, end);
+      if(preview){setGestureDoc(next);return;} setGestureDoc(null);
       if (animation && !autoKey) { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
       else { commitDoc(next); if (animation) setPlayback(p => ({ ...p, time: Math.round(p.time * doc.fps) / doc.fps, playing: false })); }
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const scaleBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number], axis: ScaleAxis) => {
+  const scaleBone = (boneId: Id, start: readonly [number, number], end: readonly [number, number], axis: ScaleAxis, preview = false) => {
     if (!doc || !skin) return;
     try {
       const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
-      const next = scaleBoneFromDrag(source, skin, boneId, sourceAnimation, playback.time, start, end, axis);
+      const next = scaleBoneFromDrag(source, skinForDoc(source)!, boneId, sourceAnimation, playback.time, start, end, axis);
+      if(preview){setGestureDoc(next);return;} setGestureDoc(null);
       if (animation && !autoKey) { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
       else { commitDoc(next); if (animation) setPlayback(p => ({ ...p, time: Math.round(p.time * doc.fps) / doc.fps, playing: false })); }
     }
@@ -394,7 +519,7 @@ export function App() {
       const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
       const index = doc.bones.findIndex(b => b.id === boneId);
       if (index < 0) return;
-      const local = poseAt(source, sourceAnimation, playback.time, skin).locals[index];
+      const local = poseAt(source, sourceAnimation, playback.time, skinForDoc(source)).locals[index];
       const delta = (Math.atan2(end[1] - origin[1], end[0] - origin[0])
         - Math.atan2(start[1] - origin[1], start[0] - origin[0])) * 180 / Math.PI;
       if (animation) {
@@ -446,9 +571,22 @@ export function App() {
   };
 
   const selectSkin = (id: Id) => {
+    if (id !== selectedSkinId) {
+      revisionRef.current++;
+      if (pins.length || savingRef.current || loaded?.project) setDirty(true);
+    }
     setSelectedSkinId(id); setError(null); setDraftDoc(null); setGestureDoc(null);
     setPathPaint(null); setMeshEdit(false); setSelectedMeshVertex(null);
     setPlayback(p => ({ ...p, playing: false }));
+  };
+  const changeSkinPins = (ids: Id[]) => {
+    if (!doc || !loaded || !skin) return;
+    const next = normalizeSkinPins(doc, ids);
+    if (next.length === pins.length && next.every((id, index) => id === pins[index])) return;
+    revisionRef.current++;
+    setUndo(history => [...history, snapshot(loaded)].slice(-100));
+    setRedo([]); setPinnedSkinIds(next); setDirty(true);
+    selectSkin(skin.id);
   };
   const renameSelectedSkin = (name: string) => {
     if (!doc || !skin) return;
@@ -482,6 +620,11 @@ export function App() {
     if (!doc || !selectedSlotId) return;
     const next = renameSlot(doc, selectedSlotId, name);
     if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
+  };
+  const duplicateSelectedSlot = () => {
+    if (!doc || !selectedSlotId) return;
+    const result = duplicateSlot(doc, selectedSlotId);
+    commitDoc(result.doc); setGraphClipboard(null); selectSlot(result.slot.id, result.doc);
   };
   const deleteSelectedSlot = () => {
     if (!doc || !selectedSlotId) return;
@@ -558,7 +701,11 @@ export function App() {
   };
   const changeColorCurve = (curve: Curve) => {
     if (!doc || !animation || !selectedColorCurveKey) return;
-    try { commitDoc(setSlotColorKeyCurve(doc, animation.id, selectedColorCurveKey.slotId, selectedColorCurveKey.time, curve)); }
+    try {
+      commitDoc(selectedColorCurveKey.kind === 'twoColor'
+        ? setGraphTrackKeyCurve(doc, animation.id, { kind: 'twoColor', slotId: selectedColorCurveKey.slotId, field: 'r' }, selectedColorCurveKey.time, curve)
+        : setSlotColorKeyCurve(doc, animation.id, selectedColorCurveKey.slotId, selectedColorCurveKey.time, curve));
+    }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const changeGraphKey = (track: GraphTrack, keyTime: number, value: number) => {
@@ -611,15 +758,39 @@ export function App() {
       return result.selection;
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); return null; }
   };
+  const moveSelectedTimelineKeys = (selection: GraphKeySelection[], deltaFrames: number): GraphKeySelection[] | null => {
+    if (!doc || !animation) return null;
+    try { const result = moveTimelineKeys(doc, animation.id, selection, deltaFrames); commitDoc(result.doc); return result.selection; }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); return null; }
+  };
+  const retimeSelectedTimelineKeys = (selection: GraphKeySelection[], operation: TimelineRetime): GraphKeySelection[] => {
+    if (!doc || !animation) throw new Error('Select an animation to retime keys.');
+    const result = retimeTimelineKeys(doc, animation.id, selection, operation);
+    commitDoc(result.doc);
+    return result.selection;
+  };
 
-  const selectBone = (id: Id | null) => { setSelectedBoneId(id); setSelectedBoneIds(id ? [id] : []); setSelectedSlotId(null); setSelectedCurveKey(null);
+  // One selected Dopesheet key opens its easing in the properties panel; a group is edited in the Graph.
+  const selectDopesheetKeys = (keys: GraphKeySelection[]) => {
+    setTimelineSelection(keys); setTimelineGraphContext(keys);
+    const only = keys.length === 1 ? keys[0] : null;
+    setSelectedCurveKey(only?.target.kind === 'bone' ? { boneId: only.target.boneId, channel: only.target.channel, time: only.time } : null);
+    setSelectedColorCurveKey(
+      only?.target.kind === 'slot' ? { slotId: only.target.slotId, time: only.time, kind: 'color' }
+      : only?.target.kind === 'twoColor' ? { slotId: only.target.slotId, time: only.time, kind: 'twoColor' }
+      : null,
+    );
+  };
+
+  const selectBone = (id: Id | null) => { setTimelineGraphContext([]); setSelectedBoneId(id); setSelectedBoneIds(id ? [id] : []); setSelectedSlotId(null); setSelectedCurveKey(null);
     setSelectedColorCurveKey(null); setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null); };
   const toggleBoneSelection = (id: Id) => {
     const next = selectedBoneIds.includes(id) ? selectedBoneIds.filter(item => item !== id) : [...selectedBoneIds, id];
     setSelectedBoneIds(next); setSelectedBoneId(next.at(-1) ?? null); setSelectedSlotId(null);
   };
-  const selectSlot = (id: Id) => {
-    const slot = doc?.slots.find(s => s.id === id);
+  const selectSlot = (id: Id, sourceDoc = doc) => {
+    setTimelineGraphContext([]);
+    const slot = sourceDoc?.slots.find(s => s.id === id);
     if (!slot) return;
     setSelectedSlotId(id);
     setSelectedAttachment(null);
@@ -629,7 +800,7 @@ export function App() {
     setSelectedColorCurveKey(null);
     setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
   };
-  const editSlotSetup = (patch: { attachmentName?: string | null; blend?: BlendMode; color?: RGBA }) => {
+  const editSlotSetup = (patch: { attachmentName?: string | null; blend?: BlendMode; color?: RGBA; darkColor?: RGBA | null }) => {
     if (!doc || !selectedSlotId || animation) return;
     try { commitDoc(changeSlotSetup(doc, selectedSlotId, patch));
       if (patch.attachmentName !== undefined) { setPathPaint(null); setMeshEdit(false); setSelectedMeshVertex(null); } }
@@ -652,16 +823,51 @@ export function App() {
     try {
       if (animation) {
         const time = Math.round(playback.time * doc.fps) / doc.fps;
-        commitDoc(setSlotColorKey(doc, animation.id, selectedSlotId, time, color));
+        if (twoColorKeys(animation, selectedSlotId).length > 0) {
+          commitDoc(setSlotTwoColorKey(doc, animation.id, selectedSlotId, time, color, activeSlotDarkColor ?? BLACK));
+        } else {
+          commitDoc(setSlotColorKey(doc, animation.id, selectedSlotId, time, color));
+        }
         setPlayback(p => ({ ...p, time, playing: false }));
       } else commitDoc(changeSlotSetup(doc, selectedSlotId, { color }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  const toggleSlotDarkColor = (enabled: boolean) => {
+    if (!doc || !selectedSlotId) return;
+    try { commitDoc(changeSlotSetup(doc, selectedSlotId, { darkColor: enabled ? { ...BLACK } : null })); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeSlotDarkColor = (dark: RGBA) => {
+    if (!doc || !selectedSlotId) return;
+    try {
+      if (animation) {
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setSlotTwoColorKey(doc, animation.id, selectedSlotId, time, activeSlotColor ?? { r: 1, g: 1, b: 1, a: 1 }, dark));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } else commitDoc(changeSlotSetup(doc, selectedSlotId, { darkColor: dark }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
   const keySlotColor = () => { if (activeSlotColor) changeSlotColor(activeSlotColor); };
+  const keySlotTwoColor = () => {
+    if (!doc || !animation || !selectedSlotId) return;
+    const time = Math.round(playback.time * doc.fps) / doc.fps;
+    try {
+      commitDoc(setSlotTwoColorKey(doc, animation.id, selectedSlotId, time, activeSlotColor ?? { r: 1, g: 1, b: 1, a: 1 }, activeSlotDarkColor ?? BLACK));
+      setPlayback(p => ({ ...p, time, playing: false }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
   const deleteColorKey = (time: number) => {
     if (!doc || !animation || !selectedSlotId) return;
     try { commitDoc(removeSlotColorKey(doc, animation.id, selectedSlotId, time));
       if (selectedColorCurveKey?.slotId === selectedSlotId && selectedColorCurveKey.time === time) setSelectedColorCurveKey(null); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const deleteTwoColorKey = (time: number) => {
+    if (!doc || !animation || !selectedSlotId) return;
+    try { commitDoc(removeSlotTwoColorKey(doc, animation.id, selectedSlotId, time));
+      if (selectedColorCurveKey?.kind === 'twoColor' && selectedColorCurveKey.slotId === selectedSlotId && Math.abs(selectedColorCurveKey.time - time) < 1e-8) {
+        setSelectedColorCurveKey(null);
+      } }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const moveColorKey = (slotId: Id, fromTime: number, toTime: number) => {
@@ -827,7 +1033,7 @@ export function App() {
     const slot = at.doc.slots.find(item => item.id === at.slotId);
     const attachment = at.doc.skins.find(item => item.id === skinId)?.entries.find(entry => entry.slotId === at.slotId && entry.key === key)?.attachment;
     try {
-      const world = poseAt(at.doc, null, 0).world[at.doc.bones.findIndex(bone => bone.id === slot?.boneId)];
+      const world = poseAt(at.doc, null, 0, skinForDoc(at.doc)).world[at.doc.bones.findIndex(bone => bone.id === slot?.boneId)];
       if (!world || attachment?.type !== 'mesh') return;
       const count = attachment.vertices.weighted ? attachment.vertices.influences.length : attachment.vertices.xy.length / 2;
       commitDoc(addMeshVertex(at.doc, skinId, at.slotId, key, ...inverseTransformPoint(world, wx, wy)));
@@ -905,6 +1111,20 @@ export function App() {
     try { commitDoc(convertRegionToMesh(doc, skinId, selectedSlotId, key)); setMeshEdit(true); setSelectedMeshVertex(0); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  const meshAction = (action: (doc: SkeletonDoc, skin: string, slot: string, key: string)=>SkeletonDoc) => {
+    if(!doc||!meshSource||!selectedSlotId||!meshKey||animation) return;
+    try { commitDoc(action(doc,meshSource.id,selectedSlotId,meshKey)); setError(null); setSelectedMeshVertex(null); }
+    catch(e) { setError(e instanceof Error?e.message:String(e)); }
+  };
+  const closeMeshOutline = () => {
+    if(!doc||!skin||!meshSlot||!meshSource||!meshKey||meshOutline.length<6) return;
+    try {
+      const world=poseAt(doc,null,0,previewSkin).world[doc.bones.findIndex(b=>b.id===meshSlot.boneId)];
+      const local=meshOutline.flatMap((x,i)=>i%2?[]:inverseTransformPoint(world,x,meshOutline[i+1]));
+      commitDoc(replaceMeshHull(doc,meshSource.id,meshSlot.id,meshKey,local));
+      setMeshMode('modify'); setMeshOutline([]); setSelectedMeshVertex(null); setError(null); return true;
+    } catch(e) { setError(e instanceof Error?e.message:String(e)); }
+  };
   const editMeshVertex = (skinId: Id, key: string, vertex: number, x: number, y: number) => {
     if (!doc || !selectedSlotId || animation) return;
     try { commitDoc(moveMeshVertex(doc, skinId, selectedSlotId, key, vertex, x, y)); }
@@ -918,12 +1138,12 @@ export function App() {
         const polygon = deformAttachment(doc, att);
         if (polygon?.vertices.weighted) {
           const slot = doc.slots.find(item => item.id === selectedSlotId);
-          const world = slot && poseAt(doc, null, 0, skin).world[doc.bones.findIndex(bone => bone.id === slot.boneId)];
+          const world = slot && poseAt(doc, null, 0, previewSkin).world[doc.bones.findIndex(bone => bone.id === slot.boneId)];
           if (!world) throw new Error('Polygon slot bone no longer exists.');
           const [wx, wy] = transformPoint(world, x, y);
-          commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy));
+          commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy, previewSkin ?? undefined));
         } else commitDoc(editPolygon(doc, skinId, selectedSlotId, key, { vertex, x, y }));
-      } else commitDoc(movePathVertex(doc, skinId, selectedSlotId, key, vertex, x, y));
+      } else commitDoc(movePathVertex(doc, skinId, selectedSlotId, key, vertex, x, y, previewSkin ?? undefined));
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
@@ -934,17 +1154,17 @@ export function App() {
       if (animation && att?.type === 'preserved' && ['clipping', 'boundingbox', 'path'].includes(att.spineType)
         && deformAttachment(doc, att)?.vertices.weighted) {
         const time = Math.round(playback.time * doc.fps) / doc.fps;
-        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, skin?.id));
+        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, previewSkin ?? undefined));
         setPlayback(p => ({ ...p, time, playing: false }));
         return;
       }
       if (!animation && att?.type === 'preserved' && ['clipping', 'boundingbox'].includes(att.spineType)
         && deformAttachment(doc, att)?.vertices.weighted) {
-        commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy));
+        commitDoc(movePolygonVertex(doc, skinId, selectedSlotId, key, vertex, wx, wy, previewSkin ?? undefined));
         return;
       }
       const slot = doc.slots.find(s => s.id === selectedSlotId);
-      const world = slot && poseAt(doc, animation, playback.time, skin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
+      const world = slot && poseAt(doc, animation, playback.time, previewSkin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
       if (!world) throw new Error('Path slot bone no longer exists.');
       const [x, y] = inverseTransformPoint(world, wx, wy);
       if (animation) editDeformVertex(skinId, key, vertex, x, y);
@@ -954,19 +1174,21 @@ export function App() {
   const dragMeshVertex = (skinId: Id, key: string, vertex: number, wx: number, wy: number) => {
     if (!doc || !selectedSlotId) return;
     const slot = doc.slots.find(s => s.id === selectedSlotId);
-    const attachment = doc.skins.find(s => s.id === skinId)?.entries.find(e => e.slotId === selectedSlotId && e.key === key)?.attachment;
-    if (animation && attachment?.type === 'mesh' && attachment.vertices.weighted) {
+    const targetMesh = animation && deformTimelineMesh(doc, doc.skins.find(item => item.id === skinId), selectedSlotId, key);
+    if (animation && targetMesh?.vertices.weighted) {
       try {
         const time = Math.round(playback.time * doc.fps) / doc.fps;
-        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, skin?.id));
+        commitDoc(setWeightedDeformWorldVertexKey(doc, animation.id, skinId, selectedSlotId, key, time, vertex, wx, wy, previewSkin ?? undefined));
         setPlayback(p => ({ ...p, time, playing: false }));
       } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
       return;
     }
-    const world = slot && poseAt(doc, animation, playback.time, skin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
+    const world = slot && poseAt(doc, animation, playback.time, previewSkin).world[doc.bones.findIndex(b => b.id === slot.boneId)];
     if (!world) return;
     try { const [x, y] = inverseTransformPoint(world, wx, wy);
-      if (animation) editDeformVertex(skinId, key, vertex, x, y); else editMeshVertex(skinId, key, vertex, x, y); }
+      if (animation) editDeformVertex(skinId, key, vertex, x, y);
+      else if(meshEdit && meshTarget?.type==='mesh' && !meshTarget.vertices.weighted) commitDoc(authorMeshVertex(doc,skinId,selectedSlotId,key,vertex,x,y));
+      else editMeshVertex(skinId, key, vertex, x, y); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const insertVertex = (skinId: Id, key: string) => {
@@ -1106,8 +1328,13 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (openingRef.current) return;
+      if (e.target instanceof Element && e.target.closest('.mix-preview-window, .ghosting-window')) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return; }
+      if (meshTrace && e.key === 'Escape') { e.preventDefault(); setMeshTrace(null); return; }
       if (isTextEntry(e.target as HTMLInputElement | null)) return;
+      if ((e.code === 'Space' || e.code === 'Enter') && e.target instanceof Element
+        && e.target.closest('.skin-list button, .skin-pins button, .skin-artwork button, .pinned-attachment-owner button, .empty-actions button, .dopesheet button')) return;
+      if (meshEdit && !animation && e.key==='Escape') { e.preventDefault(); if(meshMode==='new') {setMeshMode('modify');setMeshOutline([]);} else setMeshEdit(false); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoEdit() : undoEdit(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redoEdit(); return; }
       if (e.code === 'Space' && doc) { e.preventDefault();
@@ -1126,7 +1353,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, save, undo, redo, loaded, doc, animation, selectedBoneId, animatedLocal, playback.time, tool]);
+  }, [togglePlay, save, undo, redo, loaded, doc, animation, selectedBoneId, animatedLocal, playback.time, tool, meshEdit, meshMode, meshTrace, timelineSelection, timelineGraphContext]);
 
   // Read-only hooks for end-to-end tests and diagnostics.
   const latest = useRef({ loaded, error, skin, animation, playback });
@@ -1146,6 +1373,8 @@ export function App() {
 
   // A draw error belongs to what was shown; choosing something else clears it (and redraws, which may report again).
   const selectAnimation = (id: Id | null) => {
+    setTimelineSelection([]);
+    setTimelineGraphContext([]);
     setError(null);
     setDraftDoc(null);
     setAnimId(id);
@@ -1154,11 +1383,13 @@ export function App() {
     setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null);
     setPlayback(p => ({ ...p, time: 0, playing: false }));
     setFrameExportOpen(false);
+    if (id === null) { setMixPreviewOpen(false); setGhostingPanelOpen(false); }
     if (id !== null) setTool('select');
   };
 
   return (
     <div className="app" aria-busy={opening}>
+      <HelpWindow />
       {opening && !skeletonChoice && <div role="status" className="document-loading">Opening project…</div>}
       {skeletonChoice && <SpineSkeletonPicker skeletons={skeletonChoice.skeletons} onChoose={choice => {
         skeletonChoice.resolve(choice); setSkeletonChoice(null);
@@ -1166,16 +1397,16 @@ export function App() {
       <div className="app-content" inert={opening}>
       <header className="toolbar">
         <div className="toolbar-main">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">B</span></div>
+        <div className="brand"><span className="brand-mark" aria-hidden="true"><UiIcon name="brand" /></span><span className="brand-name">Bonework</span></div>
+        <HelpButton topic="bones" />
         <div className="toolbar-group file-actions" aria-label="Project actions">
         <IconButton icon="newFile" label="New" onClick={newProject} />
         <IconButton icon="open" label="Open…" onClick={() => void chooseAndOpen()} />
         <IconButton icon="save" label="Save" onClick={() => void save()} disabled={!doc} />
         <details className="toolbar-dropdown"><summary className="icon-btn" title="Export"><UiIcon name="export" /><span className="sr-only">Export</span></summary><div className="dropdown-menu">
-          <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); void exportSpine(); }} disabled={!doc}>Spine JSON + atlas + images…</button>
-          {(['png', 'gif', 'mp4', 'mov'] as const).map(format => <button key={format} disabled={!animation}
-            onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFrameFormat(format); setFrameStart(0); setFrameEnd(Math.ceil(duration * doc!.fps));
-              setError(null); setFrameExportOpen(true); }}>
+          <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); openExport('json'); }} disabled={!doc}>Spine JSON + atlas + images…</button>
+          {(['png', 'gif', 'mp4', 'mov'] as const).map(format => <button key={format} disabled={!doc?.animations.length}
+            onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); openExport(format); }}>
             {format === 'png' ? 'PNG frames…' : `${format.toUpperCase()}…`}</button>)}
         </div></details>
         </div>
@@ -1195,6 +1426,7 @@ export function App() {
             <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
             <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
             <label><input type="checkbox" checked={showImages} onChange={e => setShowImages(e.target.checked)} /> Images</label>
+            <label><input type="checkbox" checked={ghosting.enabled} onChange={e => setGhosting(g => ({ ...g, enabled: e.target.checked }))} /> Ghosting</label>
             <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setFitToken(t => t + 1); }}>Fit to content (F)</button>
           </div></details>
         </div>}
@@ -1216,65 +1448,84 @@ export function App() {
           <button className={tool === 'scaleX' ? 'tool-active' : ''} title="Scale X" aria-label="Scale X" onClick={() => setTool('scaleX')}>X</button>
           <button className={tool === 'scaleY' ? 'tool-active' : ''} title="Scale Y" aria-label="Scale Y" onClick={() => setTool('scaleY')}>Y</button>
         </nav>}
-        <section className="stage">
+        <section className={`stage ${doc && !animation ? 'setup-stage' : ''} ${meshTrace ? 'trace-preview' : ''}`}>
           {doc && skin ? (
             <ErrorBoundary resetKey={`${openCount}|${skin.id}|${animId ?? ''}`} onError={setError}>
               <Viewport
-                doc={renderDoc!} images={loaded!.images} skin={skin} animation={renderAnimation} time={playback.time}
-                showBones={showBones} showGrid={showGrid} showImages={showImages} axes={axes} fitToken={fitToken}
+                doc={tracePreview?.doc ?? renderDoc!} images={loaded!.images} skin={viewportSkin!} animation={renderAnimation} time={playback.time}
+                showBones={showBones} showGrid={showGrid} showImages={showImages} ghosting={ghosting} axes={axes} fitToken={fitToken}
                 selectedBoneId={selectedBoneId} selectedBoneIds={selectedBoneIds} tool={tool} onSelectBone={selectBone} onToggleBone={toggleBoneSelection} onCreateBone={createBone}
                 onDragBone={dragBone} onPreviewBone={(id, x, y) => dragBone(id, x, y, true)} onCancelBonePreview={() => setGestureDoc(null)}
                 onRotateBone={rotateBone}
                 onScaleBone={scaleBone}
                 onShearBone={shearBone}
-                selectedSlotId={selectedSlotId} meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex}
+                selectedSlotId={selectedSlotId} onSelectSlot={id => { selectSlot(id); setShowTree(true); }} meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex}
+                meshMode={meshMode} meshView={meshView} meshOutline={meshOutline}
+                onOutlinePoint={(x,y)=>setMeshOutline(p=>[...p,x,y])} onCloseOutline={closeMeshOutline}
+                onDeleteVertex={vertex=>meshAction((d,s,slot,k)=>deleteMeshVertex(d,s,slot,k,vertex))}
+                onConnectVertices={(a,b)=>meshAction((d,s,slot,k)=>connectMeshVertices(d,s,slot,k,a,b))}
                 onSelectMeshVertex={setSelectedMeshVertex} onDragMeshVertex={dragMeshVertex} onDragPathVertex={dragPathVertex}
                 pathPaint={!animation ? pathPaint : null} onPaintPath={paintPath} onAddMeshVertex={addVertexAt}
                 onStats={s => { statsRef.current = s; }} onError={setError}
               />
             </ErrorBoundary>
-          ) : !error && <div className="empty">Open a Spine .json, .spine or .bonework project</div>}
-          {doc && <div className="axes-switch" role="group" aria-label="Axes">
+          ) : !error && <div className="empty workspace-empty"><UiIcon name="brand" /><h1>Bonework</h1>
+            <div className="empty-actions"><button onClick={() => void chooseAndOpen()}><UiIcon name="open" />Open project</button>
+              <button onClick={newProject}><UiIcon name="newFile" />New project</button></div>
+            <p>Spine .spine · .json · .bonework</p></div>}
+          {doc && (!meshEdit || animation) && <div className="axes-switch" role="group" aria-label="Axes">
             {([['local', '⌖', 'Local axes'], ['parent', '⊞', 'Parent axes'], ['world', '⊕', 'World axes']] as const).map(([id, icon, label]) =>
               <button key={id} aria-label={label} title={label} className={axes === id ? 'active' : ''} onClick={() => setAxes(id)}>{icon}</button>)}
           </div>}
-          {doc && <div className="stage-hud"><button className={`mode-switch ${animation ? 'animate' : ''}`}
+          {doc && (!meshEdit || animation) && <div className="stage-hud"><button className={`mode-switch ${animation ? 'animate' : ''}`}
             aria-label="Switch Setup / Animate mode" title="Switch Setup / Animate mode" onClick={() => {
               if (animation) selectAnimation(null);
               else if (doc.animations.length) selectAnimation(doc.animations[0].id);
               else createAnimation();
-            }}>{animation ? 'Animate ▾' : 'Setup ▾'}</button><span>{axes.toUpperCase()}</span>
-            <strong>{selectedSlotId ? doc.slots.find(slot => slot.id === selectedSlotId)?.name
-              : doc.bones.find(bone => bone.id === selectedBoneId)?.name ?? 'No selection'}</strong>
+            }}>{animation ? 'Animate' : 'Setup'}</button>
           </div>}
-          {error && <div className="error" role="alert">{error}</div>}
-          {notice && !error && <div className="notice" role="status">{notice}</div>}
-          {frameExportOpen && animation && <div className="frame-export" role="dialog" aria-label={`Export ${frameFormat === 'png' ? 'PNG sequence' : frameFormat.toUpperCase()}`}>
-            <h2>Export {frameFormat === 'png' ? 'PNG sequence' : frameFormat.toUpperCase()}</h2>
-            <p>{frameFormat === 'mp4' ? 'Opaque video' : 'Transparent frames'} · {doc!.fps} fps · fixed crop across the range</p>
-            <div className="frame-export-fields">
-              <label>Width<input aria-label="Export width" type="number" min="1" max="2048" value={frameWidth}
-                onChange={e => setFrameWidth(Number(e.target.value))} disabled={frameExportBusy} /></label>
-              <label>Height<input aria-label="Export height" type="number" min="1" max="2048" value={frameHeight}
-                onChange={e => setFrameHeight(Number(e.target.value))} disabled={frameExportBusy} /></label>
-              <label>Start frame<input aria-label="Export start frame" type="number" min="0" value={frameStart}
-                onChange={e => setFrameStart(Number(e.target.value))} disabled={frameExportBusy} /></label>
-              <label>End frame<input aria-label="Export end frame" type="number" min="0" value={frameEnd}
-                onChange={e => setFrameEnd(Number(e.target.value))} disabled={frameExportBusy} /></label>
-            </div>
-            <div className="frame-export-actions"><button disabled={frameExportBusy} onClick={() => setFrameExportOpen(false)}>Cancel</button>
-              <button disabled={frameExportBusy} onClick={() => void exportFrames()}>Choose location and export</button></div>
-            {frameExportProgress && <p role="status">{frameExportProgress}</p>}
+          {doc && !animation && <MeshToolbar name={meshKey ?? undefined} kind={meshTarget?.type==='region'||meshTarget?.type==='mesh'?meshTarget.type:undefined}
+            editing={meshEdit && meshTarget?.type==='mesh'} mode={meshMode} view={meshView} onView={setMeshView}
+            points={meshOutline.length/2} vertices={meshTarget?.type==='mesh'?meshTarget.uvs.length/2:0} selected={selectedMeshVertex}
+            onStart={()=>{setTool('select');setPathPaint(null); if(meshTarget?.type==='region') convertMesh(meshSource!.id,meshKey!);else setMeshEdit(true);}}
+            onFinish={()=>{if(meshMode==='new'&&!closeMeshOutline())return;setMeshEdit(false);setMeshOutline([]);}} onMode={mode=>{if(mode==='new'&&meshMode==='new'){closeMeshOutline();return;}setMeshMode(mode);setSelectedMeshVertex(null);setMeshOutline([]);}}
+            onReset={()=>meshAction(replaceMeshHull)} onGenerate={()=>meshAction(generateMeshVertices)}
+            onTrace={()=>{setSelectedMeshVertex(null);setMeshTrace({...DEFAULT_TRACE_OPTIONS});}}
+            traceDisabled={meshTarget?.type==='mesh' && meshTarget.vertices.weighted}
+            trace={meshTrace && tracePreview ? {options:meshTrace,count:tracePreview.count,note:tracePreview.note,error:tracePreview.error,
+              onChange:setMeshTrace,onCancel:()=>setMeshTrace(null),onApply:()=>{if(tracePreview.doc){commitDoc(tracePreview.doc);setMeshTrace(null);setSelectedMeshVertex(null);setMeshMode('modify');}}} : undefined}
+            onSplit={()=>{if(meshSource&&meshKey) insertVertex(meshSource.id,meshKey);}}
+            onDelete={()=>{if(meshSource&&meshKey) deleteVertex(meshSource.id,meshKey);}}
+            onCloseHull={closeMeshOutline} onCancelHull={()=>{setMeshMode('modify');setMeshOutline([]);}} onUndoPoint={()=>setMeshOutline(p=>p.slice(0,-2))}/>}
+          {error && !frameExportOpen && <div className="error" role="alert">{error}</div>}
+          {notice && !error && <div className="notice" role="status">{notice}
+            {exportWarnings.length > 0 && <details className="export-warnings"><summary>Export warnings ({exportWarnings.length})</summary>
+              <ul>{exportWarnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
           </div>}
+          {frameExportOpen && doc && <ExportDialog hasSkinMix={pins.length > 0} doc={doc} name={loaded!.name} format={frameFormat}
+            render={{ animationId: exportAnimationId, skinId: exportSkinId, width: frameWidth, height: frameHeight,
+              start: frameStart, end: frameEnd, fps: exportFps, transparent: exportTransparent, background: exportBackground }}
+            atlas={atlasSettings} onAtlas={settings => { setAtlasSettings(settings); revisionRef.current++; setDirty(true); }} busy={frameExportBusy} progress={frameExportProgress} error={error}
+            onFormat={setFrameFormat} onClose={() => setFrameExportOpen(false)}
+            onExport={() => void (frameFormat === 'json' ? exportSpine() : exportFrames())}
+            onRender={r => {
+              const changed = r.animationId !== exportAnimationId || r.fps !== exportFps;
+              const chosen = doc.animations.find(a => a.id === r.animationId);
+              setExportAnimationId(r.animationId); setExportSkinId(r.skinId); setExportFps(r.fps);
+              setFrameWidth(r.width); setFrameHeight(r.height); setFrameStart(changed ? 0 : r.start);
+              setFrameEnd(changed && chosen ? Math.ceil(animationDuration(chosen) * r.fps) : r.end);
+              setExportTransparent(r.transparent); setExportBackground(r.background);
+            }} />}
         </section>
+      </main>
         {doc && skin && <div className="right-dock">
           <nav className="panel-rail" aria-label="Right panels">
             <button aria-label="Toggle Tree" title="Tree" className={showTree ? 'active' : ''} onClick={() => setShowTree(v => !v)}>☷</button>
             <button aria-label="Toggle Transform" title="Transform" className={showTransform ? 'active' : ''} onClick={() => setShowTransform(v => !v)}>⤢</button>
           </nav>
-          <Sidebar doc={gestureDoc ?? doc} skin={skin} animations={doc.animations} selected={animId} onSelect={selectAnimation} warnings={loaded!.warnings}
+          <Sidebar key={openCount} onMoveConstraint={(kind,name,delta)=>{if(doc&&!animation)commitDoc(moveConstraint(doc,kind,name,delta));}} doc={renderDoc!} skin={renderDoc!.skins.find(candidate => candidate.id === skin.id) ?? skin} previewSkin={renderSkin!} images={loaded!.images} pinnedSkinIds={pins} onChangeSkinPins={changeSkinPins} animations={doc.animations} selected={animId} onSelect={selectAnimation} warnings={loaded!.warnings}
           onSelectSkin={selectSkin} onRenameSkin={renameSelectedSkin} onDuplicateSkin={duplicateSelectedSkin} onDeleteSkin={deleteSelectedSkin}
-          onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameSlot={renameSelectedSlot} onDeleteSlot={deleteSelectedSlot}
+          onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameSlot={renameSelectedSlot} onDuplicateSlot={duplicateSelectedSlot} onDeleteSlot={deleteSelectedSlot}
           onRenameAttachment={renameSlotAttachment} onDeleteAttachment={deleteSlotAttachment}
           selectedAttachmentKey={selectedAttachment && selectedAttachment.slotId === selectedSlotId ? selectedAttachment.key : null}
           onSelectAttachment={selectAttachment} onToggleAttachmentVisible={toggleAttachmentVisible}
@@ -1282,8 +1533,11 @@ export function App() {
           selectedBoneId={selectedBoneId} onSelectBone={selectBone} onChangeBone={editBone} onReparentBone={changeBoneParent}
           selectedSlotId={selectedSlotId} onSelectSlot={selectSlot} onChangeSlotSetup={editSlotSetup} onChangeRegion={editRegion}
           activeAttachmentKey={activeAttachmentKey} onKeySlotAttachment={keySlotAttachment} onDeleteSlotKey={deleteSlotKey}
-          activeSlotColor={activeSlotColor} onChangeSlotColor={changeSlotColor} onKeySlotColor={keySlotColor} onDeleteSlotColorKey={deleteColorKey}
-          drawOrder={currentDrawOrder} onMoveSlotOrder={moveSlotOrder} onKeyDrawOrder={keyDrawOrder} onDeleteDrawOrderKey={deleteOrderKey}
+          activeSlotColor={activeSlotColor} activeSlotDarkColor={activeSlotDarkColor}
+          onChangeSlotColor={changeSlotColor} onToggleSlotDarkColor={toggleSlotDarkColor} onChangeSlotDarkColor={changeSlotDarkColor}
+          onKeySlotColor={keySlotColor} onKeySlotTwoColor={keySlotTwoColor}
+          onDeleteSlotColorKey={deleteColorKey} onDeleteSlotTwoColorKey={deleteTwoColorKey}
+          drawOrder={currentDrawOrder} slotStates={pose?.slots} onMoveSlotOrder={moveSlotOrder} onKeyDrawOrder={keyDrawOrder} onDeleteDrawOrderKey={deleteOrderKey}
           onReplaceSkinImage={() => void replaceSkinImage()}
           meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex} onSelectMeshVertex={setSelectedMeshVertex} onToggleMeshEdit={() => { setTool('select'); setMeshEdit(v => !v); setPathPaint(null); setSelectedMeshVertex(null); setPlayback(p => ({ ...p, playing: false })); }}
           pathPaint={pathPaint} onPathPaintChange={options => { setPathPaint(options); if (options) setMeshEdit(false); }}
@@ -1311,8 +1565,8 @@ export function App() {
           onKeyBone={keyBone} onPreviewBone={previewBone}
           onSeekKey={time => setPlayback(p => ({ ...p, time, playing: false }))} />
         </div>}
-      </main>
-      {doc && (showDopesheet || showGraph) && <section className={`bottom-dock ${timelineCollapsed ? 'collapsed' : ''}`} aria-label="Animation editors" style={{ flexBasis: timelineCollapsed ? 32 : dockHeight }}
+
+      {doc && animation && (showDopesheet || showGraph) && <section className={`bottom-dock ${timelineCollapsed ? 'collapsed' : ''}`} aria-label="Animation editors" style={{ height: timelineCollapsed ? 32 : dockHeight }}
         onPointerEnter={() => { dockHoverRef.current = true; }} onPointerLeave={() => { dockHoverRef.current = false; }}>
         <div className="timeline-resize" role="separator" aria-label="Resize animation editors" aria-orientation="horizontal"
           aria-valuenow={dockHeight} aria-valuemin={240} aria-valuemax={Math.max(240, window.innerHeight - 220)} tabIndex={0}
@@ -1330,6 +1584,21 @@ export function App() {
         <div className="bottom-tabs" role="tablist" aria-label="Animation editors">
           {showDopesheet && <button role="tab" disabled={!animation} aria-selected={bottomTab === 'dopesheet' || !showGraph} className={bottomTab === 'dopesheet' || !showGraph ? 'active' : ''} onClick={() => setBottomTab('dopesheet')}>Dopesheet</button>}
           {showGraph && <button role="tab" disabled={!animation} aria-selected={bottomTab === 'graph' || !showDopesheet} className={bottomTab === 'graph' || !showDopesheet ? 'active' : ''} onClick={() => setBottomTab('graph')}>Graph</button>}
+          <button
+            ref={ghostingTriggerRef}
+            type="button"
+            className="ghosting-trigger"
+            aria-pressed={ghosting.enabled}
+            title="Toggle and configure onion-skinning ghosts for neighboring frames"
+            onClick={() => {
+              if (!ghostingPanelOpen) {
+                if (!ghosting.enabled) setGhosting(g => ({ ...g, enabled: true }));
+                setGhostingPanelOpen(true);
+              } else {
+                setGhostingPanelOpen(false);
+              }
+            }}
+          >Ghosting</button>
           <span className="bottom-tabs-spacer" />
           {draftDoc && <span className="manual-pose-notice">Unkeyed pose · press K</span>}
           <button aria-label="Key selected bone" title="Key selected transform (K)" disabled={!animation || !selectedBoneId}
@@ -1337,34 +1606,58 @@ export function App() {
           <label title="Key changes made with viewport tools and transform fields"><input type="checkbox" checked={autoKey} onChange={e => setAutoKey(e.target.checked)} /> Auto Key</label>
         </div>
         {!animation ? <div className="timeline-setup-hint">Setup mode</div>
-        : (bottomTab === 'dopesheet' || !showGraph) && showDopesheet ? <Dopesheet doc={doc} animation={animation} selectedBoneId={selectedBoneId} selectedSlotId={selectedSlotId}
+        : (bottomTab === 'dopesheet' || !showGraph) && showDopesheet ? <Dopesheet key={`${openCount}-${animation.id}`} doc={doc} animation={animation} selectedBoneId={selectedBoneId} selectedSlotId={selectedSlotId}
         time={playback.time} onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))}
-        onSelectBone={selectBone} onMoveKey={moveBoneKey} onSelectKey={(boneId, channel, time) => {
-          setSelectedColorCurveKey(null); setSelectedCurveKey({ boneId, channel, time }); }}
-        selectedCurveKey={selectedCurveKey} onSelectSlot={selectSlot} onMoveSlotKey={moveSlotKey}
-        onMoveSlotColorKey={moveColorKey} onMoveDrawOrderKey={moveOrderKey}
-        selectedColorCurveKey={selectedColorCurveKey}
-        onDeleteBoneKey={deleteBoneKeyAt} onDeleteSlotKey={deleteSlotAttachmentKeyAt} onDeleteSlotColorKey={deleteSlotColorKeyAt}
-        onDeleteDrawOrderKey={deleteOrderKey}
-        onSelectSlotColorKey={(slotId, time) => { selectSlot(slotId); setSelectedColorCurveKey({ slotId, time }); }} />
+        onSelectBone={selectBone} onSelectSlot={selectSlot} selection={timelineSelection} onSelection={selectDopesheetKeys}
+        onMoveKeys={moveSelectedTimelineKeys} onRetimeKeys={retimeSelectedTimelineKeys} onCopyKeys={copySelectedGraphKeys} onDeleteKeys={deleteSelectedGraphKeys} onPasteKeys={pasteSelectedGraphKeys}
+        canPaste={!!graphClipboard} pasteMode={graphPasteMode} onPasteMode={setGraphPasteMode} />
         : <GraphPanel key={`${openCount}-${animation.id}`} tracks={allGraphTracks} canPaste={!!graphClipboard}
+          selection={timelineSelection} onSelection={setTimelineSelection}
           pasteMode={graphPasteMode} onPasteMode={setGraphPasteMode}
-          deformVertexCount={graphDeformVertexCount(doc, skin!, selectedSlotId, activeAttachmentKey)}
+          deformVertexCount={graphSkin ? graphDeformVertexCount(doc, graphSkin, selectedSlotId, activeAttachmentKey) : 0}
           deformVertex={graphVertex} onDeformVertex={setGraphVertex} fps={doc.fps} time={playback.time}
           onSeek={time => setPlayback(p => ({ ...p, time, playing: false }))} onChange={changeGraphKey} onCurve={changeGraphCurve} onCurves={changeGraphCurves} onEditKeys={editGraphKeys}
           onCopyKeys={copySelectedGraphKeys} onDeleteKeys={deleteSelectedGraphKeys} onPasteKeys={pasteSelectedGraphKeys}
           onPreviewCurve={edit => { if (edit) changeGraphCurve(edit.track, edit.time, edit.curve, true); else setGestureDoc(null); }}
           onPreviewKeys={changes => { if (changes) editGraphKeys(changes, true); else setGestureDoc(null); }} />}
       </section>}
-      {doc && (
+      {doc && animation && (
         <PlaybackBar
           playback={playback} duration={duration} fps={doc.fps} enabled={animation !== null}
+          mixPreviewOpen={mixPreviewOpen} mixTriggerRef={mixPreviewTriggerRef}
           onToggle={togglePlay}
           onReverse={playReverse} onStop={stop}
           onLoop={loop => setPlayback(p => ({ ...p, loop }))}
           onSpeed={speed => setPlayback(p => ({ ...p, speed }))}
           onFrame={frame => setPlayback(p => ({ ...p, time: Math.max(0, Math.round(frame)) / doc.fps, playing: false }))}
           onFps={changeFps}
+          onToggleMixPreview={() => setMixPreviewOpen(open => !open)}
+        />
+      )}
+      {mixPreviewOpen && doc && loaded && viewportSkin && renderAnimation && (
+        <MixPreview
+          key={`${openCount}-${renderAnimation.id}`}
+          doc={renderDoc!}
+          skin={viewportSkin}
+          images={loaded.images}
+          from={renderAnimation}
+          sourceTime={playback.time}
+          onClose={() => {
+            setMixPreviewOpen(false);
+            const trigger = mixPreviewTriggerRef.current;
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+          }}
+        />
+      )}
+      {ghostingPanelOpen && doc && animation && (
+        <GhostingPanel
+          settings={ghosting}
+          onChange={setGhosting}
+          onClose={() => {
+            setGhostingPanelOpen(false);
+            const trigger = ghostingTriggerRef.current;
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+          }}
         />
       )}
       </div>

@@ -1,0 +1,30 @@
+.mesh-toolbar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; padding: 6px 8px; border: 1px solid #545b61; border-radius: 5px; background: #292d31; box-shadow: 0 3px 12px #0004; z-index: 3; }
+.mesh-toolbar header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.mesh-toolbar header strong { color: #f7c560; font-size: 11px; letter-spacing: 1px; }
+.mesh-toolbar header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mesh-toolbar header small { color: #aab3bb; }
+.mesh-toolbar button { padding: 3px 6px; font-size: 11px; white-space: nowrap; }
+.mesh-toolbar button[aria-pressed=true] { background: #5b4c2e; border-color: #d5ae5a; color: #ffe1a0; }
+.mesh-tool-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.mesh-tool-separator { height: 22px; border-left: 1px solid #535960; margin: 0 4px; }
+.mesh-tool-options { margin-top: 8px; color: #b7c0c8; font-size: 11px; gap: 10px; }
+.mesh-tool-options label { display: flex; align-items: center; gap: 4px; }
+.mesh-tool-hint { display: none; }
+.mesh-launch { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 3; padding: 6px 14px; }
+.mesh-toolbar p { font-size: 12px; color: #aab3bb; margin: 0; }
+.mesh-trace-controls { max-width: 620px; }
+.mesh-trace-controls label { display: flex; gap: 4px; align-items: center; font-size: 11px; }
+.mesh-trace-controls input { width: 48px; padding: 3px; }
+.mesh-trace-actions { display: flex; gap: 5px; margin-left: auto; }
+.mesh-trace-controls p { margin-top: 7px; line-height: 1.4; }
+.mesh-trace-controls .trace-error { color: #ffad9c; }
+.mesh-trace-apply { background: #375b45; border-color: #699a77; }
+.stage.trace-preview .viewport { pointer-events: none; }
+.stage.setup-stage .viewport { bottom: 112px; }
+.workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: 580px; }
+.workspace:has(.setup-stage) .right-dock .inspector-popover { position: static; order: -1; flex: 0 0 270px; width: 270px; box-shadow: none; }
+@media(max-width:1100px) {
+  .workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: 480px; }
+  .workspace:has(.setup-stage) .right-dock .inspector-popover { flex-basis: 200px; width: 200px; }
+  .stage.setup-stage .viewport { bottom: 135px; }
+}

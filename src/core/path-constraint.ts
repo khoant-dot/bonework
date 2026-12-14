@@ -5,7 +5,9 @@ import { createSlot, type Animation, type MeshAttachment, type SkeletonDoc, type
 import { inverseTransformPoint, updateWorldBranch, type Pose } from './pose';
 import { meshWorldVertices } from './vertices';
 import { decodeMeshVertices } from '../io/spine-json/mesh';
-import { deformAt } from './deform';
+import { poseDeformAt } from './deform';
+import { ownSkinEntry } from './lookup';
+import { skinAttachmentSource } from './skin-preview';
 
 export interface PathConstraintInfo {
   name: string; boneIds: Id[]; targetSlotId: Id; order: number;
@@ -56,8 +58,8 @@ function samplesForPath(doc: SkeletonDoc, pose: Pose, skin: Skin, slotId: Id): {
   const slot = doc.slots.find(s => s.id === slotId);
   const state = slot && pose.slots[doc.slots.indexOf(slot)];
   if (!slot || !state?.attachmentKey) return null;
-  const entry = skin.entries.find(e => e.slotId === slotId && e.key === state.attachmentKey)
-    ?? doc.skins[0]?.entries.find(e => e.slotId === slotId && e.key === state.attachmentKey);
+  const source = skinAttachmentSource(doc, skin, slotId, state.attachmentKey);
+  const entry = source && ownSkinEntry(source, slotId, state.attachmentKey);
   const raw = entry?.attachment.type === 'preserved' && entry.attachment.spineType === 'path' ? entry.attachment.raw : null;
   if (!raw || !Array.isArray(raw.vertices) || !Number.isInteger(raw.vertexCount)) return null;
   const closed = raw.closed === true;
@@ -72,11 +74,8 @@ function samplesForPath(doc: SkeletonDoc, pose: Pose, skin: Skin, slotId: Id): {
   if (boneIndex < 0) return null;
   const fake: MeshAttachment = { type: 'mesh', name: state.attachmentKey, color: { r: 1, g: 1, b: 1, a: 1 },
     uvs: Array(count * 2).fill(0), triangles: [], vertices, hull: 0 };
-  const source = skin.entries.some(item => item.slotId === slotId && item.key === state.attachmentKey)
-    ? skin : doc.skins[0];
   const deform = pose.deformContext && source
-    ? deformAt(pose.deformContext.animation, source.name, slot.name, state.attachmentKey,
-      fake, pose.deformContext.time) : undefined;
+    ? poseDeformAt(pose.deformContext, source.name, slot.name, state.attachmentKey, fake) : undefined;
   const world = meshWorldVertices(doc, pose, fake, pose.world[boneIndex], deform);
   const points = Array.from({ length: closed ? count + 1 : count - 2 }, (_, i): [number, number] => {
     const index = (i + 1) % count;
@@ -120,14 +119,14 @@ function atDistance(samples: Sample[], distance: number, closed: boolean): Sampl
 
 /** Preview cubic path attachments in fixed/percent position and spacing modes. */
 export function applyPathConstraint(doc: SkeletonDoc, pose: Pose, anim: Animation | null, time: number,
-  info: PathConstraintInfo, skin: Skin): void {
+  info: PathConstraintInfo, skin: Skin, settingsOverride?: ReturnType<typeof pathValuesAt>): void {
   if (!info.supported) return;
   if (!skinAllowsConstraint(skin, 'path', info.name, info.skinRequired)) return;
   if (!isSlotActive(doc, pose, doc.slots.findIndex(slot => slot.id === info.targetSlotId))) return;
   const path = samplesForPath(doc, pose, skin, info.targetSlotId);
   if (!path || path.samples.length < 2) return;
   const { samples, closed } = path;
-  const settings = pathValuesAt(info, anim, time);
+  const settings = settingsOverride ?? pathValuesAt(info, anim, time);
   const total = samples.at(-1)!.length;
   let position = info.positionMode === 'percent' ? settings.position * total : settings.position;
   for (const id of info.boneIds) {
@@ -202,7 +201,7 @@ export function addPathConstraint(doc: SkeletonDoc, boneIds: Id[], targetSlotId:
   }
   const names = new Set((doc.extras.path ?? []).filter(record).map(v => v.name));
   let name = 'pathConstraint', n = 2; while (names.has(name)) name = `pathConstraint${n++}`;
-  const raw = { name, order: (doc.extras.ik?.length ?? 0) + (doc.extras.transform?.length ?? 0) + (doc.extras.path?.length ?? 0),
+  const raw = { name, order: nextConstraintOrder(doc),
     bones: bones.map(b => b!.name), target: slot.name, positionMode: 'fixed', spacingMode: 'fixed',
     rotateMode: 'tangent', position: 0, spacing: 0, rotateMix: 1, translateMix: 1 };
   return { ...doc, extras: { ...doc.extras, path: [...(doc.extras.path ?? []), raw] } };
@@ -264,3 +263,4 @@ export function removePathConstraint(doc: SkeletonDoc, name: string): SkeletonDo
     skins: withoutSkinConstraint(doc, 'path', name) };
 }
 import { isSlotActive } from './skin-activation';
+import { nextConstraintOrder } from './constraint-order';

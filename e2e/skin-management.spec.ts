@@ -21,7 +21,7 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
     await sidebarTab(page, 'Skins');
     const list = page.locator('.skin-list');
     const item = (name: string) => list.locator(`button[title="${name}"]`);
-    await expect(list.locator('button')).toHaveCount(3);
+    await expect(list.locator('.skin-select')).toHaveCount(3);
 
     // The default skin holds shared attachments: it cannot be renamed or deleted.
     await item('default').click();
@@ -59,17 +59,17 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
     await expect(page.getByRole('alert')).toContainText('A skin named "spare" already exists.');
     await copyName.fill('outfit/alt');
     await page.getByRole('button', { name: 'Confirm duplicate skin', exact: true }).click();
-    await expect(list.locator('button')).toHaveCount(4);
+    await expect(list.locator('.skin-select')).toHaveCount(4);
     await expect(item('outfit/alt')).toHaveAttribute('aria-pressed', 'true');
 
     // Delete asks for confirmation; cancelling keeps the skin; confirming removes it and selects default.
     await page.getByRole('button', { name: 'Delete skin', exact: true }).click();
     await expect(page.getByRole('group', { name: 'Confirm skin deletion' })).toBeVisible();
     await page.getByRole('group', { name: 'Confirm skin deletion' }).getByRole('button', { name: 'Cancel' }).click();
-    await expect(list.locator('button')).toHaveCount(4);
+    await expect(list.locator('.skin-select')).toHaveCount(4);
     await page.getByRole('button', { name: 'Delete skin', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm delete skin', exact: true }).click();
-    await expect(list.locator('button')).toHaveCount(3);
+    await expect(list.locator('.skin-select')).toHaveCount(3);
     await expect(item('default')).toHaveAttribute('aria-pressed', 'true');
 
     // Undo brings the deleted skin back.
@@ -87,7 +87,7 @@ test('skins can be renamed, duplicated and deleted with undo, clear errors, and 
   try {
     await sidebarTab(reopened.page, 'Skins');
     const list = reopened.page.locator('.skin-list');
-    await expect(list.locator('button')).toHaveCount(3);
+    await expect(list.locator('.skin-select')).toHaveCount(3);
     await expect(list.locator('button[title="outfit/gold"]')).toHaveCount(1);
     await expect(list.locator('button[title="outfit/alt"]')).toHaveCount(0);
   } finally { await reopened.app.close(); }

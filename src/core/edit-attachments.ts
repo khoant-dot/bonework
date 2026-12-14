@@ -74,7 +74,7 @@ export function changeRegion(doc: SkeletonDoc, skinId: Id, slotId: Id, key: stri
   return { ...doc, skins };
 }
 
-export function changeSlotSetup(doc: SkeletonDoc, slotId: Id, patch: { attachmentName?: string | null; blend?: BlendMode; color?: RGBA }): SkeletonDoc {
+export function changeSlotSetup(doc: SkeletonDoc, slotId: Id, patch: { attachmentName?: string | null; blend?: BlendMode; color?: RGBA; darkColor?: RGBA | null }): SkeletonDoc {
   const index = doc.slots.findIndex(slot => slot.id === slotId);
   if (index < 0) throw new Error('Slot no longer exists.');
   if (patch.attachmentName !== undefined && patch.attachmentName !== null
@@ -84,8 +84,12 @@ export function changeSlotSetup(doc: SkeletonDoc, slotId: Id, patch: { attachmen
   if (patch.color && Object.values(patch.color).some(v => !Number.isFinite(v) || v < 0 || v > 1)) {
     throw new Error('Slot color channels must be between 0 and 1.');
   }
+  if (patch.darkColor && [patch.darkColor.r, patch.darkColor.g, patch.darkColor.b].some(v => !Number.isFinite(v) || v < 0 || v > 1)) {
+    throw new Error('Slot dark color channels must be between 0 and 1.');
+  }
   const slots = doc.slots.slice();
-  slots[index] = { ...slots[index], ...patch, ...(patch.color ? { color: { ...patch.color } } : {}) };
+  const darkPatch = patch.darkColor === undefined ? {} : { darkColor: patch.darkColor ? { r: patch.darkColor.r, g: patch.darkColor.g, b: patch.darkColor.b, a: 1 } : null };
+  slots[index] = { ...slots[index], ...patch, ...(patch.color ? { color: { ...patch.color } } : {}), ...darkPatch };
   return { ...doc, slots };
 }
 

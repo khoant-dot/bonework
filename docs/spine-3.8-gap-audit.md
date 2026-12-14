@@ -1,5 +1,23 @@
 # Spine 3.8.75 workflow gap audit
 
+**2026-12-14 / 0.28.31:** **Graph curve editing for `twoColor` timelines** (7 light/dark channels, Bézier/stepped tangent handles, shared Dopesheet ↔ Graph selection, mirrored reverse curves, and Sidebar easing panel) is implemented and verified; see [the 0.28.31 report](quality-loop-0.28.31.md).
+
+**2026-12-13 / 0.28.30:** **Multi-track & Additive Mix preview** (`MixBlend.add` + stacked `T0`–`T5` tracks with per-track Replace/Additive blend, influence, mute, and remove) is implemented and verified against Spine 3.8 `AnimationState` (`10/10` scenarios, `< 1.98e-6`); see [the 0.28.30 report](quality-loop-0.28.30.md).
+
+**2026-12-11 / 0.28.29:** Closed-form Spine 3.8 2-bone IK (including sheared parent/child, nonuniform scale, and transformed grandparents) and animated deformed open/closed path runtime parity are implemented and verified (`13/13` IK `< 5e-7`, `41/41` path); see [the 0.28.29 report](quality-loop-0.28.29.md).
+
+**2026-12-11 / 0.28.28:** **Two-color tint (Tint black / dark color)** authoring, `twoColor` animation keying, Dopesheet retiming/clipboard, Mix Preview blending, and premultiplied WebGL2 shader rendering are implemented and verified against Spine 3.8 `TwoColorTimeline`; see [the 0.28.28 report](quality-loop-0.28.28.md).
+
+**2026-12-11 / 0.28.27:** **Ghosting / Onion skinning** (before/after tinted WebGL images & dashed bone silhouettes, Keyframes only, Loop wrap, Opacity, Selected only) is implemented in Animate; see [the 0.28.27 report](quality-loop-0.28.27.md).
+
+**2026-12-11 / 0.28.26:** Two-animation **Mix preview** (Crossfade with frame duration and Layer with 0–100% influence) is implemented in Animate and verified against Spine 3.8 `AnimationState`; see [the 0.28.26 report](quality-loop-0.28.26.md).
+
+**2026-12-10 / 0.28.25:** Range scaling and reversal of a mixed selection are implemented in the Dopesheet; see [the 0.28.25 report](quality-loop-0.28.25.md). The statements below that list range scaling/reversal as open are superseded.
+
+**2026-11-27 / 0.28.23:** Shared Dopesheet/Graph selection and clipboard, mixed-track group retiming, project folders with individual properties and 13 Vietnamese mini guides are implemented and release-validated. See [the 0.28.23 report](quality-loop-0.28.23.md). Historical statements below that mark these as absent are superseded; range scaling/reversal, combined skins and other listed gaps remain open.
+
+**2026-11-20 / 0.28.22:** This is a historical backlog, not the current implementation inventory. Alpha tracing with preview/Apply/Cancel/Undo, mesh construction/painting, structure and skin lifecycle, UI readability and export have since advanced. See [feature coverage](feature-parity.md), the [Trace quality loop](quality-loop-0.28.22.md) and [0.28.21 takeover/export verification](takeover-antigravity-0.28.21.md). Full Spine parity is still not established.
+
 **2026-11-01 update:** This document retains the original audit below. Bone reparenting with setup compensation, hierarchy search/collapse and per-bone icons are now implemented in 0.28.7. Graph multiselection, grouped dragging, clipboard with replacement/insertion, realtime scrubbing and selected-key incoming/outgoing tangent handles have also shipped in the 0.28 series. Those workflows are no longer absent. Subtree duplicate/delete, slot/attachment lifecycle, shared Dopesheet selection, skin lifecycle, mesh tracing/painting, audio and preview aids still need work. See the [current behavior and remaining work](hierarchy-maya-graph-0287.md) for scope and evidence.
 
 Audit date: 2026-10-28; implementation update: 2026-10-29. Target: the supplied Spine Pro **3.8.75**, not the current Spine release. This is a prioritized implementation backlog, not an exhaustive feature inventory or a parity percentage.
@@ -22,7 +40,7 @@ Evidence: 48 controlled samples across four constraint setups, three skins, repe
 
 ### 2. Bone/slot/attachment hierarchy operations — partial, P0
 
-Bone creation, bone rename, numeric transforms and slot draw-order movement exist. **Update 2026-11-02:** reparenting shipped in 0.28.7; branch duplicate/delete, slot rename/delete and attachment rename/delete are now implemented ([hierarchy-management.ts](../src/core/hierarchy-management.ts), [slot-management.ts](../src/core/slot-management.ts); see [structure-management.md](structure-management.md)). Still missing: moving an attachment between slots/skins, changing a slot's bone, and duplicating a slot or attachment on its own. The Tree now lists slots and attachments with per-kind icons and an eye, and separates picking an attachment from drawing it ([slot-image-parity.md](slot-image-parity.md)). `changeBone` deliberately leaves `parentId` stable; `changeSlotSetup` cannot change a slot's name or bone.
+Bone creation, bone rename, numeric transforms and slot draw-order movement exist. **Update 2026-11-11:** reparenting, branch duplicate/delete, slot rename/delete/duplicate and attachment rename/delete are implemented ([hierarchy-management.ts](../src/core/hierarchy-management.ts), [slot-management.ts](../src/core/slot-management.ts); see [structure-management.md](structure-management.md)). Still missing: moving an attachment between slots/skins, changing a slot's bone, and duplicating an attachment on its own. The Tree now lists slots and attachments with per-kind icons and an eye, and separates picking an attachment from drawing it ([slot-image-parity.md](slot-image-parity.md)). `changeBone` deliberately leaves `parentId` stable; `changeSlotSetup` cannot change a slot's name or bone.
 
 Sources: [edit-bones.ts](../src/core/edit-bones.ts), [edit-attachments.ts](../src/core/edit-attachments.ts), [Sidebar.tsx](../src/ui/Sidebar.tsx), [SlotPanel.tsx](../src/ui/SlotPanel.tsx). See [Tree drag and drop](https://en.esotericsoftware.com/spine-tree#Drag-and-drop); archive entries 3.7.34/3.7.35 and earlier establish these operations before 3.8.
 

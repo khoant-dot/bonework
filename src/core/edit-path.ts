@@ -1,6 +1,6 @@
 import type { Id } from './ids';
 import { poseAt } from './animation';
-import type { Attachment, MeshAttachment, MeshVertices, SkeletonDoc, WeightedVertex } from './model';
+import type { Attachment, MeshAttachment, MeshVertices, SkeletonDoc, Skin, WeightedVertex } from './model';
 import { createSetupPose, inverseTransformPoint, transformPoint, updateWorldTransforms, type Pose } from './pose';
 import { meshWorldVertices } from './vertices';
 import { decodeMeshVertices, encodeMeshVertices } from '../io/spine-json/mesh';
@@ -192,7 +192,7 @@ export function changePathTopology(doc: SkeletonDoc, skinId: Id, slotId: Id, key
 }
 
 export function movePathVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string,
-  vertex: number, x: number, y: number): SkeletonDoc {
+  vertex: number, x: number, y: number, previewSkin?: Skin): SkeletonDoc {
   const skinIndex = doc.skins.findIndex(skin => skin.id === skinId);
   const skin = doc.skins[skinIndex];
   const entryIndex = skin?.entries.findIndex(entry => entry.slotId === slotId && entry.key === key) ?? -1;
@@ -207,7 +207,7 @@ export function movePathVertex(doc: SkeletonDoc, skinId: Id, slotId: Id, key: st
     const xy = path.vertices.xy.slice(); xy[vertex * 2] = x; xy[vertex * 2 + 1] = y;
     vertices = { weighted: false, xy };
   } else {
-    const pose = poseAt(doc, null, 0, skin);
+    const pose = poseAt(doc, null, 0, previewSkin ?? skin);
     const slot = doc.slots.find(item => item.id === slotId);
     const slotBone = doc.bones.findIndex(bone => bone.id === slot?.boneId);
     if (slotBone < 0) throw new Error('Path slot bone no longer exists.');

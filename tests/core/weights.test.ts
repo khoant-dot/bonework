@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { addImageSlot } from '../../src/core/edit-attachments';
 import { addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, removeVertexInfluence } from '../../src/core/edit-mesh';
-import { createBone, createDoc } from '../../src/core/model';
+import { createAnimation, createBone, createDoc } from '../../src/core/model';
+import { insertMeshVertex } from '../../src/core/edit-mesh';
+import { smoothMeshWeights } from '../../src/core/mesh-weights';
 import { poseAt } from '../../src/core/animation';
 import { attachmentWorldVertices } from '../../src/core/vertices';
 import { readSpineJson } from '../../src/io/spine-json/read';
@@ -35,4 +37,34 @@ test('binding and adding a weight preserve mesh shape and export valid weighted 
   const result = removed.skins[0].entries[0].attachment;
   if (result.type !== 'mesh' || !result.vertices.weighted) throw new Error('Expected weighted mesh');
   expect(result.vertices.influences[0].weights).toEqual([1]);
+});
+
+test('removing the full-weight influence leaves finite normalized weights on the remaining bone', () => {
+  const base = createDoc(), root = base.bones[0];
+  const arm = createBone('arm', root.id, { x: 15 }); base.bones.push(arm);
+  const image = addImageSlot(base, root.id, 'flag', 20, 20);
+  const ids = [image.skins[0].id, image.slots[0].id, 'flag'] as const;
+  const mesh = convertRegionToMesh(image, ...ids);
+  const added = addVertexInfluence(bindMeshToBone(mesh, ...ids, root.id), ...ids, 0, arm.id);
+  const full = changeVertexInfluence(added, ...ids, 0, root.id, { weight: 1 });
+  const removed = removeVertexInfluence(full, ...ids, 0, root.id);
+  const att = removed.skins[0].entries[0].attachment;
+  if (att.type !== 'mesh' || !att.vertices.weighted) throw new Error('Expected mesh');
+  expect(att.vertices.influences[0].weights).toEqual([1]);
+  expect([...attachmentWorldVertices(removed, poseAt(removed, null, 0), 0, att)!].every(Number.isFinite)).toBe(true);
+  expect(() => readSpineJson(writeSpineJson(removed))).not.toThrow();
+});
+
+test('legacy FFD prevents topology and weight rewrites from invalidating preserved animation', () => {
+  const base = createDoc(), root = base.bones[0];
+  const image = addImageSlot(base, root.id, 'flag', 20, 20);
+  const ids = [image.skins[0].id, image.slots[0].id, 'flag'] as const;
+  const doc = bindMeshToBone(convertRegionToMesh(image, ...ids), ...ids, root.id);
+  const anim = createAnimation('legacy');
+  anim.preserved.ffd = { default: { flag: { flag: [{ time: 0, vertices: [1, 2] }] } } };
+  doc.animations.push(anim);
+  const before = JSON.stringify(doc);
+  expect(() => insertMeshVertex(doc, ...ids, 0)).toThrow(/FFD|deform/i);
+  expect(() => smoothMeshWeights(doc, ...ids)).toThrow(/FFD|deform/i);
+  expect(JSON.stringify(doc)).toBe(before);
 });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createAnimation, createBone, createDoc, LINEAR, type SkeletonDoc } from '../src/core/model';
 import { createProject, serializeProject } from '../src/io/project';
-import { launchApp, sidebarTab } from './fixtures';
+import { launchApp, newConstraint } from './fixtures';
 
 function rig(): { doc: SkeletonDoc; file: string } {
   const doc = createDoc(), arm = createBone('arm', doc.bones[0].id, { x: 20 });
@@ -73,31 +73,34 @@ test('the Animations list has icons and frame counts, and constraints and events
 
     await page.getByRole('listitem').filter({ hasText: 'move' }).click();
     await page.locator('.bone-list').getByRole('button', { name: 'arm', exact: true }).click();
-    await sidebarTab(page, 'Rig');
+    await newConstraint(page, 'IK');
     const badge = (heading: string) => page.locator('h2.icon-heading').filter({ hasText: heading }).locator('.count-badge');
     await expect(badge('IK constraints')).toHaveText('0');
     await expect(page.locator('svg.icon-ik')).toHaveCount(1);
-    await expect(page.locator('svg.icon-transform')).toHaveCount(1);
-    await expect(page.locator('.constraint-panel svg.icon-path')).toHaveCount(1);
-    await expect(page.locator('svg.icon-event')).toHaveCount(1);
+    await expect(page.getByRole('combobox', { name: 'Transform target', exact: true })).toHaveCount(0);
 
     // IK, a transform constraint and an event are all creatable in Animate mode.
     await page.getByRole('combobox', { name: 'IK target', exact: true }).selectOption({ label: 'root' });
     await page.getByRole('button', { name: '+ IK', exact: true }).click();
     await expect(badge('IK constraints')).toHaveText('1');
+    await expect(page.getByRole('button', { name: 'Edit ik constraint ik', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('.ik-panel').screenshot({ path: test.info().outputPath('ik-panel.png') });
+    await newConstraint(page, 'Transform');
+    await expect(page.locator('.constraint-panel svg.icon-transform')).toHaveCount(1);
     await page.getByRole('combobox', { name: 'Transform target', exact: true }).selectOption({ label: 'root' });
     await page.getByRole('button', { name: '+ Transform', exact: true }).click();
     await expect(badge('Transform constraints')).toHaveText('1');
-    await expect(badge('Events')).toHaveText('0');
+    await expect(page.locator('.ik-panel')).toHaveCount(0);
+    await page.locator('.constraint-panel').screenshot({ path: test.info().outputPath('constraint-panel.png') });
+    await page.getByRole('button', { name: 'Events', exact: true }).click();
     await page.getByRole('button', { name: '+ Event', exact: true }).click();
     await expect(badge('Events')).toHaveText('1');
-    await expect(page.getByRole('combobox', { name: 'Event name', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit event event', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.event-panel .list-name')).toHaveText('event');
+    await expect(page.getByRole('combobox', { name: 'Event name', exact: true })).toHaveCount(0);
+    await page.locator('.event-panel').screenshot({ path: test.info().outputPath('event-panel.png') });
     await page.locator('.scene-sidebar .animation-heading').screenshot({ path: test.info().outputPath('animations-heading.png') });
     await list.screenshot({ path: test.info().outputPath('animations-list.png') });
-    for (const name of ['ik-panel', 'event-panel', 'constraint-panel']) {
-      await page.locator(`.${name}`).scrollIntoViewIfNeeded();
-      await page.locator(`.${name}`).screenshot({ path: test.info().outputPath(`${name}.png`) });
-    }
     await page.screenshot({ path: test.info().outputPath('animation-ui.png') });
   } finally { await app.close(); }
 });

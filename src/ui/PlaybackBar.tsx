@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { frameOf, SPEEDS, type Playback } from './playback';
 import { UiIcon } from './icons';
 
@@ -6,6 +7,8 @@ interface Props {
   duration: number;
   fps: number;
   enabled: boolean;
+  mixPreviewOpen: boolean;
+  mixTriggerRef: RefObject<HTMLButtonElement | null>;
   onToggle(): void;
   onReverse(): void;
   onStop(): void;
@@ -13,9 +16,10 @@ interface Props {
   onSpeed(speed: number): void;
   onFrame(frame: number): void;
   onFps(fps: number): void;
+  onToggleMixPreview(): void;
 }
 
-export function PlaybackBar({ playback, duration, fps, enabled, onToggle, onReverse, onStop, onLoop, onSpeed, onFrame, onFps }: Props) {
+export function PlaybackBar({ playback, duration, fps, enabled, mixPreviewOpen, mixTriggerRef, onToggle, onReverse, onStop, onLoop, onSpeed, onFrame, onFps, onToggleMixPreview }: Props) {
   return (
     <footer className="playback">
       <button aria-label="Play reverse" title="Play reverse" disabled={!enabled} onClick={onReverse} className="icon-btn flip-x"><UiIcon name="play" /></button>
@@ -35,6 +39,15 @@ export function PlaybackBar({ playback, duration, fps, enabled, onToggle, onReve
       <label>Frame <input className="frame-input" type="number" min={0} step={1} disabled={!enabled}
         value={frameOf(playback.time, fps)} onChange={e => { const frame = Number(e.target.value); if (Number.isFinite(frame)) onFrame(frame); }} aria-label="Frame" /></label>
       <span className="frame">frame {frameOf(playback.time, fps)} / {frameOf(duration, fps)}</span>
+      <button
+        ref={mixTriggerRef}
+        type="button"
+        className="mix-preview-trigger"
+        disabled={!enabled}
+        aria-pressed={mixPreviewOpen}
+        title="Preview crossfading or layering two animations"
+        onClick={onToggleMixPreview}
+      >Mix preview</button>
     </footer>
   );
 }

@@ -10,6 +10,9 @@ interface Props {
   doc: SkeletonDoc;
   animation: Animation | null;
   selectedBoneId: Id | null;
+  /** Undefined keeps the full list; null shows no selected constraint. */
+  selectedName?: string | null;
+  create?: boolean;
   time: number;
   onAdd(bones: Id[], target: Id): void;
   onChange(name: string, patch: { mix?: number; bendPositive?: boolean; targetId?: Id;
@@ -20,7 +23,7 @@ interface Props {
   onSeek(time: number): void;
 }
 
-export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange, onRemove, onKey, onDeleteKey, onSeek }: Props) {
+export function IkPanel({ doc, animation, selectedBoneId, selectedName, create = true, time, onAdd, onChange, onRemove, onKey, onDeleteKey, onSeek }: Props) {
   const [childId, setChildId] = useState('');
   const [targetId, setTargetId] = useState('');
   const children = doc.bones.filter(b => b.parentId === selectedBoneId);
@@ -30,6 +33,7 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
   const frameTime = Math.round(time * doc.fps) / doc.fps;
   return <div className="bone-properties ik-panel">
     <h2 className="icon-heading"><IkConstraintIcon />IK constraints<span className="count-badge">{constraints.length}</span></h2>
+    {create && <><p className="panel-help">Point a bone or two-bone chain at a target. {selectedBoneId ? `Chain starts at: ${boneName(selectedBoneId)}` : 'Select a bone in the Tree first.'}</p>
     <div className="create-row" title={selectedBoneId ? `New IK on ${boneName(selectedBoneId)}` : 'Select the first bone of the chain'}>
       <select aria-label="IK second bone" title="Second bone (child)" value={childId} disabled={!selectedBoneId} onChange={e => setChildId(e.target.value)}>
         <option value="">1 bone</option>
@@ -41,9 +45,9 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
       </select>
       <IconButton icon="plus" label="+ IK" title="Add IK constraint" disabled={!selectedBoneId || !targetId}
         onClick={() => selectedBoneId && onAdd(childId ? [selectedBoneId, childId] : [selectedBoneId], targetId)} />
-    </div>
+    </div></>}
     {raw.length > constraints.length && <p className="panel-help">Some imported IK constraints cannot be previewed or edited.</p>}
-    {constraints.map(ik => {
+    {constraints.filter(ik => selectedName === undefined || ik.name === selectedName).map(ik => {
       const values = ikStateAt(ik, animation, time);
       const { mix, bendPositive: bend } = values;
       const keys = animation && typeof animation.preserved.ik === 'object' && animation.preserved.ik !== null
@@ -51,7 +55,8 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
       const list = Array.isArray(keys) ? keys.filter((key): key is { time: number; mix?: number; bendPositive?: boolean } =>
         typeof key === 'object' && key !== null && typeof key.time === 'number') : [];
       const set = (patch: Partial<IkPoseValues>) => animation ? onKey(ik.name, { ...values, ...patch }) : onChange(ik.name, patch);
-      return <div className="constraint-item ik-constraint" key={ik.name}>
+      return <details className="constraint-item ik-constraint" key={ik.name} data-constraint-kind="ik" data-constraint-name={ik.name} open>
+        <summary>{ik.name}<small>{ik.boneIds.map(boneName).join(' → ')} → {boneName(ik.targetId)}</small></summary>
         <h3 className="item-title"><span className="list-name">{ik.name}</span>
           <small>{ik.boneIds.map(boneName).join(' → ')}</small>
           {animation
@@ -80,7 +85,7 @@ export function IkPanel({ doc, animation, selectedBoneId, time, onAdd, onChange,
         </div>
         {animation && <KeyChips times={list.map(k => k.time)} fps={doc.fps} onSeek={onSeek}
           deleteLabel={frame => `Delete ${ik.name} IK key at frame ${frame}`} onDelete={t => onDeleteKey(ik.name, t)} />}
-      </div>;
+      </details>;
     })}
   </div>;
 }

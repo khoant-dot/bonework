@@ -96,6 +96,7 @@ test('new project imports a PNG and saves it with its attachment', async () => {
     expect(existsSync(join(dir, 'images', 'head.png'))).toBe(true);
     await page.locator('summary').filter({ hasText: 'Export' }).click();
     await page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect(page.locator('.notice')).toContainText('Spine files');
     await expect.poll(() => [exportPath, join(dir, 'new.atlas.txt'), join(dir, 'new.png')].every(existsSync)).toBe(true);
     expect(JSON.parse(readFileSync(exportPath, 'utf8')).slots[0].name).toBe('head');
@@ -116,6 +117,8 @@ test('animation keys survive save and interpolate after reopen', async () => {
       ipcMain.removeHandler('dialog:save');
       ipcMain.handle('dialog:save', () => path);
     }, projectPath.replaceAll('\\', '/'));
+    // Wide enough to show frame 45, so the drag below does not reach the edge and scroll the timeline.
+    await first.page.setViewportSize({ width: 1440, height: 900 });
     await first.page.getByRole('button', { name: 'New', exact: true }).click();
     await first.page.getByRole('button', { name: '+ Animation' }).click();
     await first.page.getByRole('button', { name: 'Key rotate' }).click();
@@ -212,6 +215,7 @@ test('one slot swaps images, hides on a key, and exports its region setup', asyn
     ]);
     await first.page.locator('summary').filter({ hasText: 'Export' }).click();
     await first.page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await first.page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect(first.page.locator('.notice')).toContainText('Spine files');
     await expect.poll(() => existsSync(exportPath)).toBe(true);
     const exported = JSON.parse(readFileSync(exportPath, 'utf8'));
@@ -263,6 +267,7 @@ test('convert a region to mesh, drag a vertex, and reopen the exported mesh', as
     expect(saved.doc.skins[0].entries[0].attachment.vertices.xy[0]).not.toBe(-5);
     await first.page.locator('summary').filter({ hasText: 'Export' }).click();
     await first.page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await first.page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect(first.page.locator('.notice')).toContainText('Spine files');
     await expect.poll(() => existsSync(exportPath)).toBe(true);
     expect(JSON.parse(readFileSync(exportPath, 'utf8')).skins[0].attachments.face.face).toMatchObject({ type: 'mesh', hull: 4 });
@@ -295,12 +300,12 @@ test('slot tint and draw order edit, animate, save and export', async () => {
     await page.getByRole('button', { name: 'Move back toward front' }).click();
     await page.getByRole('textbox', { name: 'Slot tint' }).fill('#ff0000');
     const opacity = page.getByRole('spinbutton', { name: 'Slot opacity' });
-    await opacity.fill('0.8'); await opacity.press('Tab');
+    await opacity.fill('80'); await opacity.press('Tab');
     await page.getByRole('button', { name: '+ Animation' }).click();
     await page.getByRole('button', { name: 'Key color' }).click();
     await page.getByRole('button', { name: 'Key draw order' }).click();
     await page.getByRole('spinbutton', { name: 'Frame' }).fill('30');
-    await opacity.fill('0.2'); await opacity.press('Tab');
+    await opacity.fill('20'); await opacity.press('Tab');
     await page.getByRole('button', { name: 'Move back toward back' }).click();
     await expect(page.getByRole('button', { name: 'back color key at frame 30' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'draw order key at frame 30', exact: true })).toBeVisible();
@@ -310,6 +315,7 @@ test('slot tint and draw order edit, animate, save and export', async () => {
     await expect.poll(() => existsSync(projectPath)).toBe(true);
     await page.locator('summary').filter({ hasText: 'Export' }).click();
     await page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect(page.locator('.notice')).toContainText('Spine files');
     await expect.poll(() => existsSync(exportPath)).toBe(true);
     const exported = JSON.parse(readFileSync(exportPath, 'utf8'));
@@ -324,7 +330,7 @@ test('slot tint and draw order edit, animate, save and export', async () => {
     await reopened.page.getByText('animation', { exact: true }).click();
     await reopened.page.getByRole('spinbutton', { name: 'Frame' }).fill('15');
     const actual = Number(await reopened.page.getByRole('spinbutton', { name: 'Slot opacity' }).inputValue());
-    expect(actual).toBeCloseTo(0.8, 3);
+    expect(actual).toBeCloseTo(80, 3);
     await reopened.page.getByRole('spinbutton', { name: 'Frame' }).fill('30');
     await expect(reopened.page.getByRole('button', { name: 'Move back toward front' })).toBeEnabled();
     expect((await reopened.page.evaluate(() => window.__boneworkDebug.state())).error).toBeNull();
@@ -359,6 +365,7 @@ test('create a skin variant that replaces the visible slot image', async () => {
     expect(saved.doc.skins[1].entries[0]).toMatchObject({ key: 'face', attachment: { name: 'smile' } });
     await page.locator('summary').filter({ hasText: 'Export' }).click();
     await page.getByRole('button', { name: 'Spine JSON + atlas + images…' }).click();
+    await page.getByRole('button', { name: 'Choose location and export' }).click();
     await expect(page.locator('.notice')).toContainText('Spine files');
     await expect.poll(() => existsSync(exportPath)).toBe(true);
     const exported = JSON.parse(readFileSync(exportPath, 'utf8'));
