@@ -5,7 +5,7 @@
 
 ## Current Status
 
-- **GitHub Remote & Release:** [`https://github.com/khoant-dot/bonework`](https://github.com/khoant-dot/bonework) (Private, `origin` -> `main`, latest release [`v0.28.31`](https://github.com/khoant-dot/bonework/releases/tag/v0.28.31) containing BOTH **Windows x64** portable EXE and **macOS `arm64` + `x64`** DMG/ZIP builds)
+- **GitHub Remote & Release:** [`https://github.com/khoant-dot/bonework`](https://github.com/khoant-dot/bonework) (Public, `origin` -> `main`, latest release [`v0.28.31`](https://github.com/khoant-dot/bonework/releases/tag/v0.28.31) containing BOTH **Windows x64** portable EXE and **macOS `arm64` + `x64`** DMG/ZIP builds)
 - **Automated macOS CI:** [`.github/workflows/build-mac.yml`](./.github/workflows/build-mac.yml) runs `typecheck`, `vitest`, and `electron-builder --mac dmg zip` on `macos-latest` (`arm64`) + `macos-15-intel` (`x64`) and attaches artifacts automatically to `v<version>` releases.
 - **Latest shipped & verified portable EXE (ONLY EXE kept in `dist/`):** [`dist/Bonework-0.28.31-portable.exe`](./dist/Bonework-0.28.31-portable.exe)
   - Compressed release build (`npm run dist:win:release`): `131,783,130` bytes (125.7 MB) · SHA256: `BEACE110ED578ABB26BF4052194988739E2DF2A82C673A2893DDAF8E4A36CF2A`
