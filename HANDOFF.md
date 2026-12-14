@@ -5,8 +5,9 @@
 
 ## Current Status
 
+- **GitHub Remote & Release:** [`https://github.com/khoant-dot/bonework`](https://github.com/khoant-dot/bonework) (Private, `origin` -> `main`, latest release [`v0.28.31`](https://github.com/khoant-dot/bonework/releases/tag/v0.28.31))
 - **Latest shipped & verified portable EXE (ONLY EXE kept in `dist/`):** [`dist/Bonework-0.28.31-portable.exe`](./dist/Bonework-0.28.31-portable.exe)
-  - Size: `460,213,906` bytes · SHA256: `FA81BEF50BBE20F4855D24B5C0E25E6714D81D34AE0C86B354A3A5B021FBE7A0`
+  - Compressed release build (`npm run dist:win:release`): `131,783,130` bytes (125.7 MB) · SHA256: `BEACE110ED578ABB26BF4052194988739E2DF2A82C673A2893DDAF8E4A36CF2A`
   - Release metadata: `work/release-0.28.31.json`
   - Previous portable EXE (`0.28.30`) and legacy `work/` test/log dumps were deleted per user policy; keep only the latest verified EXE in `dist/` and test fixtures in `work/`.
 - **Active version in `package.json`:** `0.28.31`
