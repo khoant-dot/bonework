@@ -1,5 +1,5 @@
 import { skinAttachmentSource } from '../core/skin-preview';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { poseAt } from '../core/animation';
 import { setupBounds } from '../core/bounds';
 import { ghostSamples, type GhostingSettings } from '../core/ghosting';
@@ -10,9 +10,10 @@ import { pathEditorData, pathInfluences, type PathPaintOptions } from '../core/e
 import { editablePolygon, polygonEditorData } from '../core/polygon-attachment';
 import { resolveDeformTarget } from '../core/deform-attachment';
 import { ownSkinEntry } from '../core/lookup';
+import { attachmentGizmoWorld } from '../core/edit-attachments';
 import { deformAt } from '../core/deform';
 import type { ScaleAxis } from '../core/scale-bone';
-import { inverseTransformPoint, transformPoint } from '../core/pose';
+import { inverseTransformPoint, transformPoint, type Pose } from '../core/pose';
 import { constrainMeshPoint } from '../core/mesh-authoring';
 import { setupOf } from '../core/mesh-weight-math';
 import { isSlotActive } from '../core/skin-activation';
@@ -40,6 +41,8 @@ interface Props {
   skin: Skin;
   animation: Animation | null;
   time: number;
+  /** Optional pre-computed pose for (doc, animation, time, skin) to avoid evaluating poseAt twice per frame. */
+  pose?: Pose | null;
   showBones: boolean;
   showGrid: boolean;
   showImages: boolean;
@@ -61,6 +64,10 @@ interface Props {
   onScaleBone(boneId: Id, start: readonly [number, number], end: readonly [number, number], axis: ScaleAxis, preview?: boolean): void;
   onShearBone(boneId: Id, start: readonly [number, number], end: readonly [number, number], origin: readonly [number, number]): void;
   selectedSlotId: Id | null;
+  selectedAttachmentKey?: string | null;
+  onDragAttachment?(skinId: Id, slotId: Id, key: string, wx: number, wy: number, fromWorld?: readonly [number, number], preview?: boolean): void;
+  onRotateAttachment?(skinId: Id, slotId: Id, key: string, start: readonly [number, number], end: readonly [number, number], preview?: boolean): void;
+  onScaleAttachment?(skinId: Id, slotId: Id, key: string, start: readonly [number, number], end: readonly [number, number], axis: ScaleAxis, preview?: boolean): void;
   meshEdit: boolean;
   meshMode: MeshMode; meshView: MeshView; meshOutline: number[];
   onOutlinePoint(x:number,y:number): void; onCloseOutline(): void;
@@ -77,20 +84,53 @@ interface Props {
   onError(message: string): void;
 }
 
-export function Viewport({ doc, images, skin, animation, time, showBones, showGrid, showImages, ghosting, axes, fitToken, selectedBoneId, selectedBoneIds, tool, onSelectBone, onToggleBone, onCreateBone, onDragBone, onPreviewBone, onCancelBonePreview, onRotateBone, onScaleBone, onShearBone,
-  selectedSlotId, onSelectSlot, meshEdit, meshMode, meshView, meshOutline, onOutlinePoint, onCloseOutline, onDeleteVertex, onConnectVertices, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onAddMeshVertex, onStats, onError }: Props) {
+export function Viewport({ doc, images, skin, animation, time, pose: precomputedPose, showBones, showGrid, showImages, ghosting, axes, fitToken, selectedBoneId, selectedBoneIds, tool, onSelectBone, onToggleBone, onCreateBone, onDragBone, onPreviewBone, onCancelBonePreview, onRotateBone, onScaleBone, onShearBone,
+  selectedSlotId, selectedAttachmentKey = null, onSelectSlot, onDragAttachment, onRotateAttachment, onScaleAttachment, meshEdit, meshMode, meshView, meshOutline, onOutlinePoint, onCloseOutline, onDeleteVertex, onConnectVertices, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onAddMeshVertex, onStats, onError }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<GlRenderer | null>(null);
   const panRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
-  const gizmoDragRef = useRef<{ pointerId: number; boneId: Id; axis: 'x' | 'y' | 'free'; x: number; y: number; gizmo: TranslationGizmo } | null>(null);
+  const gizmoDragRef = useRef<
+    | { kind: 'bone'; pointerId: number; boneId: Id; axis: 'x' | 'y' | 'free'; x: number; y: number; gizmo: TranslationGizmo }
+    | { kind: 'attachment'; pointerId: number; skinId: Id; slotId: Id; key: string; axis: 'x' | 'y' | 'free'; x: number; y: number; gizmo: TranslationGizmo }
+    | null
+  >(null);
   const [panning, setPanning] = useState(false);
   const samplesRef = useRef<number[]>([]);
   const drawStartRef = useRef<{ pointerId: number; world: [number, number] } | null>(null);
   const meshDragRef = useRef<{ pointerId: number; kind: 'mesh' | 'path'; skinId: Id; key: string; vertex: number; startX: number; startY: number } | null>(null);
-  const boneDragRef = useRef<{ pointerId: number; boneId: Id; startX: number; startY: number } | null>(null);
-  const rotationDragRef = useRef<{ pointerId: number; boneId: Id; start: [number, number]; origin: [number, number]; mode: 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear' } | null>(null);
+  const boneDragRef = useRef<
+    | {
+        kind: 'bone'; pointerId: number; boneId: Id; startX: number; startY: number;
+        startWorld: [number, number]; originWorld: [number, number]; moved: boolean;
+        pendingClick: { boneId: Id | null; slotId: Id | null } | null;
+      }
+    | {
+        kind: 'attachment'; pointerId: number; skinId: Id; slotId: Id; key: string;
+        startX: number; startY: number; startWorld: [number, number]; moved: boolean;
+        pendingClick: { boneId: Id | null; slotId: Id | null } | null;
+      }
+    | null
+  >(null);
+  const rotationDragRef = useRef<
+    | {
+        kind: 'bone'; pointerId: number; boneId: Id; start: [number, number]; origin: [number, number];
+        mode: 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear';
+        startX: number; startY: number; moved: boolean; scrubFromCenter: boolean;
+        axisX: [number, number]; axisY: [number, number];
+        pendingClick: { boneId: Id | null; slotId: Id | null } | null;
+      }
+    | {
+        kind: 'attachment'; pointerId: number; skinId: Id; slotId: Id; key: string;
+        start: [number, number]; origin: [number, number];
+        mode: 'rotate' | 'scale' | 'scaleX' | 'scaleY';
+        startX: number; startY: number; moved: boolean; scrubFromCenter: boolean;
+        axisX: [number, number]; axisY: [number, number];
+        pendingClick: { boneId: Id | null; slotId: Id | null } | null;
+      }
+    | null
+  >(null);
   const paintRef = useRef<{ pointerId: number; skinId: Id; key: string; options: PathPaintOptions; points: Map<number, number> } | null>(null);
   const [meshPreview, setMeshPreview] = useState<{ vertex: number; wx: number; wy: number } | null>(null);
   const [bonePreview, setBonePreview] = useState<[number, number] | null>(null);
@@ -105,23 +145,67 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     window.addEventListener('keydown', key); window.addEventListener('blur', cancel);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('blur', cancel); };
   }, [onCancelBonePreview]);
+  const currentPose = useMemo(() => {
+    if (precomputedPose) return { pose: precomputedPose, error: null as string | null };
+    try { return { pose: poseAt(doc, animation, time, skin), error: null as string | null }; }
+    catch (e) { return { pose: null, error: e instanceof Error ? e.message : String(e) }; }
+  }, [precomputedPose, doc, animation, time, skin]);
+  const selectedBoneIndexSet = useMemo(() => {
+    const ids = new Set(selectedBoneIds);
+    const indices: number[] = [];
+    for (let i = 0; i < doc.bones.length; i++) if (ids.has(doc.bones[i].id)) indices.push(i);
+    return indices;
+  }, [doc.bones, selectedBoneIds]);
+  const resolveAttachmentTarget = (slotId: Id | null, preferredKey: string | null) => {
+    if (animation || meshEdit || pathPaint || !slotId || !currentPose.pose) return null;
+    const candidateSlot = doc.slots.find(s => s.id === slotId);
+    const targetKey = preferredKey ?? candidateSlot?.attachmentName ?? null;
+    if (!candidateSlot || !targetKey) return null;
+    const source = skinAttachmentSource(doc, skin, candidateSlot.id, targetKey);
+    if (!source || (source.id !== skin.id && source.id !== doc.skins[0]?.id)) return null;
+    const entry = ownSkinEntry(source, candidateSlot.id, targetKey);
+    if (!entry || (entry.attachment.type !== 'region' && entry.attachment.type !== 'mesh')) return null;
+    const placed = attachmentGizmoWorld(doc, currentPose.pose, candidateSlot.id, entry.attachment);
+    if (!placed) return null;
+    return { skinId: source.id, slotId: candidateSlot.id, key: targetKey, attachment: entry.attachment, ...placed };
+  };
+  const attachmentTarget = useMemo(
+    () => resolveAttachmentTarget(selectedSlotId, selectedAttachmentKey),
+    [doc, skin, animation, meshEdit, pathPaint, selectedSlotId, selectedAttachmentKey, currentPose.pose],
+  );
   const gizmo = useMemo(() => {
-    if (!selectedBoneId || tool !== 'select' || meshEdit || pathPaint || !showBones) return null;
-    try {
-      const pose = poseAt(doc, animation, time, skin), index = doc.bones.findIndex(b => b.id === selectedBoneId);
-      if (index < 0 || !pose.activeBones[index]) return null;
-      const parent = pose.world[doc.bones.findIndex(b => b.id === doc.bones[index].parentId)];
-      return translationGizmo(pose.world[index], parent, axes, camera, size);
-    } catch { return null; }
-  }, [doc, animation, time, skin, selectedBoneId, tool, meshEdit, pathPaint, showBones, axes, camera, size]);
+    if (tool !== 'select' || meshEdit || pathPaint || !currentPose.pose) return null;
+    if (attachmentTarget) {
+      return {
+        kind: 'attachment' as const,
+        skinId: attachmentTarget.skinId,
+        slotId: attachmentTarget.slotId,
+        key: attachmentTarget.key,
+        ...translationGizmo(attachmentTarget.world, attachmentTarget.parent, axes, camera, size),
+      };
+    }
+    if (!selectedBoneId || !showBones) return null;
+    const pose = currentPose.pose, index = doc.bones.findIndex(b => b.id === selectedBoneId);
+    if (index < 0 || !pose.activeBones[index]) return null;
+    const parent = pose.world[doc.bones.findIndex(b => b.id === doc.bones[index].parentId)];
+    return { kind: 'bone' as const, ...translationGizmo(pose.world[index], parent, axes, camera, size) };
+  }, [doc, currentPose.pose, attachmentTarget, selectedBoneId, tool, meshEdit, pathPaint, showBones, axes, camera, size]);
   const transformGizmo = useMemo(() => {
-    if (!selectedBoneId || meshEdit || pathPaint || !['rotate','scale','scaleX','scaleY'].includes(tool)) return null;
-    try {
-      const pose=poseAt(doc,animation,time,skin), index=doc.bones.findIndex(b=>b.id===selectedBoneId);
-      if(index<0 || !pose.activeBones[index])return null;
-      return translationGizmo(pose.world[index],undefined,'local',camera,size);
-    } catch {return null;}
-  },[doc,animation,time,skin,selectedBoneId,tool,meshEdit,pathPaint,camera,size]);
+    if (meshEdit || pathPaint || !['rotate', 'scale', 'scaleX', 'scaleY'].includes(tool) || !currentPose.pose) return null;
+    if (attachmentTarget) {
+      return {
+        kind: 'attachment' as const,
+        skinId: attachmentTarget.skinId,
+        slotId: attachmentTarget.slotId,
+        key: attachmentTarget.key,
+        ...translationGizmo(attachmentTarget.world, undefined, 'local', camera, size),
+      };
+    }
+    if (!selectedBoneId) return null;
+    const pose = currentPose.pose, index = doc.bones.findIndex(b => b.id === selectedBoneId);
+    if (index < 0 || !pose.activeBones[index]) return null;
+    return { kind: 'bone' as const, ...translationGizmo(pose.world[index], undefined, 'local', camera, size) };
+  }, [doc, currentPose.pose, attachmentTarget, selectedBoneId, tool, meshEdit, pathPaint, camera, size]);
   const slot = doc.slots.find(s => s.id === selectedSlotId);
   const key = slot?.attachmentName;
   let meshInfo: { skinId: Id; key: string; attachment: Extract<Skin['entries'][number]['attachment'], { type: 'mesh' }>; deform?: number[]; weights?: number[] } | null = null;
@@ -153,9 +237,9 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       }
     }
   }
-  if (meshEdit && animation && slot) {
+  if (meshEdit && animation && slot && currentPose.pose) {
     try {
-      const posed = poseAt(doc, animation, time, skin), slotIndex = doc.slots.findIndex(item => item.id === slot.id);
+      const posed = currentPose.pose, slotIndex = doc.slots.findIndex(item => item.id === slot.id);
       const active = posed.slots[slotIndex]?.attachmentKey;
       const source = active && skinAttachmentSource(doc, skin, slot.id, active);
       if (active && source && (source.id === skin.id || source.id === doc.skins[0]?.id) && isSlotActive(doc, posed, slotIndex)) {
@@ -217,15 +301,16 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     setCamera(fitBounds(setupBounds(doc, skin), size));
   }, [fitToken, size.width > 1 && size.height > 1]);
 
-  // Draw.
-  useEffect(() => {
+  // Draw synchronously before paint so WebGL + 2D overlay land in the same VSync frame as the playhead.
+  useLayoutEffect(() => {
     const renderer = rendererRef.current;
     const overlay = overlayRef.current;
     if (!renderer || !overlay) return;
     const start = performance.now();
     try {
+      if (currentPose.error || !currentPose.pose) throw new Error(currentPose.error ?? 'Invalid pose.');
       renderer.resize(size.width, size.height, size.dpr);
-      const pose = poseAt(doc, animation, time, skin);
+      const pose = currentPose.pose;
       const isolateSlot = meshEdit && meshView.isolate && selectedSlotId ? selectedSlotId : undefined;
       const ghostCommands: DrawCommand[] = [];
       const ghostBones: GhostBoneLayer[] = [];
@@ -257,10 +342,15 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       }
       const commands = showImages ? buildDrawList(doc, pose, skin, name => renderer.hasTexture(name), isolateSlot) : [];
       renderer.render(ghostCommands.length ? [...ghostCommands, ...commands] : commands, clipTransform(camera, size), BACKGROUND);
-      overlay.width = Math.round(size.width * size.dpr);
-      overlay.height = Math.round(size.height * size.dpr);
+      const targetOverlayW = Math.round(size.width * size.dpr);
+      const targetOverlayH = Math.round(size.height * size.dpr);
+      if (overlay.width !== targetOverlayW || overlay.height !== targetOverlayH) {
+        overlay.width = targetOverlayW;
+        overlay.height = targetOverlayH;
+      }
       const ctx = overlay.getContext('2d')!;
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+      ctx.clearRect(0, 0, size.width, size.height);
       if(meshEdit && meshView.dim) {ctx.fillStyle='#0007';ctx.fillRect(0,0,size.width,size.height);}
       if (selectedSlotId && showImages && !meshEdit && !pathPaint) {
         const selected = buildDrawList(doc, pose, skin, name => renderer.hasTexture(name), selectedSlotId);
@@ -275,7 +365,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
         }
       }
       drawOverlay(ctx, doc, pose, camera, size, { showBones: showBones && (!meshEdit || !!animation), showGrid, selectedBone: doc.bones.findIndex(b => b.id === selectedBoneId),
-        selectedBones: doc.bones.flatMap((bone, index) => selectedBoneIds.includes(bone.id) ? [index] : []),
+        selectedBones: selectedBoneIndexSet,
         ghosts: ghostBones, ghostBoneIds });
       if (meshInfo && slot) {
         const bone = pose.world[doc.bones.findIndex(b => b.id === slot.boneId)];
@@ -341,7 +431,7 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       avgMs: samples.reduce((a, b) => a + b, 0) / samples.length,
       maxMs: Math.max(...samples),
     });
-  }, [doc, images, skin, animation, time, camera, size, showBones, showGrid, showImages, ghosting, axes, selectedBoneId, selectedBoneIds,
+  }, [doc, images, skin, animation, time, currentPose, camera, size, showBones, showGrid, showImages, ghosting, axes, selectedBoneId, selectedBoneIds, selectedBoneIndexSet,
     selectedSlotId, meshEdit, meshMode, meshView, meshOutline, selectedMeshVertex, meshPreview, bonePreview, rotationPreview, pathPaint, paintCursor]);
 
   // Wheel or trackpad pinch zooms around the cursor; middle drag, right drag or Alt+left drag pans.
@@ -388,16 +478,62 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       }
       if (tool === 'rotate' || tool === 'scale' || tool === 'scaleX' || tool === 'scaleY' || tool === 'shear') {
         try {
+          const pose = poseAt(doc, animation, time, skin);
+          const worldPt = screenToWorld(camera, size, x, y);
+          const hitBoneIdx = showBones ? boneAt(doc, pose, camera, size, x, y) : null;
+          const hitSlotId = showImages ? attachmentAt(doc, pose, skin, images, ...worldPt) : null;
+          const pendingClick = { boneId: hitBoneIdx !== null ? doc.bones[hitBoneIdx].id : null, slotId: hitSlotId };
+          const unitAxis = (ax: number, ay: number, fb: [number, number]): [number, number] => {
+            const len = Math.hypot(ax, ay);
+            return len > 1e-8 ? [ax / len, ay / len] : fb;
+          };
+          const needsCenterScrub = (wx: number, wy: number, sx: number, sy: number, axisX: [number, number], axisY: [number, number]) => {
+            if (Math.hypot(x - sx, y - sy) < 12) return true;
+            if (tool === 'scaleX') {
+              const proj = Math.abs((worldPt[0] - wx) * axisX[0] + (worldPt[1] - wy) * axisX[1]) * camera.zoom;
+              return proj < 12;
+            }
+            if (tool === 'scaleY') {
+              const proj = Math.abs((worldPt[0] - wx) * axisY[0] + (worldPt[1] - wy) * axisY[1]) * camera.zoom;
+              return proj < 12;
+            }
+            return false;
+          };
+          if (attachmentTarget && tool !== 'shear') {
+            const [sx, sy] = worldToScreen(camera, size, attachmentTarget.world.worldX, attachmentTarget.world.worldY);
+            const worldOrigin: [number, number] = [attachmentTarget.world.worldX, attachmentTarget.world.worldY];
+            const axisX = unitAxis(attachmentTarget.world.a, attachmentTarget.world.c, [1, 0]);
+            const axisY = unitAxis(attachmentTarget.world.b, attachmentTarget.world.d, [0, 1]);
+            const scrubFromCenter = needsCenterScrub(worldOrigin[0], worldOrigin[1], sx, sy, axisX, axisY);
+            e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+            rotationDragRef.current = {
+              kind: 'attachment', pointerId: e.pointerId,
+              skinId: attachmentTarget.skinId, slotId: attachmentTarget.slotId, key: attachmentTarget.key,
+              start: worldPt, origin: worldOrigin, mode: tool,
+              startX: x, startY: y, moved: false, scrubFromCenter, axisX, axisY, pendingClick,
+            };
+            return;
+          }
           const index = doc.bones.findIndex(b => b.id === selectedBoneId);
-          if (index < 0) { onError('Select a bone first.'); return; }
-          const pose = poseAt(doc, animation, time, skin), origin = pose.world[index];
+          if (index < 0) {
+            if (pendingClick.boneId) onSelectBone(pendingClick.boneId);
+            else if (pendingClick.slotId) onSelectSlot(pendingClick.slotId);
+            else onError('Select a bone first.');
+            return;
+          }
+          const origin = pose.world[index];
           if (!pose.activeBones[index]) { onError('This bone is inactive in the selected skin.'); return; }
           const [sx, sy] = worldToScreen(camera, size, origin.worldX, origin.worldY);
-          if (Math.hypot(x - sx, y - sy) < 6) { onError(`Drag away from the bone origin to ${tool}.`); return; }
-          const point = screenToWorld(camera, size, x, y), worldOrigin: [number, number] = [origin.worldX, origin.worldY];
+          const worldOrigin: [number, number] = [origin.worldX, origin.worldY];
+          const axisX = unitAxis(origin.a, origin.c, [1, 0]);
+          const axisY = unitAxis(origin.b, origin.d, [0, 1]);
+          const scrubFromCenter = needsCenterScrub(worldOrigin[0], worldOrigin[1], sx, sy, axisX, axisY);
           e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
-          rotationDragRef.current = { pointerId: e.pointerId, boneId: doc.bones[index].id, start: point, origin: worldOrigin, mode: tool };
-          setRotationPreview({ origin: worldOrigin, point });
+          rotationDragRef.current = {
+            kind: 'bone', pointerId: e.pointerId, boneId: doc.bones[index].id,
+            start: worldPt, origin: worldOrigin, mode: tool,
+            startX: x, startY: y, moved: false, scrubFromCenter, axisX, axisY, pendingClick,
+          };
         } catch (err) { onError(err instanceof Error ? err.message : String(err)); }
         return;
       }
@@ -481,26 +617,110 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       } else {
         try {
           const pose = poseAt(doc, animation, time, skin);
+          const worldPt = screenToWorld(camera, size, x, y);
+          const hit = showImages ? attachmentAt(doc, pose, skin, images, ...worldPt) : null;
           const index = showBones ? boneAt(doc, pose, camera, size, x, y) : null;
-          if (index === null && showImages) {
-            const hit = attachmentAt(doc, pose, skin, images, ...screenToWorld(camera, size, x, y));
-            if (hit !== null) { onSelectSlot(hit); return; }
+          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            if (index !== null) onToggleBone(doc.bones[index].id);
+            return;
           }
-          if (index !== null && (e.ctrlKey || e.metaKey || e.shiftKey)) onToggleBone(doc.bones[index].id);
-          else onSelectBone(index === null ? null : doc.bones[index].id);
-          if (index !== null && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-            const origin = pose.world[index];
-            const [sx, sy] = worldToScreen(camera, size, origin.worldX, origin.worldY);
-            if (Math.hypot(sx - x, sy - y) <= 9) {
-              e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
-              boneDragRef.current = { pointerId: e.pointerId, boneId: doc.bones[index].id, startX: x, startY: y };
+          const pendingClick = { boneId: index !== null ? doc.bones[index].id : null, slotId: hit };
+          // Spine-style free drag: when a Setup image/slot is selected, dragging from anywhere on the canvas moves it;
+          // clicking without dragging selects whatever bone/image (or empty space) is under the cursor.
+          if (!animation && attachmentTarget) {
+            e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+            boneDragRef.current = {
+              kind: 'attachment', pointerId: e.pointerId,
+              skinId: attachmentTarget.skinId, slotId: attachmentTarget.slotId, key: attachmentTarget.key,
+              startX: x, startY: y, startWorld: worldPt, moved: false, pendingClick,
+            };
+            return;
+          }
+          // When a bone is selected, dragging from anywhere on the canvas translates it by the drag delta.
+          const selIndex = selectedBoneId ? doc.bones.findIndex(b => b.id === selectedBoneId) : -1;
+          if (selIndex >= 0 && pose.activeBones[selIndex]) {
+            // Grabbing another bone's joint origin directly switches selection & drags that bone immediately.
+            if (index !== null && index !== selIndex) {
+              const hitOrigin = pose.world[index];
+              const [hsx, hsy] = worldToScreen(camera, size, hitOrigin.worldX, hitOrigin.worldY);
+              if (Math.hypot(hsx - x, hsy - y) <= 9) {
+                onSelectBone(doc.bones[index].id);
+                e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+                boneDragRef.current = {
+                  kind: 'bone', pointerId: e.pointerId, boneId: doc.bones[index].id,
+                  startX: x, startY: y, startWorld: worldPt,
+                  originWorld: [hitOrigin.worldX, hitOrigin.worldY], moved: false, pendingClick: null,
+                };
+                return;
+              }
             }
+            const selOrigin = pose.world[selIndex];
+            e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+            boneDragRef.current = {
+              kind: 'bone', pointerId: e.pointerId, boneId: doc.bones[selIndex].id,
+              startX: x, startY: y, startWorld: worldPt,
+              originWorld: [selOrigin.worldX, selOrigin.worldY], moved: false, pendingClick,
+            };
+            return;
+          }
+          // Nothing currently selected: select the clicked bone or slot (and allow immediate drag).
+          if (index === null && hit !== null) {
+            onSelectSlot(hit);
+            if (!animation) {
+              const target = resolveAttachmentTarget(hit, null);
+              if (target) {
+                e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+                boneDragRef.current = {
+                  kind: 'attachment', pointerId: e.pointerId,
+                  skinId: target.skinId, slotId: target.slotId, key: target.key,
+                  startX: x, startY: y, startWorld: worldPt, moved: false, pendingClick: null,
+                };
+              }
+            }
+            return;
+          }
+          onSelectBone(index === null ? null : doc.bones[index].id);
+          if (index !== null) {
+            const origin = pose.world[index];
+            e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
+            boneDragRef.current = {
+              kind: 'bone', pointerId: e.pointerId, boneId: doc.bones[index].id,
+              startX: x, startY: y, startWorld: worldPt,
+              originWorld: [origin.worldX, origin.worldY], moved: false, pendingClick: null,
+            };
           }
         } catch (err) { onError(err instanceof Error ? err.message : String(err)); }
       }
       return;
     }
 
+  };
+
+  const resolveTransformDragPoints = (
+    rotation: NonNullable<typeof rotationDragRef.current>,
+    x: number, y: number,
+  ): { start: [number, number]; end: [number, number] } => {
+    if (!rotation.scrubFromCenter) {
+      return { start: rotation.start, end: screenToWorld(camera, size, x, y) };
+    }
+    const dx = x - rotation.startX, dy = y - rotation.startY;
+    const [ox, oy] = rotation.origin;
+    if (rotation.mode === 'rotate' || rotation.mode === 'shear') {
+      const rad = -dx * 0.015;
+      return { start: [ox + 100, oy], end: [ox + 100 * Math.cos(rad), oy + 100 * Math.sin(rad)] };
+    }
+    if (rotation.mode === 'scaleX') {
+      const factor = 1 + dx / 120;
+      const [ax, ay] = rotation.axisX;
+      return { start: [ox + ax * 100, oy + ay * 100], end: [ox + ax * 100 * factor, oy + ay * 100 * factor] };
+    }
+    if (rotation.mode === 'scaleY') {
+      const factor = 1 - dy / 120;
+      const [bx, by] = rotation.axisY;
+      return { start: [ox + bx * 100, oy + by * 100], end: [ox + bx * 100 * factor, oy + by * 100 * factor] };
+    }
+    const factor = Math.max(0.05, 1 + (dx - dy) / 140);
+    return { start: [ox + 100, oy], end: [ox + 100 * factor, oy] };
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -513,19 +733,34 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     if (gizmoDrag?.pointerId === e.pointerId) {
       gizmoDragRef.current = null; setBonePreview(null); onCancelBonePreview();
       const dx = e.clientX - gizmoDrag.x, dy = e.clientY - gizmoDrag.y;
-      if (Math.hypot(dx, dy) > 1) onDragBone(gizmoDrag.boneId,
-        ...dragGizmo(gizmoDrag.gizmo, gizmoDrag.axis, dx, dy, camera.zoom));
+      if (Math.hypot(dx, dy) > 1) {
+        const point = dragGizmo(gizmoDrag.gizmo, gizmoDrag.axis, dx, dy, camera.zoom);
+        if (gizmoDrag.kind === 'attachment') {
+          onDragAttachment?.(gizmoDrag.skinId, gizmoDrag.slotId, gizmoDrag.key, point[0], point[1], gizmoDrag.gizmo.origin, false);
+        } else {
+          onDragBone(gizmoDrag.boneId, ...point);
+        }
+      }
       return;
     }
     const rotation = rotationDragRef.current;
     if (rotation?.pointerId === e.pointerId) {
       rotationDragRef.current = null; setRotationPreview(null); onCancelBonePreview();
       const r = hostRef.current!.getBoundingClientRect();
-      const end = screenToWorld(camera, size, e.clientX - r.left, e.clientY - r.top);
-      if (Math.hypot(end[0] - rotation.start[0], end[1] - rotation.start[1]) * camera.zoom > 1) {
-        if (rotation.mode === 'rotate') onRotateBone(rotation.boneId, rotation.start, end);
-        else if (rotation.mode === 'shear') onShearBone(rotation.boneId, rotation.start, end, rotation.origin);
-        else onScaleBone(rotation.boneId, rotation.start, end, rotation.mode === 'scaleX' ? 'x' : rotation.mode === 'scaleY' ? 'y' : 'uniform');
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (rotation.moved || Math.hypot(x - rotation.startX, y - rotation.startY) > 3) {
+        const { start, end } = resolveTransformDragPoints(rotation, x, y);
+        if (rotation.kind === 'attachment') {
+          if (rotation.mode === 'rotate') onRotateAttachment?.(rotation.skinId, rotation.slotId, rotation.key, start, end, false);
+          else onScaleAttachment?.(rotation.skinId, rotation.slotId, rotation.key, start, end, rotation.mode === 'scaleX' ? 'x' : rotation.mode === 'scaleY' ? 'y' : 'uniform', false);
+        } else {
+          if (rotation.mode === 'rotate') onRotateBone(rotation.boneId, start, end);
+          else if (rotation.mode === 'shear') onShearBone(rotation.boneId, start, end, rotation.origin);
+          else onScaleBone(rotation.boneId, start, end, rotation.mode === 'scaleX' ? 'x' : rotation.mode === 'scaleY' ? 'y' : 'uniform');
+        }
+      } else if (rotation.pendingClick) {
+        if (rotation.pendingClick.boneId) onSelectBone(rotation.pendingClick.boneId);
+        else if (rotation.pendingClick.slotId) onSelectSlot(rotation.pendingClick.slotId);
       }
       return;
     }
@@ -559,9 +794,19 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       setBonePreview(null); onCancelBonePreview();
       const r = hostRef.current!.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
-      if (Math.hypot(x - boneDrag.startX, y - boneDrag.startY) > 1) {
+      if (boneDrag.moved || Math.hypot(x - boneDrag.startX, y - boneDrag.startY) > 3) {
         const [wx, wy] = screenToWorld(camera, size, x, y);
-        onDragBone(boneDrag.boneId, wx, wy);
+        if (boneDrag.kind === 'attachment') {
+          onDragAttachment?.(boneDrag.skinId, boneDrag.slotId, boneDrag.key, wx, wy, boneDrag.startWorld, false);
+        } else {
+          const tx = boneDrag.originWorld[0] + (wx - boneDrag.startWorld[0]);
+          const ty = boneDrag.originWorld[1] + (wy - boneDrag.startWorld[1]);
+          onDragBone(boneDrag.boneId, tx, ty);
+        }
+      } else if (boneDrag.pendingClick) {
+        if (boneDrag.pendingClick.boneId) onSelectBone(boneDrag.pendingClick.boneId);
+        else if (boneDrag.pendingClick.slotId) onSelectSlot(boneDrag.pendingClick.slotId);
+        else onSelectBone(null);
       }
       return;
     }
@@ -581,15 +826,29 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     const gizmoDrag = gizmoDragRef.current;
     if (gizmoDrag?.pointerId === e.pointerId) {
       const point = dragGizmo(gizmoDrag.gizmo, gizmoDrag.axis, e.clientX - gizmoDrag.x, e.clientY - gizmoDrag.y, camera.zoom);
-      setBonePreview(point); onPreviewBone(gizmoDrag.boneId, ...point); return;
+      setBonePreview(point);
+      if (gizmoDrag.kind === 'attachment') {
+        onDragAttachment?.(gizmoDrag.skinId, gizmoDrag.slotId, gizmoDrag.key, point[0], point[1], gizmoDrag.gizmo.origin, true);
+      } else {
+        onPreviewBone(gizmoDrag.boneId, ...point);
+      }
+      return;
     }
     const rotation = rotationDragRef.current;
     if (rotation?.pointerId === e.pointerId) {
       const r = hostRef.current!.getBoundingClientRect();
-      const point=screenToWorld(camera, size, e.clientX-r.left, e.clientY-r.top);
-      setRotationPreview({ origin: rotation.origin, point });
-      if(rotation.mode==='rotate')onRotateBone(rotation.boneId,rotation.start,point,true);
-      else if(rotation.mode!=='shear')onScaleBone(rotation.boneId,rotation.start,point,rotation.mode==='scaleX'?'x':rotation.mode==='scaleY'?'y':'uniform',true);
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (!rotation.moved && Math.hypot(x - rotation.startX, y - rotation.startY) <= 3) return;
+      rotation.moved = true;
+      const { start, end } = resolveTransformDragPoints(rotation, x, y);
+      setRotationPreview({ origin: rotation.origin, point: end });
+      if (rotation.kind === 'attachment') {
+        if (rotation.mode === 'rotate') onRotateAttachment?.(rotation.skinId, rotation.slotId, rotation.key, start, end, true);
+        else onScaleAttachment?.(rotation.skinId, rotation.slotId, rotation.key, start, end, rotation.mode === 'scaleX' ? 'x' : rotation.mode === 'scaleY' ? 'y' : 'uniform', true);
+      } else {
+        if (rotation.mode === 'rotate') onRotateBone(rotation.boneId, start, end, true);
+        else if (rotation.mode !== 'shear') onScaleBone(rotation.boneId, start, end, rotation.mode === 'scaleX' ? 'x' : rotation.mode === 'scaleY' ? 'y' : 'uniform', true);
+      }
       return;
     }
     if (pathPaint && (pathInfo || meshInfo)) {
@@ -603,8 +862,19 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
     const boneDrag = boneDragRef.current;
     if (boneDrag && boneDrag.pointerId === e.pointerId) {
       const r = hostRef.current!.getBoundingClientRect();
-      const point = screenToWorld(camera, size, e.clientX - r.left, e.clientY - r.top);
-      setBonePreview(point); onPreviewBone(boneDrag.boneId, ...point);
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (!boneDrag.moved && Math.hypot(x - boneDrag.startX, y - boneDrag.startY) <= 3) return;
+      boneDrag.moved = true;
+      const point = screenToWorld(camera, size, x, y);
+      if (boneDrag.kind === 'attachment') {
+        onDragAttachment?.(boneDrag.skinId, boneDrag.slotId, boneDrag.key, point[0], point[1], boneDrag.startWorld, true);
+      } else {
+        const target: [number, number] = [
+          boneDrag.originWorld[0] + (point[0] - boneDrag.startWorld[0]),
+          boneDrag.originWorld[1] + (point[1] - boneDrag.startWorld[1]),
+        ];
+        setBonePreview(target); onPreviewBone(boneDrag.boneId, ...target);
+      }
       return;
     }
     const drag = meshDragRef.current;
@@ -634,19 +904,37 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
       <canvas ref={glRef} className="layer" />
       <canvas ref={overlayRef} className="layer" />
       {transformGizmo && <svg className="translate-gizmo transform-gizmo" width={size.width} height={size.height}
-        aria-label={tool==='rotate' ? 'Bone rotation gizmo' : 'Bone scale gizmo'}>
+        aria-label={transformGizmo.kind === 'attachment' ? (tool === 'rotate' ? 'Image rotation gizmo' : 'Image scale gizmo') : (tool === 'rotate' ? 'Bone rotation gizmo' : 'Bone scale gizmo')}>
         {(tool==='rotate' ? ['rotate'] as const : ['x','y','uniform'] as const).map(axis=> {
           const [cx,cy]=transformGizmo.screen;
           const end=axis==='x'||axis==='y' ? [cx+transformGizmo[axis][0]*68,cy-transformGizmo[axis][1]*68] : [cx+34,cy-34];
+          const noun = transformGizmo.kind === 'attachment' ? 'image' : 'bone';
           return <g key={axis} className={`gizmo-axis gizmo-${axis}`} role="button"
-            aria-label={axis==='rotate'?'Rotate bone ring':axis==='uniform'?'Scale bone uniformly':`Scale bone on ${axis.toUpperCase()} axis`}
+            aria-label={axis==='rotate'?`Rotate ${noun} ring`:axis==='uniform'?`Scale ${noun} uniformly`:`Scale ${noun} on ${axis.toUpperCase()} axis`}
             onPointerDown={e=>{
-              if(e.button!==0 || !selectedBoneId)return;
+              if(e.button!==0)return;
               e.preventDefault();e.stopPropagation();e.currentTarget.setPointerCapture(e.pointerId);
               const r=hostRef.current!.getBoundingClientRect();
-              const start=screenToWorld(camera,size,e.clientX-r.left,e.clientY-r.top);
-              rotationDragRef.current={pointerId:e.pointerId,boneId:selectedBoneId,start,origin:transformGizmo.origin,
-                mode:axis==='rotate'?'rotate':axis==='x'?'scaleX':axis==='y'?'scaleY':'scale'};
+              const lx = e.clientX - r.left, ly = e.clientY - r.top;
+              const start=screenToWorld(camera,size,lx,ly);
+              const mode = axis==='rotate'?'rotate':axis==='x'?'scaleX':axis==='y'?'scaleY':'scale';
+              const scrubFromCenter = Math.hypot(lx - cx, ly - cy) < 12;
+              if (transformGizmo.kind === 'attachment') {
+                rotationDragRef.current = {
+                  kind: 'attachment', pointerId: e.pointerId,
+                  skinId: transformGizmo.skinId, slotId: transformGizmo.slotId, key: transformGizmo.key,
+                  start, origin: transformGizmo.origin, mode,
+                  startX: lx, startY: ly, moved: false, scrubFromCenter,
+                  axisX: transformGizmo.x, axisY: transformGizmo.y, pendingClick: null,
+                };
+              } else if (selectedBoneId) {
+                rotationDragRef.current = {
+                  kind: 'bone', pointerId: e.pointerId, boneId: selectedBoneId,
+                  start, origin: transformGizmo.origin, mode,
+                  startX: lx, startY: ly, moved: false, scrubFromCenter,
+                  axisX: transformGizmo.x, axisY: transformGizmo.y, pendingClick: null,
+                };
+              }
             }}>
             {axis==='rotate' ? <><circle className="rotation-ring" cx={cx} cy={cy} r="62" />
               <circle className="gizmo-hit" fill="none" cx={cx} cy={cy} r="62" /><text x={cx+68} y={cy-6}>R</text></> : <>
@@ -659,17 +947,22 @@ export function Viewport({ doc, images, skin, animation, time, showBones, showGr
         })}
         <circle cx={transformGizmo.screen[0]} cy={transformGizmo.screen[1]} r="4" fill="#fff" stroke="#333" />
       </svg>}
-      {gizmo && <svg className="translate-gizmo" width={size.width} height={size.height} aria-label="Bone translation pivot">
+      {gizmo && <svg className="translate-gizmo" width={size.width} height={size.height} aria-label={gizmo.kind === 'attachment' ? 'Image translation pivot' : 'Bone translation pivot'}>
         <defs>{(['x', 'y'] as const).map(axis => <marker key={axis} id={`gizmo-${axis}-arrow`} markerWidth="9" markerHeight="9"
           refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 Z" fill={axis === 'x' ? '#f47d7d' : '#7cdda1'} /></marker>)}</defs>
         {(['x', 'y', 'free'] as const).map(axis => {
           const origin = gizmoDragRef.current && bonePreview ? worldToScreen(camera, size, ...bonePreview) : gizmo.screen;
           const end = axis === 'free' ? origin : [origin[0] + gizmo[axis][0] * 58, origin[1] - gizmo[axis][1] * 58];
+          const noun = gizmo.kind === 'attachment' ? 'image' : 'bone';
           return <g key={axis} className={`gizmo-axis gizmo-${axis}`} role="button"
-            aria-label={axis === 'free' ? 'Move bone freely' : `Move bone on ${axis.toUpperCase()} axis`}
-            onPointerDown={e => { if (e.button !== 0 || !selectedBoneId) return; e.preventDefault(); e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId); gizmoDragRef.current = { pointerId: e.pointerId,
-                boneId: selectedBoneId, axis, x: e.clientX, y: e.clientY, gizmo }; }}>
+            aria-label={axis === 'free' ? `Move ${noun} freely` : `Move ${noun} on ${axis.toUpperCase()} axis`}
+            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              if (gizmo.kind === 'attachment') {
+                gizmoDragRef.current = { kind: 'attachment', pointerId: e.pointerId, skinId: gizmo.skinId, slotId: gizmo.slotId, key: gizmo.key, axis, x: e.clientX, y: e.clientY, gizmo };
+              } else if (selectedBoneId) {
+                gizmoDragRef.current = { kind: 'bone', pointerId: e.pointerId, boneId: selectedBoneId, axis, x: e.clientX, y: e.clientY, gizmo };
+              } }}>
             {axis === 'free' ? <rect x={origin[0] - 5} y={origin[1] - 5} width={10} height={10} rx={2} /> : <>
               <line className="gizmo-visible" x1={origin[0]} y1={origin[1]} x2={end[0]} y2={end[1]} markerEnd={`url(#gizmo-${axis}-arrow)`} />
               <line className="gizmo-hit" x1={origin[0] + gizmo[axis][0] * 12} y1={origin[1] - gizmo[axis][1] * 12} x2={end[0]} y2={end[1]} />

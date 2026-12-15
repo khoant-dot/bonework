@@ -22,21 +22,23 @@ test('rename, duplicate, and delete animations with validation, undo, and saved 
   const { app, page } = await launchApp([projectPath]);
   try {
     const rows = page.locator('.sidebar .list > li');
-    // Rows also carry an icon and a frame count, so rows are found by their name element.
+    // Rows also carry an icon, frame count, and inline actions, so rows are found by their name element.
     const rowNamed = (name: string) => rows.filter({ has: page.locator('.list-name').getByText(name, { exact: true }) });
-    await rowNamed('walk').click();
+    // Double-click animation row to rename inline (with duplicate-name validation)
+    await rowNamed('walk').dblclick();
     const name = page.getByRole('textbox', { name: 'Animation name', exact: true });
     await expect(name).toHaveValue('walk');
     await name.fill(' idle ');
-    await page.getByRole('button', { name: 'Rename animation', exact: true }).click();
+    await name.press('Enter');
     await expect(page.getByRole('alert')).toContainText('already exists');
-    await expect(rowNamed('walk')).toHaveCount(1);
     await name.fill(' run ');
     await name.press('Enter');
-    await expect(name).toHaveValue('run');
+    await expect(rowNamed('run')).toHaveCount(1);
     await expect(rowNamed('walk')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Duplicate animation', exact: true }).click();
-    await expect(name).toHaveValue('run copy');
+
+    // Inline Duplicate button right on the animation row
+    await rowNamed('run').getByRole('button', { name: 'Duplicate run', exact: true }).click();
+    await expect(rowNamed('run copy')).toHaveCount(1);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => saved().animations.map(animation => animation.name)).toEqual(['run', 'idle', 'run copy']);
     const [source, , copy] = saved().animations;
@@ -44,13 +46,14 @@ test('rename, duplicate, and delete animations with validation, undo, and saved 
     expect(copy.bones).toEqual(source.bones);
     expect(copy.preserved.events).toEqual(source.preserved.events);
 
-    await page.getByRole('button', { name: 'Delete animation', exact: true }).click();
+    // Inline Delete button right on the animation row (with confirmation + cancel + Undo)
+    await rowNamed('run copy').getByRole('button', { name: 'Delete run copy', exact: true }).click();
     const confirmation = page.getByRole('group', { name: 'Confirm animation deletion', exact: true });
     await expect(confirmation).toContainText('run copy');
     await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(confirmation).toHaveCount(0);
     await expect(rowNamed('run copy')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Delete animation', exact: true }).click();
+    await rowNamed('run copy').getByRole('button', { name: 'Delete run copy', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm delete animation', exact: true }).click();
     await expect(rowNamed('run copy')).toHaveCount(0);
     await page.getByRole('button', { name: 'Save', exact: true }).click();

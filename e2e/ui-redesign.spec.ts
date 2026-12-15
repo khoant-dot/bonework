@@ -11,7 +11,7 @@ test('vertical tools, animation tabs, selection, playback and window controls', 
   try {
     await page.getByRole('button', { name: 'New', exact: true }).click();
     await expect(page.locator('.tool-rail')).toBeVisible();
-    for (const name of ['Translate (V)', 'Rotate (R)', 'Scale (S)', 'Shear'])
+    for (const name of ['Translate (V)', 'Rotate (C)', 'Scale (X)', 'Shear (Z)'])
       await expect(page.locator('.tool-rail').getByRole('button', { name })).toBeVisible();
     await page.getByRole('button', { name: '+ Animation' }).click();
     await expect(page.getByRole('tab', { name: 'Dopesheet' })).toBeVisible();

@@ -12,7 +12,7 @@ test('uniform scale drag edits setup, undo, and animation keys', async () => {
       ipcMain.removeHandler('dialog:save'); ipcMain.handle('dialog:save', () => chosen);
     }, path.replaceAll('\\', '/'));
     await page.getByRole('button', { name: 'New', exact: true }).click();
-    await page.getByRole('button', { name: 'Scale (S)' }).click();
+    await page.getByRole('button', { name: 'Scale (X)' }).click();
     const box = (await page.locator('.viewport').boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     await page.mouse.move(x + 30, y); await page.mouse.down();
@@ -24,7 +24,7 @@ test('uniform scale drag edits setup, undo, and animation keys', async () => {
     await expect.poll(async () => Number(await scaleX.inputValue())).toBeCloseTo(2, 3);
     await page.getByRole('button', { name: '+ Animation' }).click();
     await page.getByRole('spinbutton', { name: 'Frame' }).fill('10');
-    await page.getByRole('button', { name: 'Scale (S)' }).click();
+    await page.getByRole('button', { name: 'Scale (X)' }).click();
     const animBox = (await page.locator('.viewport').boundingBox())!;
     const ax = animBox.x + animBox.width / 2, ay = animBox.y + animBox.height / 2;
     await page.mouse.move(ax + 40, ay); await page.mouse.down();

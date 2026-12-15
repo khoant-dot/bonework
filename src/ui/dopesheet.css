@@ -8,6 +8,10 @@
 .dopesheet-key.selected { outline: 2px solid #8bc9ff; outline-offset: 1px; }
 .dopesheet-marquee { position: fixed; pointer-events: none; border: 1px solid #8bc9ff; background: #60a9ed25; z-index: 20; }
 .dopesheet-track { touch-action: none; user-select: none; }
+.dopesheet-scroll-inner { position: relative; min-width: max-content; }
+.dopesheet-scroll .dopesheet-playhead { left: 0; transform: translateX(var(--playhead-x, 8px)); will-change: transform; }
+.dopesheet-scroll .dopesheet-playhead-line { left: 150px; top: 24px; bottom: 0; z-index: 3; }
+.dopesheet-spacer { pointer-events: none; }
 .retime-menu { position: relative; }
 .dopesheet-heading .dopesheet-actions .retime-toggle { gap: 3px; padding: 3px 5px; font-weight: 550; }
 .retime-toggle[aria-expanded="true"] { color: #b8dbfc; }

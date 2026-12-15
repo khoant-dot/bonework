@@ -132,11 +132,12 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
     ctx.restore();
   }
   if (!o.showBones) return;
+  const selectedSet = o.selectedBones?.length ? new Set(o.selectedBones) : null;
   doc.bones.forEach((bone, i) => {
     const w = pose.world[i];
     if (!w || !pose.activeBones[i]) return;
     const tint = boneDisplayColor(bone,i);
-    const selected = o.selectedBone === i || !!o.selectedBones?.includes(i);
+    const selected = o.selectedBone === i || (selectedSet !== null && selectedSet.has(i));
     const outline = boneOutline(w, bone.length, c, v);
     if (outline) {
       const [origin, , tip] = outline;

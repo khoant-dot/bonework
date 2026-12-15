@@ -39,32 +39,48 @@ export function meshWorldVertices(doc: SkeletonDoc, pose: Pose, att: MeshAttachm
   deform?: readonly number[]): Float64Array {
   const v = att.vertices;
   if (!v.weighted) {
-    const out = new Float64Array(v.xy.length);
-    for (let i = 0; i + 1 < v.xy.length; i += 2) {
-      const [wx, wy] = transformPoint(slotBone, v.xy[i] + (deform?.[i] ?? 0), v.xy[i + 1] + (deform?.[i + 1] ?? 0));
-      out[i] = wx;
-      out[i + 1] = wy;
+    const xy = v.xy;
+    const out = new Float64Array(xy.length);
+    const { a, b, c, d, worldX, worldY } = slotBone;
+    if (deform) {
+      for (let i = 0; i + 1 < xy.length; i += 2) {
+        const lx = xy[i] + (deform[i] ?? 0);
+        const ly = xy[i + 1] + (deform[i + 1] ?? 0);
+        out[i] = a * lx + b * ly + worldX;
+        out[i + 1] = c * lx + d * ly + worldY;
+      }
+    } else {
+      for (let i = 0; i + 1 < xy.length; i += 2) {
+        const lx = xy[i], ly = xy[i + 1];
+        out[i] = a * lx + b * ly + worldX;
+        out[i + 1] = c * lx + d * ly + worldY;
+      }
     }
     return out;
   }
   const { boneIndex } = getIndex(doc);
-  const out = new Float64Array(v.influences.length * 2);
+  const influences = v.influences;
+  const world = pose.world;
+  const out = new Float64Array(influences.length * 2);
   let offset = 0;
-  v.influences.forEach((vertex, i) => {
-    let x = 0;
-    let y = 0;
-    vertex.boneIds.forEach((boneId, k) => {
-      const bi = boneIndex.get(boneId);
-      if (bi === undefined) { offset += 2; return; }
-      const [wx, wy] = transformPoint(pose.world[bi], vertex.xs[k] + (deform?.[offset] ?? 0),
-        vertex.ys[k] + (deform?.[offset + 1] ?? 0));
-      x += wx * vertex.weights[k];
-      y += wy * vertex.weights[k];
+  for (let i = 0; i < influences.length; i++) {
+    const vertex = influences[i];
+    const boneIds = vertex.boneIds, xs = vertex.xs, ys = vertex.ys, weights = vertex.weights;
+    let x = 0, y = 0;
+    for (let k = 0; k < boneIds.length; k++) {
+      const bi = boneIndex.get(boneIds[k]);
+      if (bi === undefined) { offset += 2; continue; }
+      const bw = world[bi];
+      const lx = deform ? xs[k] + (deform[offset] ?? 0) : xs[k];
+      const ly = deform ? ys[k] + (deform[offset + 1] ?? 0) : ys[k];
+      const weight = weights[k];
+      x += (bw.a * lx + bw.b * ly + bw.worldX) * weight;
+      y += (bw.c * lx + bw.d * ly + bw.worldY) * weight;
       offset += 2;
-    });
+    }
     out[i * 2] = x;
     out[i * 2 + 1] = y;
-  });
+  }
   return out;
 }
 

@@ -1,6 +1,8 @@
 import { newId, type Id } from './ids';
 import { record, type Raw } from './constraint-values';
+import { reparentRegionTransform, reparentUnweightedMesh } from './edit-attachments';
 import type { Animation, DrawOrderKey, SkeletonDoc, Slot } from './model';
+import { createSetupPose, updateWorldTransforms } from './pose';
 
 /** Deep-copy plain data. Own keys such as "__proto__" stay own properties. */
 export function copyData<T>(value: T): T {
@@ -280,4 +282,97 @@ export function removeAttachment(doc: SkeletonDoc, skinId: Id, slotId: Id, key: 
       const copy = Object.entries(map).filter(([name]) => name !== slot.name);
       return Object.fromEntries(Object.keys(rest).length ? [...copy, [slot.name, rest]] : copy);
     }) };
+}
+
+/**
+ * Move a slot to another bone in Setup mode (Spine-style slot reparenting).
+ * When `preserveWorld` is true, region and unweighted mesh attachments keep their exact visual placement.
+ */
+export function reparentSlot(doc: SkeletonDoc, slotId: Id, boneId: Id, preserveWorld = true): SkeletonDoc {
+  const slot = slotOf(doc, slotId);
+  if (slot.boneId === boneId) return doc;
+  const oldIndex = doc.bones.findIndex(b => b.id === slot.boneId);
+  const newIndex = doc.bones.findIndex(b => b.id === boneId);
+  if (newIndex < 0) throw new Error('Target bone no longer exists.');
+  const slots = doc.slots.map(item => item.id === slotId ? { ...item, boneId } : item);
+  if (!preserveWorld || oldIndex < 0) return { ...doc, slots };
+  const pose = createSetupPose(doc, doc.skins[0] ?? null);
+  updateWorldTransforms(doc, pose);
+  const oldBone = pose.world[oldIndex], newBone = pose.world[newIndex];
+  const skins = doc.skins.map(skin => {
+    let changed = false;
+    const entries = skin.entries.map(entry => {
+      if (entry.slotId !== slotId) return entry;
+      const att = entry.attachment;
+      if (att.type === 'region') {
+        changed = true;
+        return { ...entry, attachment: reparentRegionTransform(oldBone, newBone, att) };
+      }
+      if (att.type === 'mesh' && !att.vertices.weighted) {
+        changed = true;
+        return { ...entry, attachment: reparentUnweightedMesh(oldBone, newBone, att) };
+      }
+      return entry;
+    });
+    return changed ? { ...skin, entries } : skin;
+  });
+  return { ...doc, slots, skins };
+}
+
+/**
+ * Move an attachment placeholder (across all skins that define it) from one slot to another in Setup mode.
+ * Preserves world placement when the target slot lives on a different bone.
+ */
+export function moveAttachmentToSlot(doc: SkeletonDoc, fromSlotId: Id, key: string, toSlotId: Id, preserveWorld = true): SkeletonDoc {
+  if (fromSlotId === toSlotId) return doc;
+  const fromSlot = slotOf(doc, fromSlotId), toSlot = slotOf(doc, toSlotId);
+  if (!keyExists(doc, fromSlotId, key)) throw new Error('Attachment no longer exists.');
+  if (keyExists(doc, toSlotId, key)) throw new Error(`Attachment "${key}" already exists in slot "${toSlot.name}".`);
+  for (const anim of doc.animations) {
+    if ((anim.slots[fromSlotId]?.attachment ?? []).some(item => item.name === key)) {
+      throw new Error(`Animation "${anim.name}" keys attachment "${key}" on slot "${fromSlot.name}".`);
+    }
+    for (const channel of DEFORM_CHANNELS) {
+      const root = anim.preserved[channel];
+      if (!record(root)) continue;
+      for (const slotMap of Object.values(root)) {
+        const inner = record(slotMap) ? slotMap[fromSlot.name] : undefined;
+        if (record(inner) && Object.hasOwn(inner, key)) {
+          throw new Error(`Animation "${anim.name}" has deform keys for "${key}" on slot "${fromSlot.name}".`);
+        }
+      }
+    }
+  }
+  for (const skin of doc.skins) for (const entry of skin.entries) {
+    if (entry.slotId !== fromSlotId || entry.key === key) continue;
+    const att = entry.attachment;
+    if (att.type === 'preserved' && att.spineType === 'linkedmesh' && att.raw.parent === key) {
+      throw new Error(`Linked mesh "${entry.key}" in slot "${fromSlot.name}" uses "${key}" as its parent.`);
+    }
+  }
+  const differentBone = fromSlot.boneId !== toSlot.boneId;
+  const pose = preserveWorld && differentBone ? (() => { const p = createSetupPose(doc, doc.skins[0] ?? null); updateWorldTransforms(doc, p); return p; })() : null;
+  const oldBone = pose ? pose.world[doc.bones.findIndex(b => b.id === fromSlot.boneId)] : undefined;
+  const newBone = pose ? pose.world[doc.bones.findIndex(b => b.id === toSlot.boneId)] : undefined;
+  const skins = doc.skins.map(skin => {
+    let changed = false;
+    const entries = skin.entries.map(entry => {
+      if (entry.slotId !== fromSlotId || entry.key !== key) return entry;
+      changed = true;
+      let attachment = entry.attachment;
+      if (oldBone && newBone) {
+        if (attachment.type === 'region') attachment = reparentRegionTransform(oldBone, newBone, attachment);
+        else if (attachment.type === 'mesh' && !attachment.vertices.weighted) attachment = reparentUnweightedMesh(oldBone, newBone, attachment);
+      }
+      return { ...entry, slotId: toSlotId, attachment };
+    });
+    return changed ? { ...skin, entries } : skin;
+  });
+  const wasVisible = fromSlot.attachmentName === key;
+  const slots = doc.slots.map(item => {
+    if (item.id === fromSlotId && wasVisible) return { ...item, attachmentName: null };
+    if (item.id === toSlotId && wasVisible && item.attachmentName === null) return { ...item, attachmentName: key };
+    return item;
+  });
+  return { ...doc, slots, skins };
 }

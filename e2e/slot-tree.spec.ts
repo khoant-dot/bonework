@@ -88,10 +88,33 @@ test('slots and attachments appear under their bones with a distinct icon per ki
     await search.fill('nothing-like-this');
     await expect(tree.getByText('No matching bones or slots.')).toBeVisible();
     await search.fill('');
-    await page.getByRole('button', { name: 'Show slots in tree', exact: true }).click();
+    // Spine-style 3-button tree filters (Bone / Slot / Attachment) can be toggled individually or combined!
+    const filterBones = page.getByRole('button', { name: 'Filter bones', exact: true });
+    const filterSlots = page.getByRole('button', { name: 'Filter slots', exact: true });
+    const filterAttachments = page.getByRole('button', { name: 'Filter attachments', exact: true });
+    // Bones only: hides slots & attachments
+    await filterBones.click();
     await expect(slotRows).toHaveCount(0);
+    await expect(attachmentRows).toHaveCount(0);
     await expect(tree.locator('.bone-row')).toHaveCount(3);
-    await page.getByRole('button', { name: 'Show slots in tree', exact: true }).click();
+    // Combine Bones + Slots: shows bones and slots, hides attachments
+    await filterSlots.click();
+    await expect(tree.locator('.bone-row')).toHaveCount(3);
+    await expect(slotRows).toHaveCount(4);
+    await expect(attachmentRows).toHaveCount(0);
+    // Slots only: hides bones & attachments
+    await filterBones.click();
+    await expect(tree.locator('.bone-row')).toHaveCount(0);
+    await expect(slotRows).toHaveCount(4);
+    await expect(attachmentRows).toHaveCount(0);
+    // Attachments only: flat list of all attachments, hides bones & slots
+    await filterSlots.click();
+    await filterAttachments.click();
+    await expect(tree.locator('.bone-row')).toHaveCount(0);
+    await expect(slotRows).toHaveCount(0);
+    await expect(attachmentRows).toHaveCount(5);
+    // Clear all filters -> restores full tree
+    await filterAttachments.click();
     await expect(slotRows).toHaveCount(4);
     await page.screenshot({ path: test.info().outputPath('slot-tree.png') });
 

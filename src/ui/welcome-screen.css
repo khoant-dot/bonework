@@ -1,0 +1,514 @@
+/* Spine 4.x-inspired Welcome / Intro Screen */
+.welcome-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background-color: #2f3336;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 34%, #a6cce112, transparent 70%),
+    radial-gradient(ellipse 46% 40% at 72% 24%, #eeb48310, transparent 68%),
+    linear-gradient(#ffffff07 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff07 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+  background-position: center;
+}
+
+.welcome-window {
+  width: min(860px, 100%);
+  max-height: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: #33373a;
+  border: 1px solid #50565a;
+  border-radius: 7px;
+  box-shadow: 0 22px 54px #00000070, 0 0 0 1px #ffffff08 inset;
+  overflow: hidden;
+  animation: welcome-enter 220ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+@keyframes welcome-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-window { animation: none; }
+}
+
+.welcome-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  background: linear-gradient(135deg, #2b2f32 0%, #33383c 62%, #393c3e 100%);
+  border-bottom: 1px solid #494f53;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.welcome-hero-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: #eeb483;
+  pointer-events: none;
+}
+
+.welcome-brand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.welcome-logo {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #3c4246, #282c2f);
+  border: 1px solid #585f64;
+  box-shadow: 0 4px 12px #00000044, 0 0 16px #eeb4831f;
+  color: #eeb483;
+  --chrome: #2d3134;
+}
+
+.welcome-logo .ui-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.welcome-brand-text {
+  min-width: 0;
+}
+
+.welcome-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.welcome-window h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.1;
+  font-weight: 660;
+  letter-spacing: -0.035em;
+  color: #f3f6f8;
+}
+
+.welcome-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #c5ccd0;
+  background: #43494d;
+  border: 1px solid #575f64;
+}
+
+.welcome-badge-accent {
+  color: #c7e6fa;
+  background: #28465b;
+  border-color: #4b7896;
+}
+
+.welcome-subtitle {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: #aeb6bb;
+}
+
+.welcome-primary-actions {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+}
+
+.welcome-primary-actions button {
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 12px;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.welcome-primary-actions button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.welcome-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(248px, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+
+.welcome-recents {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 16px;
+  border-right: 1px solid #474c50;
+  background: #2f3336;
+}
+
+.welcome-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 14px 16px;
+  background: #35393c;
+  overflow-y: auto;
+}
+
+.welcome-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.welcome-section-head h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: #adb5ba;
+}
+
+.welcome-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: #42484c;
+  color: #d6dde1;
+}
+
+.welcome-clear-btn {
+  padding: 2px 7px;
+  min-height: 20px;
+  font-size: 10.5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ba3a8;
+  border-radius: 3px;
+}
+
+.welcome-clear-btn:hover {
+  color: #e6ecef;
+  background: #ffffff10;
+  border-color: #545b5f;
+}
+
+.welcome-recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 180px;
+}
+
+.welcome-recent-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 4px;
+  background: #373b3f;
+  border: 1px solid #454a4e;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.welcome-recent-row:hover {
+  background: #3f4549;
+  border-color: #626b70;
+}
+
+.welcome-recent-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-ext-pill {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 650;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  letter-spacing: -0.01em;
+}
+
+.welcome-ext-pill.ext-bonework { background: #264257; color: #9fd3f5; border: 1px solid #426d8c; }
+.welcome-ext-pill.ext-spine { background: #523e24; color: #f6c989; border: 1px solid #7d5f37; }
+.welcome-ext-pill.ext-json { background: #284638; color: #9be0bd; border: 1px solid #3f6f58; }
+
+.welcome-recent-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.welcome-recent-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.welcome-recent-top strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #edf2f5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-recent-time {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #9ba3a8;
+}
+
+.welcome-recent-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #9da5aa;
+}
+
+.welcome-recent-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.welcome-recent-stats {
+  flex-shrink: 0;
+  color: #b4bec4;
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-recent-remove {
+  width: 26px;
+  border: 0;
+  border-left: 1px solid transparent;
+  background: transparent;
+  color: #8f989d;
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 100ms ease, color 100ms ease, background-color 100ms ease;
+}
+
+.welcome-recent-row:hover .welcome-recent-remove,
+.welcome-recent-remove:focus-visible {
+  opacity: 1;
+}
+
+.welcome-recent-remove:hover {
+  color: #ffb8b8;
+  background: #5c303066;
+  border-left-color: #5d6468;
+}
+
+.welcome-drop-card {
+  flex: 1;
+  min-height: 210px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 20px;
+  text-align: center;
+  border: 1px dashed #565d61;
+  border-radius: 5px;
+  background: #2b2f32;
+  color: #a8b0b5;
+}
+
+.welcome-drop-card .ui-icon {
+  width: 24px;
+  height: 24px;
+  color: #8ab4cf;
+}
+
+.welcome-drop-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #dfe5e8;
+}
+
+.welcome-drop-card span {
+  max-width: 280px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #98a0a6;
+}
+
+.welcome-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.welcome-template-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #3d4246;
+  border: 1px solid #4e5458;
+  text-align: left;
+  color: #e9eef0;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.welcome-template-card:hover:not(:disabled) {
+  background: #464c51;
+  border-color: #6b767e;
+}
+
+.welcome-template-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  background: #2c3033;
+  border: 1px solid #4a5054;
+  color: #eeb483;
+}
+
+.welcome-template-icon.template-biped { color: #9fccea; }
+.welcome-template-icon.template-prop { color: #98d8b2; }
+
+.welcome-template-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.welcome-template-card strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.welcome-template-card small {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: #a6aeb3;
+}
+
+.welcome-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+
+.welcome-shortcut-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #c7ced2;
+}
+
+.welcome-shortcut-item kbd {
+  min-width: 22px;
+  height: 19px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 650;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  background: #272b2e;
+  border: 1px solid #52595e;
+  box-shadow: 0 1px 0 #1b1e20;
+  color: #dce9f2;
+}
+
+.welcome-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 18px;
+  background: #2b2f32;
+  border-top: 1px solid #474c50;
+  flex-shrink: 0;
+}
+
+.welcome-footer p {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 550;
+  color: #c1c5c4;
+}
+
+.welcome-footer-tip {
+  font-size: 10.5px;
+  color: #8f989d;
+}
+
+@media (max-width: 720px) {
+  .welcome-hero { flex-direction: column; align-items: flex-start; }
+  .welcome-body { grid-template-columns: 1fr; }
+  .welcome-recents { border-right: 0; border-bottom: 1px solid #474c50; }
+  .welcome-footer { flex-direction: column; align-items: flex-start; gap: 4px; }
+}

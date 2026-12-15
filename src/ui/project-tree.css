@@ -1,7 +1,8 @@
 .scene-sidebar { display:flex; flex-direction:column; overflow:hidden; min-height:0; }
 .scene-sidebar > .animation-heading, .scene-sidebar > .animation-actions { flex:none; }
-.scene-sidebar > .list { flex:none; max-height:100px; overflow:auto; margin-bottom:3px; }
-.project-tree { flex:0 1 auto; min-height:118px; max-height:42%; overflow:auto; border-top:1px solid var(--edge); border-bottom:1px solid var(--edge); scrollbar-width:thin; }
+.scene-sidebar > .list { flex:none; max-height:none; overflow:auto; margin-bottom:0; }
+.project-tree { flex:0 1 auto; min-height:90px; max-height:46%; overflow:auto; border-top:1px solid var(--edge); border-bottom:1px solid var(--edge); scrollbar-width:thin; }
+.project-tree.resized { flex:0 0 auto; max-height:none; }
 .project-folder { --folder-color: #9ad0c5; background: var(--panel); }
 .project-folder[data-folder="skins"] { --folder-color: var(--skin); }
 .project-folder[data-folder="constraints"] { --folder-color: var(--constraint); }

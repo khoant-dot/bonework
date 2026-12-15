@@ -8,7 +8,7 @@ import { ProjectFolder } from './ProjectFolder';
 import { HelpButton } from './HelpWindow';
 import './project-tree.css';
 import { TransformFields } from './TransformFields';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Id } from '../core/ids';
 import { IconButton } from './IconButton';
 import type { RGBA } from '../core/color';
@@ -21,7 +21,7 @@ import { SlotPanel, type MeshWeightActions } from './SlotPanel';
 import { CurvePanel } from './CurvePanel';
 import { IkPanel } from './IkPanel';
 import { EventPanel } from './EventPanel';
-import { AnimationActions } from './AnimationActions';
+import { suggestAnimationCopyName } from '../core/animation-management';
 import { SkinMembershipPanel } from './SkinMembershipPanel';
 import { SkinActions } from './SkinActions';
 import { activeBoneFlags } from '../core/skin-activation';
@@ -43,6 +43,12 @@ import type { EventValues } from '../core/events';
 
 interface Props {
   onMoveConstraint(kind:ConstraintKind,name:string,delta:-1|1):void;
+  axes: 'local' | 'parent' | 'world';
+  onChangeAxes(axes: 'local' | 'parent' | 'world'): void;
+  onResizeInspector?(deltaX: number, startWidth?: number): number;
+  onResetInspectorWidth?(): void;
+  onResizeScene?(deltaX: number, startWidth?: number): number;
+  onResetSceneWidth?(): void;
   showTree: boolean;
   showTransform: boolean;
   selectedBoneIds: readonly Id[];
@@ -51,7 +57,6 @@ interface Props {
   animations: readonly Animation[];
   selected: Id | null;
   onSelect(id: Id | null): void;
-  warnings: readonly string[];
   doc: SkeletonDoc;
   skin: Skin;
   previewSkin: Skin;
@@ -65,13 +70,15 @@ interface Props {
   selectedBoneId: Id | null;
   onSelectBone(id: Id): void;
   onReparentBone(id: Id, parentId: Id): void;
+  onReparentSlot(slotId: Id, boneId: Id): void;
+  onMoveAttachment(fromSlotId: Id, key: string, toSlotId: Id): void;
   onChangeBone(patch: Partial<Pick<Bone, 'name' | 'x' | 'y' | 'length' | 'rotation' | 'scaleX' | 'scaleY' | 'shearX' | 'shearY' | 'transformMode'>>): void;
   animatedLocal: LocalTransform | null;
   time: number;
   onCreateAnimation(): void;
-  onRenameAnimation(name: string): void;
-  onDuplicateAnimation(name: string): void;
-  onDeleteAnimation(): void;
+  onRenameAnimation(id: Id, name: string): void;
+  onDuplicateAnimation(id: Id, name: string): void;
+  onDeleteAnimation(id: Id): void;
   onChangeSkinMembership(doc: SkeletonDoc): void;
   onKeyBone(channel: BoneChannel, patch?: Partial<LocalTransform>): void;
   onPreviewBone(channel: BoneChannel, patch: Partial<LocalTransform>): void;
@@ -179,15 +186,15 @@ const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length
 const shown = (value: number) => String(Math.round(value * 10000) / 10000);
 type PropertySection = 'slots' | 'skins' | 'constraints' | 'events';
 const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
-const channels: { name: BoneChannel; fields: (keyof LocalTransform)[] }[] = [
-  { name: 'translate', fields: ['x', 'y'] },
-  { name: 'rotate', fields: ['rotation'] },
-  { name: 'scale', fields: ['scaleX', 'scaleY'] },
-  { name: 'shear', fields: ['shearX', 'shearY'] },
+const channels: { name: BoneChannel; label: string; fields: (keyof LocalTransform)[] }[] = [
+  { name: 'rotate', label: 'Rotate', fields: ['rotation'] },
+  { name: 'translate', label: 'Translate', fields: ['x', 'y'] },
+  { name: 'scale', label: 'Scale', fields: ['scaleX', 'scaleY'] },
+  { name: 'shear', label: 'Shear', fields: ['shearX', 'shearY'] },
 ];
 
-export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warnings, doc, skin, previewSkin, images, pinnedSkinIds, onChangeSkinPins, selectedBoneId, onSelectBone, onChangeBone,
-  showTree, showTransform, selectedBoneIds, onToggleBone, onReparentBone, autoKey,
+export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspector, onResetInspectorWidth, onResizeScene, onResetSceneWidth, animations, selected, onSelect, doc, skin, previewSkin, images, pinnedSkinIds, onChangeSkinPins, selectedBoneId, onSelectBone, onChangeBone,
+  showTree, showTransform, selectedBoneIds, onToggleBone, onReparentBone, onReparentSlot, onMoveAttachment, autoKey,
   animatedLocal, time, onCreateAnimation, onRenameAnimation, onDuplicateAnimation, onDeleteAnimation,
   onChangeSkinMembership,
   onSelectSkin, onRenameSkin, onDuplicateSkin, onDeleteSkin,
@@ -213,9 +220,104 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
   const [newKind, setNewKind] = useState<ConstraintKind>('ik');
   const [creating, setCreating] = useState<ConstraintKind | null>(null);
   const [eventName, setEventName] = useState<string | null>(null);
+  const [renamingAnim, setRenamingAnim] = useState<{ id: Id; original: string } | null>(null);
+  const [animDraft, setAnimDraft] = useState('');
+  const [animError, setAnimError] = useState('');
+  const [confirmDeleteAnimId, setConfirmDeleteAnimId] = useState<Id | null>(null);
+  const animRenameInputRef = useRef<HTMLInputElement>(null);
+  const animRenameCancelledRef = useRef(false);
+  useEffect(() => {
+    if (renamingAnim && animRenameInputRef.current) {
+      animRenameInputRef.current.focus();
+      animRenameInputRef.current.select();
+    }
+  }, [renamingAnim]);
+  const startAnimRename = (anim: Animation) => {
+    animRenameCancelledRef.current = false;
+    setRenamingAnim({ id: anim.id, original: anim.name });
+    setAnimDraft(anim.name);
+    setAnimError('');
+    setConfirmDeleteAnimId(null);
+  };
+  const commitAnimRename = () => {
+    if (!renamingAnim || animRenameCancelledRef.current) { setRenamingAnim(null); return; }
+    const trimmed = animDraft.trim();
+    if (!trimmed) {
+      setAnimError('Animation name cannot be empty.');
+      requestAnimationFrame(() => animRenameInputRef.current?.focus());
+      return;
+    }
+    if (trimmed === renamingAnim.original) { setRenamingAnim(null); setAnimError(''); return; }
+    if (animations.some(other => other.id !== renamingAnim.id && other.name === trimmed)) {
+      setAnimError(`An animation named "${trimmed}" already exists.`);
+      requestAnimationFrame(() => animRenameInputRef.current?.focus());
+      return;
+    }
+    try {
+      onRenameAnimation(renamingAnim.id, trimmed);
+      setRenamingAnim(null);
+      setAnimError('');
+    } catch (cause) {
+      setAnimError(cause instanceof Error ? cause.message : String(cause));
+      requestAnimationFrame(() => animRenameInputRef.current?.focus());
+    }
+  };
+  const cancelAnimRename = () => {
+    animRenameCancelledRef.current = true;
+    setRenamingAnim(null);
+    setAnimError('');
+  };
+  const confirmDeleteAnim = confirmDeleteAnimId ? animations.find(a => a.id === confirmDeleteAnimId) ?? null : null;
+  // Panel resize states (all user-adjustable with double-click to reset to default).
+  const [transformHeight, setTransformHeight] = useState<number | null>(null);
+  const [animListHeight, setAnimListHeight] = useState<number>(132);
+  const [projectTreeHeight, setProjectTreeHeight] = useState<number | null>(null);
+  const transformSectionRef = useRef<HTMLElement>(null);
+  const projectTreeRef = useRef<HTMLDivElement>(null);
+  const startVDrag = (e: ReactPointerEvent<HTMLDivElement>, onDelta: (deltaX: number, startWidth: number) => void, startWidth: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const onMove = (ev: PointerEvent) => onDelta(startX - ev.clientX, startWidth);
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      if (target.hasPointerCapture(e.pointerId)) target.releasePointerCapture(e.pointerId);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+  const startHDrag = (e: ReactPointerEvent<HTMLDivElement>, startSize: number, invert: boolean, apply: (next: number) => void) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const onMove = (ev: PointerEvent) => apply(startSize + (invert ? startY - ev.clientY : ev.clientY - startY));
+    const onUp = () => {
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      if (target.hasPointerCapture(e.pointerId)) target.releasePointerCapture(e.pointerId);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  };
+  const transformAxesToggle = <span className="transform-axes-pills" role="group" aria-label="Transform axes">
+    {([['local', 'Local'], ['parent', 'Parent'], ['world', 'World']] as const).map(([id, label]) => (
+      <button key={id} type="button" className={axes === id ? 'active' : ''} aria-pressed={axes === id}
+        title={`${label} axes`} onClick={() => onChangeAxes(id)}>{label}</button>
+    ))}
+  </span>;
   const pendingConstraint = useRef<{ kind: ConstraintKind; names: Set<string> } | null>(null);
   const pendingEvent = useRef<Set<string> | null>(null);
-  const constraints = constraintList(doc), events = eventDefinitions(doc);
+  const constraints = useMemo(() => constraintList(doc), [doc]);
+  const events = useMemo(() => eventDefinitions(doc), [doc]);
   const chooseSection = (next: PropertySection) => {
     setSection(next); setExpanded(previous => ({ ...previous, [next]: true }));
   };
@@ -243,19 +345,74 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
     : section === 'constraints' ? creating ? `New ${creating === 'ik' ? 'IK' : creating} constraint` : activeConstraint?.name ?? 'Constraints'
     : 'Slot & attachment';
   const bone = doc.bones.find(b => b.id === selectedBoneId);
-  const activeBones = activeBoneFlags(doc, previewSkin);
+  const activeBones = useMemo(() => activeBoneFlags(doc, previewSkin), [doc, previewSkin]);
   const animation = animations.find(a => a.id === selected);
   // A malformed animation must not take the whole list down with it, so a failed measurement just drops the badge.
-  const frameCount = (a: Animation): number | null => { try { return Math.round(animationDuration(a) * doc.fps); } catch { return null; } };
+  const frameCounts = useMemo(() => new Map(animations.map(a => {
+    try { return [a.id, Math.round(animationDuration(a) * doc.fps)] as const; }
+    catch { return [a.id, null] as const; }
+  })), [animations, doc.fps]);
+  const frameCount = (a: Animation): number | null => frameCounts.get(a.id) ?? null;
   const slotsByBone = useMemo(() => new Map(doc.bones.map(bone =>
     [bone.id, slotNodes(doc, previewSkin, bone.id)])), [doc, previewSkin]);
-  const layersById = useMemo(() => new Map(doc.slots.map((slot, index) => {
-    const state = slotStates?.[index];
-    const key = state ? state.attachmentKey : slot.attachmentName;
-    const entry = key === null ? undefined : ownSkinEntry(previewSkin, slot.id, key)
-      ?? ownSkinEntry(doc.skins[0], slot.id, key);
-    return [slot.id, { slot, entry }];
-  })), [doc.slots, doc.skins, previewSkin, slotStates]);
+  const skinEntryMap = useMemo(() => {
+    const map = new Map<string, Skin['entries'][number]>();
+    const def = doc.skins[0];
+    if (def) for (const entry of def.entries) map.set(`${entry.slotId}\0${entry.key}`, entry);
+    for (const entry of previewSkin.entries) map.set(`${entry.slotId}\0${entry.key}`, entry);
+    return map;
+  }, [doc.skins, previewSkin]);
+  const slotIndexById = useMemo(() => new Map(doc.slots.map((slot, index) => [slot.id, index])), [doc.slots]);
+  // Signature of draw order + visible slot attachment keys so Draw Order rows skip React reconciliation during playback
+  // whenever neither draw order nor attachment visibility actually changed.
+  const drawOrderSignature = expanded.slots ? drawOrder.map(slotId => {
+    const idx = slotIndexById.get(slotId);
+    const key = idx !== undefined ? (slotStates ? slotStates[idx]?.attachmentKey : doc.slots[idx]?.attachmentName) : null;
+    return `${slotId}=${key ?? ''}`;
+  }).join('|') : '';
+  const drawOrderHandlersRef = useRef({ onSelectSlot, onMoveSlotOrder });
+  drawOrderHandlersRef.current = { onSelectSlot, onMoveSlotOrder };
+  const drawOrderRowsEl = useMemo(() => {
+    if (!expanded.slots) return null;
+    return drawOrder.map((slotId, index) => {
+      const idx = slotIndexById.get(slotId);
+      if (idx === undefined) return null;
+      const slot = doc.slots[idx];
+      const key = slotStates ? slotStates[idx]?.attachmentKey : slot.attachmentName;
+      const entry = key === null || key === undefined ? undefined : skinEntryMap.get(`${slot.id}\0${key}`);
+      return <div className="draw-order-row" key={slotId}>
+        <button className={`draw-order-slot ${selectedSlotId === slotId ? 'active' : ''}`} aria-label={slot.name}
+          onClick={() => { chooseSection('slots'); drawOrderHandlersRef.current.onSelectSlot(slotId); }}>
+          <ArtworkThumbnail images={images} entry={entry} />
+          {entry && <AttachmentIcon kind={attachmentKind(entry.attachment)} />}<span>{slot.name}</span></button>
+        <button aria-label={`Move ${slot.name} toward back`} disabled={index === 0}
+          onClick={() => drawOrderHandlersRef.current.onMoveSlotOrder(slotId, -1)}>↓</button>
+        <button aria-label={`Move ${slot.name} toward front`} disabled={index === drawOrder.length - 1}
+          onClick={() => drawOrderHandlersRef.current.onMoveSlotOrder(slotId, 1)}>↑</button>
+      </div>;
+    });
+  }, [expanded.slots, drawOrderSignature, doc.slots, slotIndexById, skinEntryMap, selectedSlotId, images]);
+  const treeHandlersRef = useRef({
+    onSelectBone, onToggleBone, onReparentBone, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachmentVisible,
+    onRenameBone, onRenameSlotById, onRenameAttachmentById,
+  });
+  treeHandlersRef.current = {
+    onSelectBone, onToggleBone, onReparentBone, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachmentVisible,
+    onRenameBone, onRenameSlotById, onRenameAttachmentById,
+  };
+  const stableTreeHandlers = useMemo(() => ({
+    onSelect: (id: Id) => treeHandlersRef.current.onSelectBone(id),
+    onToggle: (id: Id) => treeHandlersRef.current.onToggleBone(id),
+    onReparent: (id: Id, parentId: Id) => treeHandlersRef.current.onReparentBone(id, parentId),
+    onReparentSlot: (slotId: Id, boneId: Id) => treeHandlersRef.current.onReparentSlot(slotId, boneId),
+    onMoveAttachment: (fromSlotId: Id, key: string, toSlotId: Id) => treeHandlersRef.current.onMoveAttachment(fromSlotId, key, toSlotId),
+    onSelectSlot: (id: Id) => treeHandlersRef.current.onSelectSlot(id),
+    onSelectAttachment: (slotId: Id, key: string) => treeHandlersRef.current.onSelectAttachment(slotId, key),
+    onToggleAttachment: (slotId: Id, key: string) => treeHandlersRef.current.onToggleAttachmentVisible(slotId, key),
+    onRenameBone: (id: Id, name: string) => treeHandlersRef.current.onRenameBone(id, name),
+    onRenameSlot: (slotId: Id, name: string) => treeHandlersRef.current.onRenameSlotById(slotId, name),
+    onRenameAttachment: (slotId: Id, key: string, name: string) => treeHandlersRef.current.onRenameAttachmentById(slotId, key, name),
+  }), []);
   const timelines = bone && animation ? animation.bones?.[bone.id] : undefined;
   const curveKeys = selectedCurveKey ? animation?.bones?.[selectedCurveKey.boneId]?.[selectedCurveKey.channel] : undefined;
   const curveIndex = curveKeys?.findIndex(key => Math.abs(key.time - selectedCurveKey!.time) < 1e-8) ?? -1;
@@ -269,7 +426,7 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
       : animation.slots?.[selectedColorCurveKey.slotId]?.color)
     : undefined;
   const colorCurveIndex = colorCurveKeys?.findIndex(key => Math.abs(key.time - selectedColorCurveKey!.time) < 1e-8) ?? -1;
-  const byId = new Map(doc.bones.map(b => [b.id, b]));
+  const byId = useMemo(() => new Map(doc.bones.map(b => [b.id, b])), [doc.bones]);
   const canParent = (candidate: Bone): boolean => {
     let current: Bone | undefined = candidate;
     const visited = new Set<Id>();
@@ -280,49 +437,68 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
   return (
     <>
     {(showTree || showTransform) && <aside className="sidebar inspector-popover" aria-label="Viewport panels">
+      {onResizeInspector && <div className="inspector-splitter-v" role="separator" aria-label="Resize Tree panel width"
+        aria-orientation="vertical" title="Drag to resize width · double-click to reset"
+        onDoubleClick={() => onResetInspectorWidth?.()}
+        onPointerDown={e => {
+          const host = e.currentTarget.parentElement;
+          const startW = host ? host.getBoundingClientRect().width : 270;
+          startVDrag(e, (dx, base) => onResizeInspector(dx, base), startW);
+        }} />}
       {showTree && <section className="floating-tree-panel" aria-label="Tree panel">
       <div className="tree-heading-row"><h2 className="tree-heading">Tree · Bones</h2><HelpButton topic="bones" />
-        {(selectedSlotId !== null || selectedBoneIds.length === 1) && <IconButton icon="rename" label="Rename selected"
-          className="tree-rename-btn" title="Rename selected bone, slot or attachment (F2 or double-click)" onClick={onRequestRename} />}
         {selected === null && selectedBoneIds.length === 1 && <BoneActions key={selectedBoneIds[0]} doc={doc} boneId={selectedBoneIds[0]}
           onDuplicate={onDuplicateBone} onDelete={onDeleteBone} />}
       </div>
       <BoneTree bones={doc.bones} activeBones={activeBones} selectedIds={selectedBoneIds} setup={selected === null}
         slotsByBone={slotsByBone} selectedSlotId={selectedSlotId} selectedAttachmentKey={selectedAttachmentKey}
         renameToken={renameToken}
-        onSelect={onSelectBone} onToggle={onToggleBone} onReparent={onReparentBone}
-        onSelectSlot={onSelectSlot} onSelectAttachment={onSelectAttachment} onToggleAttachment={onToggleAttachmentVisible}
-        onRenameBone={onRenameBone} onRenameSlot={onRenameSlotById} onRenameAttachment={onRenameAttachmentById} />
+        onSelect={stableTreeHandlers.onSelect} onToggle={stableTreeHandlers.onToggle} onReparent={stableTreeHandlers.onReparent}
+        onReparentSlot={stableTreeHandlers.onReparentSlot} onMoveAttachment={stableTreeHandlers.onMoveAttachment}
+        onSelectSlot={stableTreeHandlers.onSelectSlot} onSelectAttachment={stableTreeHandlers.onSelectAttachment} onToggleAttachment={stableTreeHandlers.onToggleAttachment}
+        onRenameBone={stableTreeHandlers.onRenameBone} onRenameSlot={stableTreeHandlers.onRenameSlot} onRenameAttachment={stableTreeHandlers.onRenameAttachment} />
       </section>}
-      {showTransform && <section className="floating-transform-panel" aria-label="Transform panel">
+      {showTree && showTransform && bone && ((selected === null && !selectedSlotId) || (animation && animatedLocal)) && (
+        <div className="panel-splitter-h" role="separator" aria-label="Resize Transform panel height"
+          aria-orientation="horizontal" title="Drag to resize Transform height · double-click to auto-fit"
+          onDoubleClick={() => setTransformHeight(null)}
+          onPointerDown={e => {
+            const current = transformSectionRef.current?.getBoundingClientRect().height ?? 190;
+            startHDrag(e, current, true, h => setTransformHeight(Math.max(110, Math.min(540, Math.round(h)))));
+          }} />
+      )}
+      {showTransform && <section ref={transformSectionRef} className={`floating-transform-panel ${transformHeight !== null ? 'resized' : ''}`}
+        style={transformHeight !== null ? { height: transformHeight } : undefined} aria-label="Transform panel">
       {bone && selected === null && !selectedSlotId && (
-        <div className="bone-properties transform-properties" key={bone.id}>
-          <h2>Transform · Setup</h2>
-          {bone.parentId && <label>Parent<select aria-label="Bone parent" value={bone.parentId}
-            title="Keep setup world placement. Animation keys stay relative to the new parent."
-            onChange={e => onReparentBone(bone.id, e.target.value as Id)}>
-            {doc.bones.filter(canParent).map(parent => <option key={parent.id} value={parent.id}>{parent.name}</option>)}
-          </select></label>}
-          <label>Name<input key={`name-${bone.name}`} defaultValue={bone.name} onBlur={e => { if (e.target.value !== bone.name) onChangeBone({ name: e.target.value }); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>
-          {bone.parentId && <label>Inherit<select aria-label="Bone transform inheritance" value={bone.transformMode}
-            onChange={e => onChangeBone({ transformMode: e.target.value as Bone['transformMode'] })}>
-            <option value="normal">All transforms</option><option value="onlyTranslation">Translation only</option>
-            <option value="noRotationOrReflection">No rotation or reflection</option><option value="noScale">No scale</option>
-            <option value="noScaleOrReflection">No scale or reflection</option>
-          </select></label>}
+        <div className="bone-properties transform-properties spine-transform" key={bone.id}>
+          <div className="transform-header"><h2>Transform · {bone.name}</h2>{transformAxesToggle}</div>
           {setupRows.map(({ label, icon, fields }) => <div className="tf-row" key={label}>
             <span className="tf-name" data-scrub title={`${label}: drag to change`}><UiIcon name={icon} />{label}</span>
             <TransformFields fields={fields} values={bone} scale={label === 'Scale'} onCommit={onChangeBone} />
           </div>)}
+          <div className="transform-meta-fields">
+            <label>Name<input key={`name-${bone.name}`} defaultValue={bone.name} onBlur={e => { if (e.target.value !== bone.name) onChangeBone({ name: e.target.value }); }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>
+            {bone.parentId && <label>Parent<select aria-label="Bone parent" value={bone.parentId}
+              title="Keep setup world placement. Animation keys stay relative to the new parent."
+              onChange={e => onReparentBone(bone.id, e.target.value as Id)}>
+              {doc.bones.filter(canParent).map(parent => <option key={parent.id} value={parent.id}>{parent.name}</option>)}
+            </select></label>}
+            {bone.parentId && <label>Inherit<select aria-label="Bone transform inheritance" value={bone.transformMode}
+              onChange={e => onChangeBone({ transformMode: e.target.value as Bone['transformMode'] })}>
+              <option value="normal">All transforms</option><option value="onlyTranslation">Translation only</option>
+              <option value="noRotationOrReflection">No rotation or reflection</option><option value="noScale">No scale</option>
+              <option value="noScaleOrReflection">No scale or reflection</option>
+            </select></label>}
+          </div>
         </div>
       )}
       {bone && animation && animatedLocal && (
-        <div className="bone-properties animate-properties transform-properties" key={`${bone.id}-${animation.id}`}>
-          <h2>Transform · {bone.name}</h2>
-          {channels.map(({ name, fields }) => {
+        <div className="bone-properties animate-properties transform-properties spine-transform" key={`${bone.id}-${animation.id}`}>
+          <div className="transform-header"><h2>Transform · {bone.name}</h2>{transformAxesToggle}</div>
+          {channels.map(({ name, label, fields }) => {
             const keyed = timelines?.[name]?.some(key => Math.abs(key.time - Math.round(time * doc.fps) / doc.fps) < 1e-8);
             return <div className="tf-row channel-row" key={name}>
-              <span className="tf-name" data-scrub title={`${name}: drag to change`}><UiIcon name={CHANNEL_ICON[name]} />{name}</span>
+              <span className="tf-name" data-scrub title={`${label}: drag to change`}><UiIcon name={CHANNEL_ICON[name]} />{label}</span>
               <TransformFields fields={fields} values={animatedLocal} scale={name === 'scale'} onCommit={patch => (autoKey ? onKeyBone : onPreviewBone)(name, patch)} />
               <IconButton icon="key" label={`Key ${name}`} className={`key-btn${keyed ? ' has-key' : ''}`} onClick={() => onKeyBone(name)} />
             </div>;
@@ -331,37 +507,73 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
       )}
       </section>}
     </aside>}
+    {onResizeScene && <div className="panel-splitter-v scene-splitter-v" role="separator" aria-label="Resize right sidebar width"
+      aria-orientation="vertical" title="Drag to resize sidebar width · double-click to reset"
+      onDoubleClick={() => onResetSceneWidth?.()}
+      onPointerDown={e => {
+        const sidebar = e.currentTarget.nextElementSibling as HTMLElement | null;
+        const startW = (sidebar?.getBoundingClientRect().width ?? 279) + 36;
+        startVDrag(e, (dx, base) => onResizeScene(dx, base), startW);
+      }} />}
     <aside className="sidebar scene-sidebar">
       <div className="section-heading animation-heading"><h2 className="icon-heading"><AnimationIcon />Animations</h2><HelpButton topic="dopesheet" /><IconButton icon="plus" label="+ Animation" title="New animation" onClick={onCreateAnimation} /></div>
-      <ul className="list">
+      <ul className="list anim-list" style={{ height: animListHeight }}>
         <li className={selected === null ? 'active' : ''} onClick={() => onSelect(null)}><SetupPoseIcon /><span className="list-name">Setup pose</span></li>
-        {animations.map(a => (
-          <li key={a.id} className={selected === a.id ? 'active' : ''} onClick={() => onSelect(a.id)} title={frameCount(a) === null ? a.name : `${a.name}: ${frameCount(a)} frames`}>
-            <AnimationIcon /><span className="list-name">{a.name}</span>{frameCount(a) !== null && <small>{frameCount(a)}f</small>}</li>
-        ))}
+        {animations.map(a => {
+          const isEditing = renamingAnim?.id === a.id;
+          const frames = frameCount(a);
+          return <li key={a.id} className={`anim-row ${selected === a.id ? 'active' : ''}`}
+            onClick={() => { if (!isEditing) onSelect(a.id); }}
+            onDoubleClick={e => { e.stopPropagation(); onSelect(a.id); startAnimRename(a); }}
+            title={frames === null ? `${a.name} (double-click to rename)` : `${a.name}: ${frames} frames (double-click to rename)`}>
+            <AnimationIcon />
+            {isEditing ? <input ref={animRenameInputRef} type="text" className="tree-rename-input anim-rename-input"
+              aria-label="Animation name" value={animDraft}
+              onChange={e => { setAnimDraft(e.target.value); setAnimError(''); }}
+              onBlur={commitAnimRename}
+              onKeyDown={e => {
+                e.stopPropagation();
+                if (e.key === 'Enter') { e.preventDefault(); commitAnimRename(); }
+                else if (e.key === 'Escape') { e.preventDefault(); cancelAnimRename(); }
+              }}
+              onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} />
+              : <span className="list-name">{a.name}</span>}
+            {!isEditing && frames !== null && <small>{frames}f</small>}
+            {!isEditing && <span className="anim-row-actions">
+              <IconButton icon="duplicate" label={`Duplicate ${a.name}`} title={`Duplicate ${a.name}`}
+                onClick={e => {
+                  e.stopPropagation(); setAnimError(''); setConfirmDeleteAnimId(null);
+                  try { onDuplicateAnimation(a.id, suggestAnimationCopyName(animations, a.name)); }
+                  catch (cause) { setAnimError(cause instanceof Error ? cause.message : String(cause)); }
+                }} />
+              <IconButton icon="trash" label={`Delete ${a.name}`} title={`Delete ${a.name}`}
+                onClick={e => { e.stopPropagation(); setAnimError(''); setConfirmDeleteAnimId(a.id); }} />
+            </span>}
+          </li>;
+        })}
       </ul>
-      <AnimationActions animation={animation ?? null} animations={animations}
-        onRename={onRenameAnimation} onDuplicate={onDuplicateAnimation} onDelete={onDeleteAnimation} />
-      <div className="project-tree" aria-label="Project tree">
+      {animError && <p className="anim-inline-error" role="alert">{animError}</p>}
+      {confirmDeleteAnim && <div className="bone-properties animation-actions anim-delete-confirm" role="group" aria-label="Confirm animation deletion">
+        <p>Delete “{confirmDeleteAnim.name}” and all its keys?</p>
+        <div className="animation-action-buttons">
+          <button type="button" aria-label="Confirm delete animation" onClick={() => {
+            try { onDeleteAnimation(confirmDeleteAnim.id); setConfirmDeleteAnimId(null); setAnimError(''); }
+            catch (cause) { setAnimError(cause instanceof Error ? cause.message : String(cause)); }
+          }}>Delete animation</button>
+          <button type="button" onClick={() => setConfirmDeleteAnimId(null)}>Cancel</button>
+        </div>
+      </div>}
+      <div className="panel-splitter-h" role="separator" aria-label="Resize Animations list height"
+        aria-orientation="horizontal" title="Drag to resize Animations list · double-click to reset"
+        onDoubleClick={() => setAnimListHeight(132)}
+        onPointerDown={e => startHDrag(e, animListHeight, false, h => setAnimListHeight(Math.max(54, Math.min(380, Math.round(h)))))} />
+      <div ref={projectTreeRef} className={`project-tree ${projectTreeHeight !== null ? 'resized' : ''}`}
+        style={projectTreeHeight !== null ? { height: projectTreeHeight } : undefined} aria-label="Project tree">
         <ProjectFolder label="Draw Order" icon="drawOrder" topic="attachments" count={drawOrder.length} active={section === 'slots'} expanded={expanded.slots}
           onSelect={() => chooseSection('slots')} onToggle={() => setExpanded(value => ({ ...value, slots: !value.slots }))}>
       <div className="draw-order-panel">
         <p className="panel-help">Back → front</p>
-        {drawOrder.map((slotId, index) => {
-          const layer = layersById.get(slotId);
-          if (!layer) return null;
-          const { slot, entry } = layer;
-          return <div className="draw-order-row" key={slotId}>
-            <button className={`draw-order-slot ${selectedSlotId === slotId ? 'active' : ''}`} aria-label={slot.name}
-              onClick={() => { chooseSection('slots'); onSelectSlot(slotId); }}>
-              <ArtworkThumbnail images={images} entry={entry} />
-              {entry && <AttachmentIcon kind={attachmentKind(entry.attachment)} />}<span>{slot.name}</span></button>
-            <button aria-label={`Move ${slot.name} toward back`} disabled={index === 0}
-              onClick={() => onMoveSlotOrder(slotId, -1)}>↓</button>
-            <button aria-label={`Move ${slot.name} toward front`} disabled={index === drawOrder.length - 1}
-              onClick={() => onMoveSlotOrder(slotId, 1)}>↑</button>
-          </div>;
-        })}
+        {drawOrderRowsEl}
         {animation && <>
           <IconButton icon="key" label="Key draw order" className="draw-order-key key-btn" onClick={onKeyDrawOrder} />
           <div className="key-list slot-key-list">{(animation.drawOrder ?? []).map(key => <span className="key-chip" key={key.time}>
@@ -395,6 +607,13 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
           {!events.length && <p className="panel-help">New event → chọn frame → Key event.</p>}
         </ProjectFolder>
       </div>
+      <div className="panel-splitter-h" role="separator" aria-label="Resize Project tree height"
+        aria-orientation="horizontal" title="Drag to resize Project tree · double-click to reset"
+        onDoubleClick={() => setProjectTreeHeight(null)}
+        onPointerDown={e => {
+          const current = projectTreeRef.current?.getBoundingClientRect().height ?? 200;
+          startHDrag(e, current, false, h => setProjectTreeHeight(Math.max(90, Math.min(540, Math.round(h)))));
+        }} />
       <section className="project-properties" aria-label="Selected item properties">
       {(section !== 'slots' || !selectedSlotId) && <div className="property-heading"><h2>{propertyTitle}</h2><HelpButton topic={section === 'skins' ? 'skins' : section === 'events' ? 'events' : section === 'constraints' ? constraintKind ?? 'constraints' : 'attachments'} /></div>}
       {section === 'skins' && <>
@@ -434,7 +653,7 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
         onChangeInfluence={onChangeInfluence} onRemoveInfluence={onRemoveInfluence} onMeshWeights={onMeshWeights}
         skinActions={{ select: onSelectSkin, create: onCreateSkin, focus: key => { if (selectedSlotId) onSelectAttachment(selectedSlotId, key); },
           setImage: onSetSkinImage, copyFromDefault: onCopySkinAttachment, remove: onRemoveSkinAttachment }}
-        onRenameSlot={onRenameSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
+        onRenameSlot={onRenameSlot} onReparentSlot={onReparentSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
       </>}
       {section === 'constraints' && <>
       {!constraintKind && <div className="property-empty"><strong>Chọn constraint trong cây để chỉnh.</strong><p>Tạo mới: chọn IK, Transform hoặc Path rồi nhấn New. Thứ tự từ trên xuống là thứ tự áp dụng.</p></div>}
@@ -453,14 +672,6 @@ export function Sidebar({ onMoveConstraint, animations, selected, onSelect, warn
         onDeleteKey={onDeleteEventKey} onSeek={onSeekKey} />
       </>}
       </section>
-      {warnings.length > 0 && (
-        <div className="project-warnings">
-          <h2>Warnings</h2>
-          <div className="warnings">
-            {warnings.map((w, i) => <p key={i}>{w}</p>)}
-          </div>
-        </div>
-      )}
     </aside>
     </>
   );

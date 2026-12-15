@@ -25,7 +25,7 @@ test('readable controls: independent Y scrub, linked scale, percent opacity, att
     await fields.getByRole('spinbutton',{name:'scaleX',exact:true}).fill('2');await page.keyboard.press('Tab');
     await expect(fields.getByRole('spinbutton',{name:'scaleY',exact:true})).toHaveValue('2');
     await page.getByRole('button',{name:'Undo',exact:true}).click();
-    await page.getByRole('button',{name:'Rotate (R)',exact:true}).click();
+    await page.getByRole('button',{name:'Rotate (C)',exact:true}).click();
     const ring=(await page.locator('.rotation-ring').boundingBox())!;
     const cx=ring.x+ring.width/2,cy=ring.y+ring.height/2;
     await page.mouse.move(cx+62,cy);await page.mouse.down();await page.mouse.move(cx,cy-62,{steps:8});
@@ -33,7 +33,7 @@ test('readable controls: independent Y scrub, linked scale, percent opacity, att
     await page.mouse.up();
     await expect.poll(async()=>Number(await fields.getByRole('spinbutton',{name:'rotation',exact:true}).inputValue())).toBeCloseTo(90,1);
     await page.getByRole('button',{name:'Undo',exact:true}).click();
-    await page.getByRole('button',{name:'Scale (S)',exact:true}).click();
+    await page.getByRole('button',{name:'Scale (X)',exact:true}).click();
     const box=(await page.locator('.gizmo-x .scale-handle').boundingBox())!;
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
     await page.mouse.move(box.x+box.width/2+34,box.y+box.height/2,{steps:5});await page.mouse.up();

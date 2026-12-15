@@ -88,6 +88,7 @@ interface Props {
   onRemoveInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
   onMeshWeights: MeshWeightActions;
   onRenameSlot(name: string): void;
+  onReparentSlot?(slotId: Id, boneId: Id): void;
   onDuplicateSlot(): void;
   onDeleteSlot(): void;
   onRenameAttachment(key: string, name: string): void;
@@ -107,7 +108,7 @@ export function SlotPanel({ doc, skin, previewSkin, images, slotId, focusKey, an
   onSelectMeshVertex, onToggleMeshEdit, onConvertMesh, onMoveMeshVertex, onMovePathVertex, onChangePolygonEnd, onInsertMeshVertex, onDeleteMeshVertex,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey, onCreateLinkedMesh,
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
-  onRenameSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
+  onRenameSlot, onReparentSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
   const [deformVertex, setDeformVertex] = useState(0);
   const [linkedKey, setLinkedKey] = useState('');
   const [linkedImage, setLinkedImage] = useState('');
@@ -194,6 +195,10 @@ export function SlotPanel({ doc, skin, previewSkin, images, slotId, focusKey, an
     </select>
       {!animation && !pinnedOwner && skin.id !== doc.skins[0]?.id && shown !== null &&
         <IconButton icon="replace" label="Replace active image in this skin…" onClick={onReplaceSkinImage} />}</div>
+    {!animation && onReparentSlot && <div className="prop-row"><UiIcon name="bone" /><select aria-label="Slot bone" title="Bone this slot is attached to (preserves world placement)"
+      value={slot.boneId} onChange={e => onReparentSlot(slot.id, e.target.value as Id)}>
+      {doc.bones.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </select></div>}
     {pinnedOwner && <div className="pinned-attachment-owner"><UiIcon name="pin" /><span>{pinnedOwner.name}</span>
       <button aria-label={`Edit skin ${pinnedOwner.name}`} onClick={() => skinActions.select(pinnedOwner.id)}>Edit skin</button></div>}
     {!canvasEditable && <p className="panel-help picked-hint">“{active}” is not drawn. Click its eye in the Tree to edit it on the canvas.</p>}

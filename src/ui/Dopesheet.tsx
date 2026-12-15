@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { Id } from '../core/ids';
 import { HelpButton } from './HelpWindow';
 import type { Animation, SkeletonDoc } from '../core/model';
@@ -10,8 +10,11 @@ import { isTextEntry } from './input';
 import { displayKeyFrame, frameOf } from './playback';
 import './dopesheet.css';
 
-const PX_PER_FRAME = 14, TRACK_INSET = 8;
+const PX_PER_FRAME = 14, TRACK_INSET = 8, ROW_HEIGHT = 24, VIRTUALIZE_THRESHOLD = 60, ROW_OVERSCAN = 10;
 const keyId = (key: GraphKeySelection) => `${timelineIdentity(key.target)}:${key.time}`;
+type FlatRow =
+  | { kind: 'group'; key: string; groupKind: 'slot' | 'bone'; id: Id; name: string; selected: boolean }
+  | { kind: 'track'; key: string; track: DopesheetTrack };
 interface Props {
   doc: SkeletonDoc; animation: Animation; selectedBoneId: Id | null; selectedSlotId: Id | null; time: number;
   selection: GraphKeySelection[]; onSelection(selection: GraphKeySelection[]): void;
@@ -29,15 +32,51 @@ export function Dopesheet(p: Props) {
   const { doc, animation, time, onSeek } = p, fps = doc.fps;
   const root = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null);
   const tracks = useMemo(() => dopesheetTracks(doc, animation), [doc, animation]);
-  const allKeys = tracks.flatMap(track => track.keys.map(key => ({ target: track.target, time: key.time, whole: true })));
-  const selection = allKeys.filter(key => p.selection.some(item => sameTimelineKey(item, key)));
-  const selectedIds = new Set(selection.map(keyId));
+  const { allKeys, rowsByGroup, ungroupedTracks, maxKeyTime } = useMemo(() => {
+    const keys: GraphKeySelection[] = [];
+    const byGroup = new Map<string, DopesheetTrack[]>();
+    const ungrouped: DopesheetTrack[] = [];
+    let maxT = 0;
+    for (const track of tracks) {
+      for (const key of track.keys) {
+        keys.push({ target: track.target, time: key.time, whole: true });
+        if (key.time > maxT) maxT = key.time;
+      }
+      if (track.group) {
+        const gKey = `${track.group.kind}:${track.group.id}`;
+        const list = byGroup.get(gKey);
+        if (list) list.push(track); else byGroup.set(gKey, [track]);
+      } else {
+        ungrouped.push(track);
+      }
+    }
+    return { allKeys: keys, rowsByGroup: byGroup, ungroupedTracks: ungrouped, maxKeyTime: maxT };
+  }, [tracks]);
+  const { selection, selectedIds } = useMemo(() => {
+    if (!p.selection.length) return { selection: [] as GraphKeySelection[], selectedIds: new Set<string>() };
+    const byIdentity = new Map<string, number[]>();
+    for (const item of p.selection) {
+      const id = timelineIdentity(item.target);
+      const list = byIdentity.get(id);
+      if (list) list.push(item.time); else byIdentity.set(id, [item.time]);
+    }
+    const matched: GraphKeySelection[] = [];
+    const ids = new Set<string>();
+    for (const key of allKeys) {
+      const times = byIdentity.get(timelineIdentity(key.target));
+      if (times?.some(t => Math.abs(t - key.time) < 1e-8)) {
+        matched.push(key);
+        ids.add(keyId(key));
+      }
+    }
+    return { selection: matched, selectedIds: ids };
+  }, [allKeys, p.selection]);
   const [delta, setDelta] = useState(0), [box, setBox] = useState<Box | null>(null);
   const [rangePreview, setRangePreview] = useState<FrameRange | null>(null);
   const [retimeError, setRetimeError] = useState('');
-  const limits = selection.reduce<FrameRange>((r, key) => ({
+  const limits = useMemo(() => selection.reduce<FrameRange>((r, key) => ({
     start: Math.min(r.start, key.time * fps), end: Math.max(r.end, key.time * fps),
-  }), { start: Infinity, end: -Infinity });
+  }), { start: Infinity, end: -Infinity }), [selection, fps]);
   const range = limits.end > limits.start ? limits : null;
   const drag = useRef<{ keys: GraphKeySelection[]; x: number; scroll: number; deltaFrames: number } | null>(null);
   const marquee = useRef<{ box: Box; base: GraphKeySelection[]; seek: number; moved: boolean } | null>(null);
@@ -118,53 +157,125 @@ export function Dopesheet(p: Props) {
     if (drag.current || marquee.current) return;
     const keys = p.onPasteKeys(time, p.pasteMode); if (keys) changedSelection(keys.map(key => ({ ...key, whole: true })));
   };
-  const allTimes = allKeys.map(key => key.time);
-  const maxFrame = allTimes.reduce((max, t) => Math.max(max, frameOf(t + Math.max(0, delta), fps) + 15),
-    Math.max(60, frameOf(time, fps) + 15, Math.ceil(Math.max(rangePreview?.start ?? 0, rangePreview?.end ?? 0)) + 15));
+  const maxFrame = Math.max(
+    60,
+    frameOf(maxKeyTime + Math.max(0, delta), fps) + 15,
+    frameOf(time, fps) + 15,
+    Math.ceil(Math.max(rangePreview?.start ?? 0, rangePreview?.end ?? 0)) + 15,
+  );
   const width = TRACK_INSET + (maxFrame + 1) * PX_PER_FRAME;
   const tickStep = Math.max(5, Math.ceil(maxFrame / 200 / 5) * 5);
-  const ticks = Array.from({ length: Math.floor(maxFrame / tickStep) + 1 }, (_, i) => i * tickStep);
-  const shownTime = (key: GraphKeySelection) => {
-    if (!selectedIds.has(keyId(key))) return key.time;
-    if (rangePreview && range) {
-      const position = (key.time * fps - range.start) / (range.end - range.start);
-      return (rangePreview.start + position * (rangePreview.end - rangePreview.start)) / fps;
+  const ticks = useMemo(
+    () => Array.from({ length: Math.floor(maxFrame / tickStep) + 1 }, (_, i) => i * tickStep),
+    [maxFrame, tickStep],
+  );
+  const groups = useMemo(
+    () => [...doc.slots.map(slot => ({ kind: 'slot' as const, id: slot.id, name: slot.name })), ...doc.bones.map(bone => ({ kind: 'bone' as const, id: bone.id, name: bone.name }))],
+    [doc.slots, doc.bones],
+  );
+  const flatRows = useMemo<FlatRow[]>(() => {
+    const out: FlatRow[] = [];
+    for (const group of groups) {
+      const rows = rowsByGroup.get(`${group.kind}:${group.id}`) ?? [];
+      const selected = group.kind === 'bone' ? group.id === p.selectedBoneId : group.id === p.selectedSlotId;
+      if (!rows.length && !selected) continue;
+      out.push({ kind: 'group', key: `${group.kind}:${group.id}`, groupKind: group.kind, id: group.id, name: group.name, selected });
+      for (const track of rows) out.push({ kind: 'track', key: track.id, track });
     }
-    return key.time + (drag.current ? delta : 0);
-  };
-  // One dot per instant. While keys are being moved or stretched, their dot follows the preview.
-  const overviewKeys = [...new Map(allKeys.map(key => {
-    const shown = shownTime(key);
-    return [`${key.time}:${shown}`, { keyTime: key.time, shown }] as const;
-  })).values()];
-  const playhead = <span className="dopesheet-playhead" data-frame={displayKeyFrame(time, fps)} aria-hidden="true" style={{ left: TRACK_INSET + time * fps * PX_PER_FRAME }} />;
-  const trackArea = (content: React.ReactNode, className = '') => <div className={`dopesheet-track ${className}`} style={{ width }}
-    onPointerDown={beginBox} onPointerMove={updateBox} onPointerUp={endBox} onPointerCancel={stopGesture} onLostPointerCapture={stopGesture}>{content}{playhead}</div>;
-  const keyButton = (track: DopesheetTrack, keyTime: number) => {
-    const key = { target: track.target, time: keyTime, whole: true }, id = keyId(key), selected = selectedIds.has(id);
-    return <button key={id} data-key-id={id} className={`dopesheet-key ${selected ? 'selected' : ''}`} aria-pressed={selected}
-      style={{ left: TRACK_INSET + shownTime(key) * fps * PX_PER_FRAME }} aria-label={`${track.label} key at frame ${displayKeyFrame(keyTime, fps)}`}
-      title={`${track.label} · frame ${displayKeyFrame(keyTime, fps)}`} onPointerDown={e => startKey(e, key)} onPointerMove={dragKey} onPointerUp={endKey}
-      onPointerCancel={stopGesture} onLostPointerCapture={stopGesture}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); changedSelection(choose(key, e.ctrlKey || e.metaKey || e.shiftKey)); onSeek(key.time); } }} />;
-  };
-  const trackRow = (track: DopesheetTrack) => <div className={`dopesheet-row ${track.target.kind === 'attachment' ? 'attachment-track-row' : ''}`} key={track.id}
-    data-track={track.target.kind === 'bone' ? track.target.channel : track.target.kind}>
-    <span className="dopesheet-label property-label" title={track.label}>{track.group ? track.label.slice(track.group.name.length + 1) : track.label}</span>
-    {trackArea(<>{track.target.kind === 'attachment' && track.keys.map(key => ({ key, at: shownTime({ target: track.target, time: key.time }) }))
-    .sort((a, b) => a.at - b.at).map(({ key, at: start }, i, keys) => {
-      const end = keys[i + 1]?.at ?? maxFrame / fps;
-      return <span className={`attachment-span ${key.name === null ? 'attachment-hidden' : ''}`} key={`span-${key.time}`}
-        style={{ left: TRACK_INSET + start * fps * PX_PER_FRAME, width: Math.max(0, (end - start) * fps * PX_PER_FRAME) }}
-        title={`${key.name ?? 'Hidden'} · frame ${displayKeyFrame(key.time, fps)}`}><span>{String(key.name ?? 'Hidden')}</span></span>;
-    })}{track.keys.map(key => keyButton(track, key.time))}</>)}
-  </div>;
-  const groups = [...doc.slots.map(slot => ({ kind: 'slot' as const, id: slot.id, name: slot.name })), ...doc.bones.map(bone => ({ kind: 'bone' as const, id: bone.id, name: bone.name }))];
-  const selectedForPreview = box ? new Set([...(marquee.current?.base ?? []), ...hitKeys(box)].map(keyId)) : null;
+    for (const track of ungroupedTracks) out.push({ kind: 'track', key: track.id, track });
+    return out;
+  }, [groups, rowsByGroup, ungroupedTracks, p.selectedBoneId, p.selectedSlotId]);
+  const [viewport, setViewport] = useState({ top: 0, height: 320 });
+  const virtualized = flatRows.length > VIRTUALIZE_THRESHOLD;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const sync = () => {
+      const top = Math.max(0, el.scrollTop - ROW_HEIGHT * 2);
+      const height = Math.max(160, el.clientHeight);
+      setViewport(prev => (Math.abs(prev.top - top) < ROW_HEIGHT * 2 && Math.abs(prev.height - height) < ROW_HEIGHT ? prev : { top, height }));
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    el.addEventListener('scroll', sync, { passive: true });
+    return () => { observer.disconnect(); el.removeEventListener('scroll', sync); };
+  }, []);
+  const startIndex = virtualized ? Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - ROW_OVERSCAN) : 0;
+  const endIndex = virtualized ? Math.min(flatRows.length, Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + ROW_OVERSCAN) : flatRows.length;
+  const handlersRef = useRef({ startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone: p.onSelectBone, onSelectSlot: p.onSelectSlot });
+  handlersRef.current = { startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone: p.onSelectBone, onSelectSlot: p.onSelectSlot };
+
+  const selectedForPreview = useMemo(
+    () => box ? new Set([...(marquee.current?.base ?? []), ...hitKeys(box)].map(keyId)) : null,
+    [box],
+  );
+  const displaySelectedIds = selectedForPreview ?? selectedIds;
+  // Memoize all track rows & key buttons independently of `time`; playhead moves via GPU-composited transform.
+  const rowsBody = useMemo(() => {
+    const shownTime = (key: GraphKeySelection) => {
+      if (!selectedIds.has(keyId(key))) return key.time;
+      if (rangePreview && range) {
+        const position = (key.time * fps - range.start) / (range.end - range.start);
+        return (rangePreview.start + position * (rangePreview.end - rangePreview.start)) / fps;
+      }
+      return key.time + (drag.current ? delta : 0);
+    };
+    const overviewKeys = [...new Map(allKeys.map(key => {
+      const shown = shownTime(key);
+      return [`${key.time}:${shown}`, { keyTime: key.time, shown }] as const;
+    })).values()];
+    const trackArea = (content: React.ReactNode, className = '') => <div className={`dopesheet-track ${className}`} style={{ width }}
+      onPointerDown={e => handlersRef.current.beginBox(e)} onPointerMove={e => handlersRef.current.updateBox(e)}
+      onPointerUp={() => handlersRef.current.endBox()} onPointerCancel={() => handlersRef.current.stopGesture()}
+      onLostPointerCapture={() => handlersRef.current.stopGesture()}>{content}</div>;
+    const keyButton = (track: DopesheetTrack, keyTime: number) => {
+      const key = { target: track.target, time: keyTime, whole: true }, id = keyId(key), selected = displaySelectedIds.has(id);
+      return <button key={id} data-key-id={id} className={`dopesheet-key ${selected ? 'selected' : ''}`} aria-pressed={selected}
+        style={{ left: TRACK_INSET + shownTime(key) * fps * PX_PER_FRAME }} aria-label={`${track.label} key at frame ${displayKeyFrame(keyTime, fps)}`}
+        title={`${track.label} · frame ${displayKeyFrame(keyTime, fps)}`}
+        onPointerDown={e => handlersRef.current.startKey(e, key)} onPointerMove={e => handlersRef.current.dragKey(e)}
+        onPointerUp={e => handlersRef.current.endKey(e)} onPointerCancel={() => handlersRef.current.stopGesture()}
+        onLostPointerCapture={() => handlersRef.current.stopGesture()}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); handlersRef.current.changedSelection(handlersRef.current.choose(key, e.ctrlKey || e.metaKey || e.shiftKey)); handlersRef.current.onSeek(key.time); } }} />;
+    };
+    const trackRow = (track: DopesheetTrack) => <div className={`dopesheet-row ${track.target.kind === 'attachment' ? 'attachment-track-row' : ''}`} key={track.id}
+      data-track={track.target.kind === 'bone' ? track.target.channel : track.target.kind}>
+      <span className="dopesheet-label property-label" title={track.label}>{track.group ? track.label.slice(track.group.name.length + 1) : track.label}</span>
+      {trackArea(<>{track.target.kind === 'attachment' && track.keys.map(key => ({ key, at: shownTime({ target: track.target, time: key.time }) }))
+      .sort((a, b) => a.at - b.at).map(({ key, at: start }, i, keys) => {
+        const end = keys[i + 1]?.at ?? maxFrame / fps;
+        return <span className={`attachment-span ${key.name === null ? 'attachment-hidden' : ''}`} key={`span-${key.time}`}
+          style={{ left: TRACK_INSET + start * fps * PX_PER_FRAME, width: Math.max(0, (end - start) * fps * PX_PER_FRAME) }}
+          title={`${key.name ?? 'Hidden'} · frame ${displayKeyFrame(key.time, fps)}`}><span>{String(key.name ?? 'Hidden')}</span></span>;
+      })}{track.keys.map(key => keyButton(track, key.time))}</>)}
+    </div>;
+    const topSpacer = startIndex * ROW_HEIGHT;
+    const bottomSpacer = (flatRows.length - endIndex) * ROW_HEIGHT;
+    return <>
+      <div className="dopesheet-row overview-row"><span className="dopesheet-label">All keys</span>{trackArea(overviewKeys.map(({ keyTime, shown }) =>
+        <button className="dopesheet-overview-key" key={`${keyTime}:${shown}`} style={{ left: TRACK_INSET + shown * fps * PX_PER_FRAME }} aria-label={`All keys at frame ${displayKeyFrame(keyTime, fps)}`}
+          title="Select all keys at this time" onClick={e => { const keys = allKeys.filter(key => Math.abs(key.time - keyTime) < 1e-8);
+            handlersRef.current.changedSelection(e.ctrlKey || e.metaKey || e.shiftKey ? [...selection, ...keys.filter(key => !selectedIds.has(keyId(key)))] : keys); handlersRef.current.onSeek(keyTime); }} />))}</div>
+      {topSpacer > 0 && <div className="dopesheet-spacer" style={{ height: topSpacer }} aria-hidden="true" />}
+      {flatRows.slice(startIndex, endIndex).map(row => row.kind === 'group'
+        ? <div key={row.key} className={`dopesheet-row bone-track-row ${row.selected ? 'selected' : ''}`} data-track-group={row.groupKind}>
+          <button className="dopesheet-label" onClick={() => row.groupKind === 'bone' ? handlersRef.current.onSelectBone(row.id) : handlersRef.current.onSelectSlot(row.id)}>{row.name}{row.groupKind === 'slot' ? ' (slot)' : ''}</button>{trackArea(null)}
+        </div>
+        : trackRow(row.track))}
+      {bottomSpacer > 0 && <div className="dopesheet-spacer" style={{ height: bottomSpacer }} aria-hidden="true" />}
+    </>;
+  }, [allKeys, flatRows, startIndex, endIndex, selection, selectedIds, displaySelectedIds, fps, width, maxFrame, delta, rangePreview, range]);
+  const rulerTicksEl = useMemo(
+    () => ticks.map(frame => <span className="dopesheet-tick" key={frame} style={{ left: TRACK_INSET + frame * PX_PER_FRAME }}>{frame}</span>),
+    [ticks],
+  );
+
   const scrub = (e: PointerEvent<HTMLDivElement>) => {
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
     onSeek(Math.max(0, Math.round((x - TRACK_INSET) / PX_PER_FRAME)) / fps);
   };
+  const scrollStyle = { '--playhead-x': `${TRACK_INSET + time * fps * PX_PER_FRAME}px` } as CSSProperties;
 
   return <section className="dopesheet" aria-label="Dopesheet" ref={root} tabIndex={0} onKeyDown={e => {
     if (rangePreview) { e.preventDefault(); e.stopPropagation(); return; }
@@ -192,26 +303,18 @@ export function Dopesheet(p: Props) {
       </div>
     </div>
     {retimeError && <div className="retime-error" role="alert">{retimeError}<button type="button" aria-label="Dismiss retime message" onClick={() => setRetimeError('')}>×</button></div>}
-    <div className="dopesheet-scroll" ref={scroller}>
-      <div className="dopesheet-row ruler-row"><span className="dopesheet-label">Frame</span><div className="dopesheet-track ruler-track" style={{ width }}
-        onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); scrub(e); } }}
-        onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId) && e.buttons & 1) scrub(e); }}>
-        {ticks.map(frame => <span className="dopesheet-tick" key={frame} style={{ left: TRACK_INSET + frame * PX_PER_FRAME }}>{frame}</span>)}{playhead}
-        {range && <RangeHandles range={range} preview={rangePreview} inset={TRACK_INSET} pixelsPerFrame={PX_PER_FRAME}
-          onPreview={setRangePreview} onApply={retime} />}</div></div>
-      <div className="dopesheet-row overview-row"><span className="dopesheet-label">All keys</span>{trackArea(overviewKeys.map(({ keyTime, shown }) =>
-        <button className="dopesheet-overview-key" key={`${keyTime}:${shown}`} style={{ left: TRACK_INSET + shown * fps * PX_PER_FRAME }} aria-label={`All keys at frame ${displayKeyFrame(keyTime, fps)}`}
-          title="Select all keys at this time" onClick={e => { const keys = allKeys.filter(key => Math.abs(key.time - keyTime) < 1e-8);
-            changedSelection(e.ctrlKey || e.metaKey || e.shiftKey ? [...selection, ...keys.filter(key => !selectedIds.has(keyId(key)))] : keys); onSeek(keyTime); }} />))}</div>
-      {groups.map(group => {
-        const rows = tracks.filter(track => track.group?.id === group.id && track.group.kind === group.kind);
-        const selected = group.kind === 'bone' ? group.id === p.selectedBoneId : group.id === p.selectedSlotId;
-        if (!rows.length && !selected) return null;
-        return <div key={`${group.kind}:${group.id}`}><div className={`dopesheet-row bone-track-row ${selected ? 'selected' : ''}`} data-track-group={group.kind}>
-          <button className="dopesheet-label" onClick={() => group.kind === 'bone' ? p.onSelectBone(group.id) : p.onSelectSlot(group.id)}>{group.name}{group.kind === 'slot' ? ' (slot)' : ''}</button>{trackArea(null)}
-        </div>{rows.map(trackRow)}</div>;
-      })}
-      {tracks.filter(track => !track.group).map(trackRow)}
+    <div className="dopesheet-scroll" ref={scroller} style={scrollStyle}>
+      <div className="dopesheet-scroll-inner">
+        <div className="dopesheet-row ruler-row"><span className="dopesheet-label">Frame</span><div className="dopesheet-track ruler-track" style={{ width }}
+          onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); scrub(e); } }}
+          onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId) && e.buttons & 1) scrub(e); }}>
+          {rulerTicksEl}
+          <span className="dopesheet-playhead" data-frame={displayKeyFrame(time, fps)} aria-hidden="true" />
+          {range && <RangeHandles range={range} preview={rangePreview} inset={TRACK_INSET} pixelsPerFrame={PX_PER_FRAME}
+            onPreview={setRangePreview} onApply={retime} />}</div></div>
+        {rowsBody}
+        <span className="dopesheet-playhead dopesheet-playhead-line" aria-hidden="true" />
+      </div>
     </div>
     {box && <div className="dopesheet-marquee" style={{ left: bounds(box).left, top: bounds(box).top, width: bounds(box).right - bounds(box).left, height: bounds(box).bottom - bounds(box).top }} />}
   </section>;

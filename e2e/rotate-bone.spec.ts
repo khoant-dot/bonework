@@ -12,7 +12,7 @@ test('rotate tool edits setup, supports undo, and keys animation on drag', async
       ipcMain.removeHandler('dialog:save'); ipcMain.handle('dialog:save', () => chosen);
     }, path.replaceAll('\\', '/'));
     await page.getByRole('button', { name: 'New', exact: true }).click();
-    await page.getByRole('button', { name: 'Rotate (R)' }).click();
+    await page.getByRole('button', { name: 'Rotate (C)' }).click();
     const box = (await page.locator('.viewport').boundingBox())!;
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     await page.mouse.move(x + 60, y); await page.mouse.down();
@@ -24,7 +24,7 @@ test('rotate tool edits setup, supports undo, and keys animation on drag', async
     await expect.poll(async () => Number(await rotation.inputValue())).toBeCloseTo(90, 3);
     await page.getByRole('button', { name: '+ Animation' }).click();
     await page.getByRole('spinbutton', { name: 'Frame' }).fill('10');
-    await page.getByRole('button', { name: 'Rotate (R)' }).click();
+    await page.getByRole('button', { name: 'Rotate (C)' }).click();
     const animatedBox = (await page.locator('.viewport').boundingBox())!;
     const ax = animatedBox.x + animatedBox.width / 2, ay = animatedBox.y + animatedBox.height / 2;
     await page.mouse.move(ax + 60, ay); await page.mouse.down();

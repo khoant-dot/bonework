@@ -5,7 +5,7 @@
 import type { RGBA } from '../core/color';
 import { poseDeformAt } from '../core/deform';
 import { resolveRenderableAttachment } from '../core/linked-mesh';
-import { findAttachment } from '../core/lookup';
+import { findAttachment, getIndex } from '../core/lookup';
 import { polygonWorldVertices } from '../core/polygon-attachment';
 import { type BlendMode, type SkeletonDoc, type Skin } from '../core/model';
 import type { Pose } from '../core/pose';
@@ -42,6 +42,7 @@ export interface DrawListOptions {
 }
 
 export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTexture: (image: string) => boolean, onlySlotId?: string, options?: DrawListOptions): DrawCommand[] {
+  const ix = getIndex(doc);
   const batches: Batch[] = [];
   let current: Batch | null = null;
   let clipping: { triangles: NonNullable<ReturnType<typeof triangulateClipPolygon>>; end: string | null } | null = null;
@@ -74,8 +75,8 @@ export function buildDrawList(doc: SkeletonDoc, pose: Pose, skin: Skin, hasTextu
       ? poseDeformAt(pose.deformContext, resolved.deformSkin, slot.name, resolved.deformKey, att)
       : undefined;
     const world = att.type === 'mesh' ? (() => {
-      const bi = doc.bones.findIndex(b => b.id === slot.boneId);
-      return bi >= 0 ? meshWorldVertices(doc, pose, att, pose.world[bi], deform) : null;
+      const bi = ix.boneIndex.get(slot.boneId);
+      return bi !== undefined ? meshWorldVertices(doc, pose, att, pose.world[bi], deform) : null;
     })() : attachmentWorldVertices(doc, pose, slotIndex, att);
     if (!world) continue;
 

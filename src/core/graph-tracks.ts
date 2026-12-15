@@ -2,13 +2,14 @@ import { moveBonePoseKey, moveSlotColorKey, boneGraphValue, setBoneGraphKeyValue
 import { formatColor, parseColor, WHITE } from './color';
 import { constraintTimeline, finite, record, type Raw } from './constraint-values';
 import { ikConstraints } from './ik';
+import { getIndex } from './lookup';
 import { deformAt, deformKeys } from './deform';
 import { resolveDeformTarget } from './deform-attachment';
 import { pathConstraints, type PathKeyChannel } from './path-constraint';
 import { transformConstraints, type TransformMix } from './transform-constraint';
 import { BLACK, twoColorKeys } from './two-color';
 import { curveToJson, parseCurveJson } from '../io/spine-json/curves';
-import { LINEAR, type Animation, type Curve, type SkeletonDoc, type Skin } from './model';
+import { LINEAR, type Animation, type Bone, type Curve, type SkeletonDoc, type Skin, type Slot } from './model';
 import type { Id } from './ids';
 
 export type TwoColorField = 'r' | 'g' | 'b' | 'a' | 'darkR' | 'darkG' | 'darkB';
@@ -63,38 +64,44 @@ export function graphDeformVertexCount(doc: SkeletonDoc, skin: Skin, slotId: Id 
   return mesh?.type === 'mesh' ? mesh.vertices.weighted ? mesh.vertices.influences.length : mesh.vertices.xy.length / 2 : 0;
 }
 
-/** Numeric keyed properties. Continuous keys only; stepped attachment/event/draw-order keys stay in the Dopesheet. */
-export function graphTracks(doc: SkeletonDoc, animation: Animation, boneId: Id | null, slotId: Id | null,
-  skin: Skin | null = null, attachmentKey: string | null = null, deformVertex = 0): GraphTrack[] {
-  const result: GraphTrack[] = [];
-  const bone = doc.bones.find(b => b.id === boneId);
-  if (bone) for (const { field, channel } of boneFields) {
-    const source = animation.bones?.[bone.id]?.[channel] ?? [];
+function appendBoneTracks(result: GraphTrack[], bone: Bone, animation: Animation): void {
+  const timelines = animation.bones?.[bone.id];
+  for (const { field, channel } of boneFields) {
+    const source = timelines?.[channel] ?? [];
     result.push(targetTrack(`${bone.name} / ${field}`, { kind: 'bone', boneId: bone.id, channel, field }, source.map(key => {
       const raw = channel === 'rotate' ? (key as { angle: number }).angle
         : (key as { x: number; y: number })[field === 'x' || field.endsWith('X') ? 'x' : 'y'];
       return { time: key.time, value: boneGraphValue(bone, channel, field, raw), curve: key.curve };
     })));
   }
-  const slot = doc.slots.find(s => s.id === slotId);
-  if (slot) {
-    for (const field of ['r', 'g', 'b', 'a'] as const) {
-      const source = animation.slots?.[slot.id]?.color ?? [];
-      result.push(targetTrack(`${slot.name} / color ${field}`, { kind: 'slot', slotId: slot.id, field },
-        source.map(key => ({ time: key.time, value: key.color[field], curve: key.curve })), { min: 0, max: 1 }));
-    }
-    const twoKeys = twoColorKeys(animation, slot.id);
-    for (const { field, label } of TWO_COLOR_FIELDS) {
-      result.push(targetTrack(`${slot.name} / ${label}`, { kind: 'twoColor', slotId: slot.id, field },
-        twoKeys.map(key => {
-          const value = field === 'darkR' ? key.dark.r : field === 'darkG' ? key.dark.g : field === 'darkB' ? key.dark.b
-            : key.light[field];
-          return { time: key.time, value, curve: curve(key.raw, 'twoColor') };
-        }), { min: 0, max: 1 }));
-    }
+}
+
+function appendSlotTracks(
+  result: GraphTrack[],
+  doc: SkeletonDoc,
+  slot: Slot,
+  animation: Animation,
+  skin: Skin | null,
+  attachmentKey: string | null,
+  deformVertex: number,
+): void {
+  const colorSource = animation.slots?.[slot.id]?.color ?? [];
+  for (const field of ['r', 'g', 'b', 'a'] as const) {
+    result.push(targetTrack(`${slot.name} / color ${field}`, { kind: 'slot', slotId: slot.id, field },
+      colorSource.map(key => ({ time: key.time, value: key.color[field], curve: key.curve })), { min: 0, max: 1 }));
   }
-  const resolved = slot && skin ? deformMesh(doc, skin, slot.id, attachmentKey ?? slot.attachmentName) : null;
-  if (slot && resolved?.attachment.type === 'mesh') {
+  const twoKeys = twoColorKeys(animation, slot.id);
+  const twoCurves = twoKeys.map(key => curve(key.raw, 'twoColor'));
+  for (const { field, label } of TWO_COLOR_FIELDS) {
+    result.push(targetTrack(`${slot.name} / ${label}`, { kind: 'twoColor', slotId: slot.id, field },
+      twoKeys.map((key, idx) => {
+        const value = field === 'darkR' ? key.dark.r : field === 'darkG' ? key.dark.g : field === 'darkB' ? key.dark.b
+          : key.light[field];
+        return { time: key.time, value, curve: twoCurves[idx] };
+      }), { min: 0, max: 1 }));
+  }
+  const resolved = skin ? deformMesh(doc, skin, slot.id, attachmentKey ?? slot.attachmentName) : null;
+  if (resolved?.attachment.type === 'mesh') {
     const mesh = resolved.attachment, vertexCount = graphDeformVertexCount(doc, skin!, slot.id, attachmentKey ?? slot.attachmentName);
     const vertex = Math.max(0, Math.min(vertexCount - 1, deformVertex));
     if (vertexCount > 0) {
@@ -102,35 +109,92 @@ export function graphTracks(doc: SkeletonDoc, animation: Animation, boneId: Id |
         ? mesh.vertices.influences.slice(0, vertex).reduce((n, influence) => n + influence.boneIds.length * 2, 0)
         : vertex * 2;
       const influenceCount = mesh.vertices.weighted ? mesh.vertices.influences[vertex].boneIds.length : 1;
+      const dKeys = deformKeys(animation, resolved.deformSkin, slot.name, resolved.deformKey);
+      // Evaluate deformAt and parseCurveJson once per key instead of once per coordinate.
+      const sampled = dKeys.map(key => ({
+        time: key.time,
+        offsets: deformAt(animation, resolved.deformSkin, slot.name, resolved.deformKey, mesh, key.time),
+        curve: curve(key as Raw, 'deform'),
+      }));
       for (let influence = 0; influence < influenceCount; influence++) for (const axis of ['x', 'y'] as const) {
         const coordinate = start + influence * 2 + (axis === 'y' ? 1 : 0);
         const target: GraphTarget = { kind: 'deform', skinName: resolved.deformSkin, slotId: slot.id,
           attachment: resolved.deformKey, coordinate };
         const label = `${slot.name} / deform vertex ${vertex + 1}${mesh.vertices.weighted ? ` influence ${influence + 1}` : ''} / ${axis}`;
-        result.push(targetTrack(label, target, deformKeys(animation, resolved.deformSkin, slot.name, resolved.deformKey)
-          .map(key => ({ time: key.time, value: deformAt(animation, resolved.deformSkin, slot.name,
-            resolved.deformKey, mesh, key.time)[coordinate], curve: curve(key as Raw, 'deform') }))));
+        result.push(targetTrack(label, target, sampled.map(s => ({ time: s.time, value: s.offsets[coordinate], curve: s.curve }))));
       }
     }
   }
-  for (const info of ikConstraints(doc)) for (const field of ['mix', 'softness'] as const) {
-    result.push(targetTrack(`IK ${info.name} / ${field}`, { kind: 'ik', name: info.name, field },
-      constraintTimeline(animation, 'ik', info.name).map(key => ({ time: finite(key.time, 0),
-        value: finite(key[field], field === 'mix' ? 1 : 0), curve: curve(key, `ik.${info.name}`) })),
-      field === 'mix' ? { min: 0, max: 1 } : { min: 0 }));
+}
+
+function appendConstraintTracks(
+  result: GraphTrack[],
+  doc: SkeletonDoc,
+  animation: Animation,
+  filter?: { boneNames: ReadonlySet<string>; slotNames: ReadonlySet<string> },
+): void {
+  const matchesDef = (kind: 'ik' | 'transform' | 'path', name: string): boolean => {
+    if (!filter) return true;
+    const definition = doc.extras[kind]?.find(item => record(item) && item.name === name);
+    if (!record(definition)) return false;
+    return (Array.isArray(definition.bones) && definition.bones.some(b => filter.boneNames.has(String(b))))
+      || filter.boneNames.has(String(definition.target))
+      || filter.slotNames.has(String(definition.target));
+  };
+  for (const info of ikConstraints(doc)) {
+    if (!matchesDef('ik', info.name)) continue;
+    const tl = constraintTimeline(animation, 'ik', info.name);
+    const curves = tl.map(key => curve(key, `ik.${info.name}`));
+    for (const field of ['mix', 'softness'] as const) {
+      result.push(targetTrack(`IK ${info.name} / ${field}`, { kind: 'ik', name: info.name, field },
+        tl.map((key, idx) => ({ time: finite(key.time, 0),
+          value: finite(key[field], field === 'mix' ? 1 : 0), curve: curves[idx] })),
+        field === 'mix' ? { min: 0, max: 1 } : { min: 0 }));
+    }
   }
-  for (const info of transformConstraints(doc)) for (const field of ['rotateMix', 'translateMix', 'scaleMix', 'shearMix'] as const) {
-    result.push(targetTrack(`Transform ${info.name} / ${field}`, { kind: 'transform', name: info.name, field },
-      constraintTimeline(animation, 'transform', info.name).map(key => ({ time: finite(key.time, 0),
-        value: finite(key[field], info[field]), curve: curve(key, `transform.${info.name}`) })), { min: 0, max: 1 }));
+  for (const info of transformConstraints(doc)) {
+    if (!matchesDef('transform', info.name)) continue;
+    const tl = constraintTimeline(animation, 'transform', info.name);
+    const curves = tl.map(key => curve(key, `transform.${info.name}`));
+    for (const field of ['rotateMix', 'translateMix', 'scaleMix', 'shearMix'] as const) {
+      result.push(targetTrack(`Transform ${info.name} / ${field}`, { kind: 'transform', name: info.name, field },
+        tl.map((key, idx) => ({ time: finite(key.time, 0),
+          value: finite(key[field], info[field]), curve: curves[idx] })), { min: 0, max: 1 }));
+    }
   }
-  for (const info of pathConstraints(doc)) for (const field of ['position', 'spacing', 'rotateMix', 'translateMix'] as const) {
-    const channel: PathKeyChannel = field === 'position' || field === 'spacing' ? field : 'mix';
-    result.push(targetTrack(`Path ${info.name} / ${field}`, { kind: 'path', name: info.name, channel, field },
-      constraintTimeline(animation, 'path', info.name, channel).map(key => ({ time: finite(key.time, 0),
-        value: finite(key[field], info[field]), curve: curve(key, `path.${info.name}.${channel}`) })),
-      field.endsWith('Mix') ? { min: 0, max: 1 } : undefined));
+  for (const info of pathConstraints(doc)) {
+    if (!matchesDef('path', info.name)) continue;
+    const byChannel = new Map<PathKeyChannel, { tl: Raw[]; curves: Curve[] }>();
+    const channelData = (ch: PathKeyChannel) => {
+      let cached = byChannel.get(ch);
+      if (!cached) {
+        const tl = constraintTimeline(animation, 'path', info.name, ch);
+        cached = { tl, curves: tl.map(key => curve(key, `path.${info.name}.${ch}`)) };
+        byChannel.set(ch, cached);
+      }
+      return cached;
+    };
+    for (const field of ['position', 'spacing', 'rotateMix', 'translateMix'] as const) {
+      const channel: PathKeyChannel = field === 'position' || field === 'spacing' ? field : 'mix';
+      const { tl, curves } = channelData(channel);
+      result.push(targetTrack(`Path ${info.name} / ${field}`, { kind: 'path', name: info.name, channel, field },
+        tl.map((key, idx) => ({ time: finite(key.time, 0),
+          value: finite(key[field], info[field]), curve: curves[idx] })),
+        field.endsWith('Mix') ? { min: 0, max: 1 } : undefined));
+    }
   }
+}
+
+/** Numeric keyed properties. Continuous keys only; stepped attachment/event/draw-order keys stay in the Dopesheet. */
+export function graphTracks(doc: SkeletonDoc, animation: Animation, boneId: Id | null, slotId: Id | null,
+  skin: Skin | null = null, attachmentKey: string | null = null, deformVertex = 0): GraphTrack[] {
+  const result: GraphTrack[] = [];
+  const ix = getIndex(doc);
+  const boneIndex = boneId ? ix.boneIndex.get(boneId) : undefined;
+  if (boneIndex !== undefined) appendBoneTracks(result, doc.bones[boneIndex], animation);
+  const slotIndex = slotId ? ix.slotIndex.get(slotId) : undefined;
+  if (slotIndex !== undefined) appendSlotTracks(result, doc, doc.slots[slotIndex], animation, skin, attachmentKey, deformVertex);
+  appendConstraintTracks(result, doc, animation);
   return result;
 }
 
@@ -221,26 +285,35 @@ export function setGraphTrackKeyValue(doc: SkeletonDoc, animationId: Id, target:
   return { ...doc, animations };
 }
 
-/** Curves follow the current bone/slot selection, including constraints affecting those bones. */
+/** Curves follow the current bone/slot selection, including constraints affecting those bones (O(N) single pass). */
 export function graphTracksForSelection(doc: SkeletonDoc, animation: Animation, boneIds: readonly Id[],
   slotId: Id | null, skin: Skin | null, attachmentKey: string | null, vertex = 0): GraphTrack[] {
-  const selected = new Set(boneIds), names = new Set(doc.bones.filter(b => selected.has(b.id)).map(b => b.name));
-  const slots = doc.slots.filter(s => s.id === slotId || selected.has(s.boneId));
+  const ix = getIndex(doc);
+  const selected = new Set(boneIds);
+  const boneNames = new Set<string>();
+  const slots: Slot[] = [];
+  const slotNames = new Set<string>();
+  for (const s of doc.slots) {
+    if (s.id === slotId || selected.has(s.boneId)) {
+      slots.push(s);
+      slotNames.add(s.name);
+    }
+  }
   if (!selected.size && !slots.length) return [];
-  const tracks = new Map<string, GraphTrack>();
-  const collect = (items: GraphTrack[]) => { for (const item of items) tracks.set(item.id, item); };
-  for (const id of selected) collect(graphTracks(doc, animation, id, null, skin, null, vertex));
-  for (const slot of slots) collect(graphTracks(doc, animation, null, slot.id, skin,
-    slot.id === slotId ? attachmentKey ?? slot.attachmentName : slot.attachmentName, vertex));
-  return [...tracks.values()].filter(track => {
-    const target = track.target;
-    if (target.kind === 'bone' || target.kind === 'slot' || target.kind === 'twoColor' || target.kind === 'deform') return true;
-    const definition = doc.extras[target.kind]?.find(item => record(item) && item.name === target.name);
-    if (!record(definition)) return false;
-    return (Array.isArray(definition.bones) && definition.bones.some(name => names.has(String(name))))
-      || names.has(String(definition.target))
-      || slots.some(slot => slot.name === definition.target);
-  });
+  const result: GraphTrack[] = [];
+  for (const id of selected) {
+    const boneIndex = ix.boneIndex.get(id);
+    if (boneIndex === undefined) continue;
+    const bone = doc.bones[boneIndex];
+    boneNames.add(bone.name);
+    appendBoneTracks(result, bone, animation);
+  }
+  for (const slot of slots) {
+    appendSlotTracks(result, doc, slot, animation, skin,
+      slot.id === slotId ? attachmentKey ?? slot.attachmentName : slot.attachmentName, vertex);
+  }
+  appendConstraintTracks(result, doc, animation, { boneNames, slotNames });
+  return result;
 }
 
 /** Spine 3.8 stores one outgoing easing curve per timeline key (paired axes share it). */

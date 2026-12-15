@@ -1,28 +1,47 @@
 import { curvePercent } from './curve';
 import { parseCurveJson } from '../io/spine-json/curves';
 import type { Id } from './ids';
-import type { Animation, MeshAttachment, SkeletonDoc } from './model';
+import { LINEAR, type Animation, type Curve, type MeshAttachment, type SkeletonDoc } from './model';
 import { deformTimelineMesh } from './deform-attachment';
 
 type Raw = Record<string, unknown>;
+interface ParsedDeformKey { raw: Raw; time: number; curve: Curve }
 const record = (value: unknown): value is Raw => value !== null && typeof value === 'object' && !Array.isArray(value);
 const own = (value: unknown, key: string): unknown => record(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 const keyTime = (key: Raw): number => key.time === undefined ? 0 : typeof key.time === 'number' ? key.time : NaN;
 const count = (mesh: MeshAttachment): number => mesh.vertices.weighted
   ? mesh.vertices.influences.reduce((n, v) => n + v.boneIds.length * 2, 0) : mesh.vertices.xy.length;
 
-function keys(anim: Animation | null, skin: string, slot: string, attachment: string): Raw[] {
+const deformArrayCache = new WeakMap<unknown[], ParsedDeformKey[]>();
+function parsedKeys(anim: Animation | null, skin: string, slot: string, attachment: string): ParsedDeformKey[] {
   const raw = own(own(own(own(anim?.preserved, 'deform'), skin), slot), attachment);
-  return Array.isArray(raw) ? raw.filter(record).slice().sort((a, b) => keyTime(a) - keyTime(b)) : [];
+  if (!Array.isArray(raw)) return [];
+  let cached = deformArrayCache.get(raw);
+  if (cached !== undefined) return cached;
+  cached = raw.filter(record)
+    .map(item => {
+      let curve: Curve = LINEAR;
+      try { curve = parseCurveJson(item, 'deform'); } catch { /* Keep malformed imported curves readable. */ }
+      return { raw: item, time: keyTime(item), curve };
+    })
+    .sort((a, b) => a.time - b.time);
+  deformArrayCache.set(raw, cached);
+  return cached;
+}
+
+function keys(anim: Animation | null, skin: string, slot: string, attachment: string): Raw[] {
+  return parsedKeys(anim, skin, slot, attachment).map(k => k.raw);
 }
 
 function values(key: Raw, length: number): number[] {
   const out = Array<number>(length).fill(0);
   if (!Array.isArray(key.vertices)) return out;
   const offset = typeof key.offset === 'number' && Number.isInteger(key.offset) ? key.offset : 0;
-  key.vertices.forEach((value, i) => {
+  const verts = key.vertices;
+  for (let i = 0; i < verts.length; i++) {
+    const value = verts[i];
     if (offset + i >= 0 && offset + i < length && typeof value === 'number' && Number.isFinite(value)) out[offset + i] = value;
-  });
+  }
   return out;
 }
 
@@ -30,21 +49,22 @@ function values(key: Raw, length: number): number[] {
 export function deformAt(anim: Animation | null, skin: string, slot: string, attachment: string,
   mesh: MeshAttachment, time: number): number[] {
   const length = count(mesh);
-  const list = keys(anim, skin, slot, attachment);
+  const list = parsedKeys(anim, skin, slot, attachment);
+  if (!list.length) return Array<number>(length).fill(0);
   let left = -1;
   for (let i = 0; i < list.length; i++) {
-    const at = keyTime(list[i]);
+    const at = list[i].time;
     if (Number.isFinite(at) && at <= time) left = i;
   }
   if (left < 0) return Array<number>(length).fill(0);
-  const a = values(list[left], length);
+  const a = values(list[left].raw, length);
   if (left === list.length - 1) return a;
-  const t0 = keyTime(list[left]), t1 = keyTime(list[left + 1]);
+  const t0 = list[left].time, t1 = list[left + 1].time;
   if (!(t1 > t0)) return a;
-  let p = (time - t0) / (t1 - t0);
-  try { p = curvePercent(parseCurveJson(list[left], 'deform'), p); } catch { /* Keep malformed imported curves readable. */ }
-  const b = values(list[left + 1], length);
-  return a.map((value, i) => value + (b[i] - value) * p);
+  const p = curvePercent(list[left].curve, (time - t0) / (t1 - t0));
+  const b = values(list[left + 1].raw, length);
+  for (let i = 0; i < length; i++) a[i] += (b[i] - a[i]) * p;
+  return a;
 }
 
 export interface DeformStackLayer {
@@ -70,7 +90,10 @@ export function hasDeformKeyAt(anim: Animation | null, skin: string, slot: strin
 export function poseDeformAt(context: DeformContext | undefined, skin: string, slot: string, attachment: string,
   mesh: MeshAttachment): number[] | undefined {
   if (!context) return undefined;
-  if ('animation' in context) return deformAt(context.animation, skin, slot, attachment, mesh, context.time);
+  if ('animation' in context) {
+    if (!parsedKeys(context.animation, skin, slot, attachment).length) return undefined;
+    return deformAt(context.animation, skin, slot, attachment, mesh, context.time);
+  }
   if (context.mode === 'stack') {
     const out = deformAt(context.base.animation, skin, slot, attachment, mesh, context.base.time).slice();
     for (const layer of context.layers) {

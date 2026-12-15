@@ -240,9 +240,9 @@ test('bones, slots and image attachments can be renamed inline in Tree (double-c
     await handInput.press('Enter');
     await expect(tree.getByRole('button', { name: 'wrist', exact: true })).toHaveCount(1);
 
-    // Rename slot 'c' via Tree header Rename button in Animate mode
+    // Rename slot 'c' via F2 in Animate mode
     await tree.getByRole('button', { name: 'Slot c', exact: true }).click();
-    await page.getByRole('button', { name: 'Rename selected', exact: true }).click();
+    await page.keyboard.press('F2');
     const slotInput = tree.getByRole('textbox', { name: 'Rename slot c', exact: true });
     await expect(slotInput).toBeFocused();
     await slotInput.fill('glove_slot');

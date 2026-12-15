@@ -21,10 +21,10 @@
 .mesh-trace-apply { background: #375b45; border-color: #699a77; }
 .stage.trace-preview .viewport { pointer-events: none; }
 .stage.setup-stage .viewport { bottom: 112px; }
-.workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: 580px; }
-.workspace:has(.setup-stage) .right-dock .inspector-popover { position: static; order: -1; flex: 0 0 270px; width: 270px; box-shadow: none; }
+.workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: calc(var(--inspector-w, 270px) + var(--scene-w, 310px)); }
+.workspace:has(.setup-stage) .right-dock .inspector-popover { position: static; order: -1; flex: 0 0 var(--inspector-w, 270px); width: var(--inspector-w, 270px); box-shadow: none; }
 @media(max-width:1100px) {
-  .workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: 480px; }
-  .workspace:has(.setup-stage) .right-dock .inspector-popover { flex-basis: 200px; width: 200px; }
+  .workspace:has(.setup-stage) .right-dock:has(.inspector-popover) { flex-basis: calc(var(--inspector-w, 200px) + var(--scene-w, 280px)); }
+  .workspace:has(.setup-stage) .right-dock .inspector-popover { flex-basis: var(--inspector-w, 200px); width: var(--inspector-w, 200px); }
   .stage.setup-stage .viewport { bottom: 135px; }
 }

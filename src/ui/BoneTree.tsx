@@ -1,9 +1,9 @@
 import { boneDisplayColor } from '../render/bone-colors';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { Id } from '../core/ids';
 import type { Bone } from '../core/model';
 import { ATTACHMENT_LABEL, type AttachmentNode, type SlotNode } from '../core/slot-tree';
-import { AttachmentIcon, EyeIcon, SlotIcon } from './icons';
+import { AttachmentIcon, EyeIcon, SlotIcon, UiIcon } from './icons';
 
 interface Props {
   bones: Bone[]; activeBones: boolean[]; selectedIds: readonly Id[]; setup: boolean;
@@ -15,6 +15,8 @@ interface Props {
   /** Incrementing token to start inline rename on the current selection (e.g. F2 or Rename button). */
   renameToken?: number;
   onSelect(id: Id): void; onToggle(id: Id): void; onReparent(id: Id, parentId: Id): void;
+  onReparentSlot?(slotId: Id, boneId: Id): void;
+  onMoveAttachment?(fromSlotId: Id, key: string, toSlotId: Id): void;
   onSelectSlot(id: Id): void; onSelectAttachment(slotId: Id, key: string): void; onToggleAttachment(slotId: Id, key: string): void;
   onRenameBone?(id: Id, name: string): void;
   onRenameSlot?(id: Id, name: string): void;
@@ -31,14 +33,22 @@ type RenameTarget =
   | { kind: 'slot'; id: Id; original: string }
   | { kind: 'attachment'; slotId: Id; key: string; original: string };
 
-export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, selectedSlotId, selectedAttachmentKey,
-  renameToken = 0, onSelect, onToggle, onReparent, onSelectSlot, onSelectAttachment, onToggleAttachment,
+export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, selectedSlotId, selectedAttachmentKey,
+  renameToken = 0, onSelect, onToggle, onReparent, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachment,
   onRenameBone, onRenameSlot, onRenameAttachment }: Props) {
   const [collapsed, setCollapsed] = useState<Id[]>([]);
   const [openSlots, setOpenSlots] = useState<Id[]>([]);
-  const [showSlots, setShowSlots] = useState(true);
+  const [filter, setFilter] = useState<{ bones: boolean; slots: boolean; attachments: boolean }>({
+    bones: false, slots: false, attachments: false,
+  });
+  const anyFilter = filter.bones || filter.slots || filter.attachments;
+  const showBones = !anyFilter || filter.bones;
+  const showSlots = !anyFilter || filter.slots;
+  const showAttachments = !anyFilter || filter.attachments;
+  const toggleFilter = (key: 'bones' | 'slots' | 'attachments') =>
+    setFilter(prev => ({ ...prev, [key]: !prev[key] }));
   const [search, setSearch] = useState('');
-  const [dropTarget, setDropTarget] = useState<Id | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ kind: 'bone' | 'slot'; id: Id } | null>(null);
   const [editing, setEditing] = useState<RenameTarget | null>(null);
   const [draft, setDraft] = useState('');
   const [renameError, setRenameError] = useState('');
@@ -46,6 +56,7 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
   const cancelledRef = useRef(false);
   const lastRenameTokenRef = useRef(renameToken);
   const byId = new Map(bones.map(b => [b.id, b]));
+  const indexById = new Map(bones.map((b, i) => [b.id, i]));
   const children = new Map<Id | null, Bone[]>();
   for (const bone of bones) children.set(bone.parentId, [...(children.get(bone.parentId) ?? []), bone]);
   const ancestors = (id: Id) => {
@@ -67,7 +78,7 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
   };
   const startRenameSelected = () => {
     if (selectedSlotId && selectedAttachmentKey !== null && onRenameAttachment) {
-      setShowSlots(true);
+      if (anyFilter && !filter.attachments) setFilter(f => ({ ...f, attachments: true }));
       setOpenSlots(ids => ids.includes(selectedSlotId) ? ids : [...ids, selectedSlotId]);
       startRename({ kind: 'attachment', slotId: selectedSlotId, key: selectedAttachmentKey, original: selectedAttachmentKey });
       return;
@@ -75,14 +86,17 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
     if (selectedSlotId && onRenameSlot) {
       const node = slotById.get(selectedSlotId);
       if (node) {
-        setShowSlots(true);
+        if (anyFilter && !filter.slots) setFilter(f => ({ ...f, slots: true }));
         startRename({ kind: 'slot', id: selectedSlotId, original: node.slot.name });
         return;
       }
     }
     if (selectedIds.length === 1 && onRenameBone) {
       const bone = byId.get(selectedIds[0]);
-      if (bone) startRename({ kind: 'bone', id: bone.id, original: bone.name });
+      if (bone) {
+        if (anyFilter && !filter.bones) setFilter(f => ({ ...f, bones: true }));
+        startRename({ kind: 'bone', id: bone.id, original: bone.name });
+      }
     }
   };
   const commitRename = () => {
@@ -131,30 +145,52 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
   }, [selectedSlotId]);
   const query = search.trim().toLocaleLowerCase();
   const has = (text: string) => text.toLocaleLowerCase().includes(query);
-  const slotMatches = (node: SlotNode) => has(node.slot.name) || node.attachments.some(a => has(a.key));
-  const boneMatches = (bone: Bone) => has(bone.name) || (showSlots && (slotsByBone.get(bone.id) ?? []).some(slotMatches));
+  const slotMatches = (node: SlotNode) =>
+    (showSlots && has(node.slot.name)) || (showAttachments && node.attachments.some(a => has(a.key)));
+  const boneMatches = (bone: Bone) =>
+    (showBones && has(bone.name)) || ((showSlots || showAttachments) && (slotsByBone.get(bone.id) ?? []).some(slotMatches));
   const matches = new Set(bones.filter(boneMatches).flatMap(b => [b.id, ...ancestors(b.id)]));
   const rows: Row[] = [];
-  const visit = (parentId: Id | null, depth: number) => {
-    for (const bone of children.get(parentId) ?? []) {
-      if (query && !matches.has(bone.id)) continue;
-      rows.push({ kind: 'bone', bone, depth });
-      if (!query && collapsed.includes(bone.id)) continue;
-      visit(bone.id, depth + 1); // Child bones first: the skeleton stays readable; the bone's own slots follow.
-      if (showSlots) for (const node of slotsByBone.get(bone.id) ?? []) {
-        if (query && !slotMatches(node)) continue;
-        rows.push({ kind: 'slot', node, depth: depth + 1 });
-        if (!query && !openSlots.includes(node.slot.id)) continue;
+  const emitSlot = (node: SlotNode, depth: number) => {
+    if (showSlots) {
+      if (query && !slotMatches(node)) return;
+      rows.push({ kind: 'slot', node, depth });
+      if (showAttachments && (!!query || openSlots.includes(node.slot.id))) {
         for (const attachment of node.attachments) {
           if (query && !has(node.slot.name) && !has(attachment.key)) continue;
-          rows.push({ kind: 'attachment', node, attachment, depth: depth + 2 });
+          rows.push({ kind: 'attachment', node, attachment, depth: depth + 1 });
         }
+      }
+    } else if (showAttachments) {
+      for (const attachment of node.attachments) {
+        if (query && !has(attachment.key) && !has(node.slot.name)) continue;
+        rows.push({ kind: 'attachment', node, attachment, depth });
+      }
+    }
+  };
+  const visit = (parentId: Id | null, depth: number) => {
+    for (const bone of children.get(parentId) ?? []) {
+      if (showBones) {
+        if (query && !matches.has(bone.id)) continue;
+        rows.push({ kind: 'bone', bone, depth });
+        if (!query && collapsed.includes(bone.id)) continue;
+        visit(bone.id, depth + 1); // Child bones first: the skeleton stays readable; the bone's own slots follow.
+        if (showSlots || showAttachments) {
+          for (const node of slotsByBone.get(bone.id) ?? []) emitSlot(node, depth + 1);
+        }
+      } else {
+        visit(bone.id, depth);
+        for (const node of slotsByBone.get(bone.id) ?? []) emitSlot(node, 0);
       }
     }
   };
   visit(null, 0);
   const selected = new Set(selectedIds);
-  const slotCount = (boneId: Id) => showSlots ? slotsByBone.get(boneId)?.length ?? 0 : 0;
+  const slotCount = (boneId: Id) => {
+    if (showSlots) return slotsByBone.get(boneId)?.length ?? 0;
+    if (showAttachments) return (slotsByBone.get(boneId) ?? []).reduce((n, node) => n + node.attachments.length, 0);
+    return 0;
+  };
   const renderRenameInput = (ariaLabel: string) => (
     <input
       ref={renameInputRef}
@@ -176,8 +212,14 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
   return <>
     <div className="bone-tree-search"><input type="search" aria-label="Find bones" placeholder="Find bones, slots…" value={search}
       onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSearch(''); }} />
-      <button title="Show slots and images under their bones" aria-label="Show slots in tree" aria-pressed={showSlots}
-        className={showSlots ? 'tree-toggle-on' : ''} onClick={() => setShowSlots(value => !value)}><SlotIcon /></button>
+      <span className="tree-filter-group" role="group" aria-label="Tree filters">
+        <button type="button" title="Filter: show bones (combine with Slot / Attachment)" aria-label="Filter bones" aria-pressed={filter.bones}
+          className={`tree-filter-btn ${filter.bones ? 'active' : ''}`} onClick={() => toggleFilter('bones')}><UiIcon name="bone" /></button>
+        <button type="button" title="Filter: show slots (combine with Bone / Attachment)" aria-label="Filter slots" aria-pressed={filter.slots}
+          className={`tree-filter-btn ${filter.slots ? 'active' : ''}`} onClick={() => toggleFilter('slots')}><SlotIcon /></button>
+        <button type="button" title="Filter: show attachments (combine with Bone / Slot)" aria-label="Filter attachments" aria-pressed={filter.attachments}
+          className={`tree-filter-btn ${filter.attachments ? 'active' : ''}`} onClick={() => toggleFilter('attachments')}><AttachmentIcon kind="region" /></button>
+      </span>
       <button title="Expand all" aria-label="Expand all bones" onClick={() => { setCollapsed([]); setOpenSlots([...boneOfSlot.keys()]); }}>⊞</button>
       <button title="Collapse all" aria-label="Collapse all bones" onClick={() => {
         setCollapsed(bones.filter(b => children.has(b.id) || slotCount(b.id) > 0).map(b => b.id)); setOpenSlots([]); }}>⊟</button>
@@ -190,13 +232,26 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
         if (row.kind === 'slot') {
           const { node, depth } = row, slot = node.slot, open = !!query || openSlots.includes(slot.id), isSelected = selectedSlotId === slot.id;
           const isEditing = editing?.kind === 'slot' && editing.id === slot.id;
-          return <div key={`slot:${slot.id}`} className="bone-tree-row slot-tree-row" style={{ paddingLeft: 4 + depth * 14 }}>
-            {node.attachments.length ? <button className="bone-disclosure" aria-label={`${open ? 'Collapse' : 'Expand'} slot ${slot.name}`} aria-expanded={open}
+          const isSlotDrop = dropTarget?.kind === 'slot' && dropTarget.id === slot.id;
+          return <div key={`slot:${slot.id}`} className={`bone-tree-row slot-tree-row ${isSlotDrop ? 'bone-drop-target' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}
+            onDragOver={e => { if (!setup || !onMoveAttachment || !e.dataTransfer.types.includes('application/x-bonework-attachment')) return;
+              e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropTarget({ kind: 'slot', id: slot.id }); }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null); }}
+            onDrop={e => { e.preventDefault(); setDropTarget(null);
+              const raw = e.dataTransfer.getData('application/x-bonework-attachment');
+              if (setup && raw && onMoveAttachment) {
+                try { const { slotId: fromSlotId, key } = JSON.parse(raw) as { slotId: Id; key: string }; onMoveAttachment(fromSlotId, key, slot.id); } catch { /* ignore invalid payload */ }
+              } }}>
+            {showAttachments && node.attachments.length ? <button className="bone-disclosure" aria-label={`${open ? 'Collapse' : 'Expand'} slot ${slot.name}`} aria-expanded={open}
               onClick={() => setOpenSlots(ids => ids.includes(slot.id) ? ids.filter(id => id !== slot.id) : [...ids, slot.id])}>{open ? '▾' : '▸'}</button>
               : <span className="bone-disclosure-spacer" />}
             {isEditing ? <div className="tree-item-row active tree-rename-row"><SlotIcon />{renderRenameInput(`Rename slot ${slot.name}`)}</div>
               : <button className={`tree-item-row ${isSelected && !selectedAttachmentKey ? 'active' : ''} ${isSelected ? 'slot-selected' : ''}`}
-                aria-pressed={isSelected && !selectedAttachmentKey} aria-label={`Slot ${slot.name}`} title={`Slot ${slot.name} (double-click or F2 to rename)`}
+                aria-pressed={isSelected && !selectedAttachmentKey} aria-label={`Slot ${slot.name}`}
+                title={setup ? `Slot ${slot.name} (drag onto a bone to move · double-click or F2 to rename)` : `Slot ${slot.name} (double-click or F2 to rename)`}
+                draggable={setup && !!onReparentSlot}
+                onDragStart={e => { e.dataTransfer.setData('application/x-bonework-slot', slot.id); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragEnd={() => setDropTarget(null)}
                 onClick={() => onSelectSlot(slot.id)}
                 onDoubleClick={e => { e.stopPropagation(); onSelectSlot(slot.id); if (onRenameSlot) startRename({ kind: 'slot', id: slot.id, original: slot.name }); }}>
                 <SlotIcon /><span className="bone-tree-name">{slot.name}</span><small>{node.attachments.length}</small>
@@ -212,7 +267,10 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
             <span className="bone-disclosure-spacer" />
             {isEditing ? <div className="tree-item-row active tree-rename-row"><AttachmentIcon kind={attachment.kind} />{renderRenameInput(`Rename attachment ${attachment.key}`)}</div>
               : <button className={`tree-item-row ${isSelected ? 'active' : ''}`} aria-pressed={isSelected} aria-label={describe}
-                title={`${describe} (double-click or F2 to rename)`}
+                title={setup ? `${describe} (drag onto another slot to move · double-click or F2 to rename)` : `${describe} (double-click or F2 to rename)`}
+                draggable={setup && !!onMoveAttachment}
+                onDragStart={e => { e.dataTransfer.setData('application/x-bonework-attachment', JSON.stringify({ slotId: slot.id, key: attachment.key })); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragEnd={() => setDropTarget(null)}
                 onClick={() => onSelectAttachment(slot.id, attachment.key)}
                 onDoubleClick={e => {
                   e.stopPropagation();
@@ -230,19 +288,33 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
           </div>;
         }
         const { bone, depth } = row;
-        const active = activeBones[bones.indexOf(bone)], hasChildren = children.has(bone.id) || slotCount(bone.id) > 0;
+        const boneIndex = indexById.get(bone.id) ?? -1;
+        const active = activeBones[boneIndex], hasChildren = children.has(bone.id) || slotCount(bone.id) > 0;
         const expanded = !!query || !collapsed.includes(bone.id);
         const isEditing = editing?.kind === 'bone' && editing.id === bone.id;
-        return <div key={bone.id} className={`bone-tree-row ${dropTarget === bone.id ? 'bone-drop-target' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}
-          onDragOver={e => { if (!setup || !e.dataTransfer.types.includes('application/x-bonework-bone')) return;
-            e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropTarget(bone.id); }}
+        const isBoneDrop = dropTarget?.kind === 'bone' && dropTarget.id === bone.id;
+        return <div key={bone.id} className={`bone-tree-row ${isBoneDrop ? 'bone-drop-target' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}
+          onDragOver={e => {
+            if (!setup) return;
+            const acceptsBone = e.dataTransfer.types.includes('application/x-bonework-bone');
+            const acceptsSlot = !!onReparentSlot && e.dataTransfer.types.includes('application/x-bonework-slot');
+            if (!acceptsBone && !acceptsSlot) return;
+            e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropTarget({ kind: 'bone', id: bone.id });
+          }}
           onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null); }}
-          onDrop={e => { e.preventDefault(); setDropTarget(null); const id = e.dataTransfer.getData('application/x-bonework-bone'); if (setup && id) onReparent(id as Id, bone.id); }}>
+          onDrop={e => {
+            e.preventDefault(); setDropTarget(null);
+            if (!setup) return;
+            const slotId = e.dataTransfer.getData('application/x-bonework-slot');
+            if (slotId && onReparentSlot) { onReparentSlot(slotId as Id, bone.id); return; }
+            const id = e.dataTransfer.getData('application/x-bonework-bone');
+            if (id) onReparent(id as Id, bone.id);
+          }}>
           {hasChildren ? <button className="bone-disclosure" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${bone.name}`} aria-expanded={expanded}
             onClick={() => setCollapsed(ids => ids.includes(bone.id) ? ids.filter(id => id !== bone.id) : [...ids, bone.id])}>{expanded ? '▾' : '▸'}</button>
             : <span className="bone-disclosure-spacer" />}
           {isEditing ? <div className="bone-row active tree-rename-row">
-            <svg style={{color:boneDisplayColor(bone,bones.indexOf(bone))}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
+            <svg style={{color:boneDisplayColor(bone,boneIndex)}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
               <circle cx="5" cy="15" r="3" /><circle cx="5" cy="15" r=".7" fill="currentColor" />
               <path d="M4 12 15 3 8 16" /><circle cx="15.5" cy="3.5" r="1.5" />
             </svg>{renderRenameInput(`Rename bone ${bone.name}`)}
@@ -253,7 +325,7 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
             onDragEnd={() => setDropTarget(null)}
             onClick={e => e.ctrlKey || e.metaKey || e.shiftKey ? onToggle(bone.id) : onSelect(bone.id)}
             onDoubleClick={e => { e.stopPropagation(); onSelect(bone.id); if (onRenameBone) startRename({ kind: 'bone', id: bone.id, original: bone.name }); }}>
-            <svg style={{color:boneDisplayColor(bone,bones.indexOf(bone))}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
+            <svg style={{color:boneDisplayColor(bone,boneIndex)}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">
               <circle cx="5" cy="15" r="3" /><circle cx="5" cy="15" r=".7" fill="currentColor" />
               <path d="M4 12 15 3 8 16" /><circle cx="15.5" cy="3.5" r="1.5" />
             </svg><span className="bone-tree-name">{bone.name}</span>
@@ -263,4 +335,4 @@ export function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, 
       {!rows.length && <p className="panel-help">No matching bones or slots.</p>}
     </div>
   </>;
-}
+});
