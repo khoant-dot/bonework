@@ -4,7 +4,7 @@ import { defineConfig } from 'electron-vite';
 
 export default defineConfig({
   main: {
-    build: { rollupOptions: { input: { index: resolve('src/main/main.ts') } } },
+    build: { rollupOptions: { input: { index: resolve('src/main/main.ts'), mcp: resolve('src/mcp/server.ts') } } },
   },
   preload: {
     // A sandboxed preload must be CommonJS.

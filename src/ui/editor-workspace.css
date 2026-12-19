@@ -47,8 +47,9 @@ input::placeholder { color: #a7acad; opacity: 1; }
 .right-dock .panel-rail .active { color: #aed2ed; background: #374450; }
 .tool-rail button[aria-label="Scale X"] { color: var(--x-axis); }
 .tool-rail button[aria-label="Scale Y"] { color: var(--y-axis); }
-.axes-switch { gap: 1px; padding: 2px; background: #2d3033f5; border-color: #53575a; border-radius: 4px; }
+.axes-switch { gap: 1px; padding: 2px; background: #2d3033f5; border-color: #53575a; border-radius: 4px; align-items: center; }
 .axes-switch button { background: transparent; }
+.axes-switch-divider { width: 1px; height: 15px; margin: 0 3px; background: #555a5e; }
 .mode-switch, .mode-switch.animate { padding: 4px 13px; min-height: 25px; border-radius: 3px; font-size: 12px; font-weight: 650; }
 .mode-switch { background: #275778; border-color: #6b9ebf; color: #e1f2ff; }
 .mode-switch.animate { background: #6c5126; border-color: #b58e4e; color: #ffe6ac; }

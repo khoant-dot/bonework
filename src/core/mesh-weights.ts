@@ -78,6 +78,66 @@ export function autoWeightMesh(doc: SkeletonDoc, skinId: Id, slotId: Id, key: st
   });
 }
 
+/**
+ * Smooth chain weighting for hair, tails, capes, and ribbons: projects every mesh vertex onto the
+ * ordered bone chain polyline by arc length and blends neighboring bones with a smooth Gaussian kernel.
+ * Prevents sharp creases or cross-gap bone pulling when bending chains deeply.
+ */
+export function autoWeightChainMesh(
+  doc: SkeletonDoc,
+  skinId: Id,
+  slotId: Id,
+  key: string,
+  boneIds: readonly Id[],
+  falloffScale = 0.85,
+): SkeletonDoc {
+  checkBones(doc, boneIds);
+  if (boneIds.length === 1) return autoWeightMesh(doc, skinId, slotId, key, boneIds);
+  return reweight(doc, skinId, slotId, key, (_current, _mesh, world, pose) => {
+    const segments = boneIds.map(id => {
+      const index = doc.bones.findIndex(bone => bone.id === id);
+      const bone = pose.world[index];
+      const len = Math.max(1, doc.bones[index].length);
+      const [tx, ty] = transformPoint(bone, len, 0);
+      return { id, ax: bone.worldX, ay: bone.worldY, bx: tx, by: ty, len };
+    });
+    const starts: number[] = [];
+    const centers: number[] = [];
+    let totalLen = 0;
+    for (const s of segments) {
+      starts.push(totalLen);
+      centers.push(totalLen + s.len * 0.5);
+      totalLen += s.len;
+    }
+    const avgLen = totalLen / segments.length;
+    const sigma = Math.max(12, avgLen * Math.max(0.35, falloffScale));
+    const twoSigmaSq = 2 * sigma * sigma;
+
+    return Array.from({ length: world.length / 2 }, (_, i) => {
+      const px = world[i * 2], py = world[i * 2 + 1];
+      let bestDist = Infinity;
+      let bestS = 0;
+      for (let k = 0; k < segments.length; k++) {
+        const seg = segments[k];
+        const dx = seg.bx - seg.ax, dy = seg.by - seg.ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((px - seg.ax) * dx + (py - seg.ay) * dy) / l2)) : 0;
+        const d = Math.hypot(px - seg.ax - t * dx, py - seg.ay - t * dy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = starts[k] + t * seg.len;
+        }
+      }
+      const raw: VertexWeights = new Map();
+      for (let k = 0; k < segments.length; k++) {
+        const ds = bestS - centers[k];
+        raw.set(segments[k].id, Math.exp(-(ds * ds) / twoSigmaSq));
+      }
+      return pruneWeights(raw, 0.01, AUTO_MAX_BONES);
+    });
+  });
+}
+
 /** Vertex → the vertices it shares a triangle edge with. */
 export function meshNeighbors(mesh: MeshAttachment): Set<number>[] {
   const neighbors = Array.from({ length: vertexCount(mesh) }, () => new Set<number>());

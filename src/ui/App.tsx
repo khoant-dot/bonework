@@ -7,7 +7,7 @@ import { composeSkinPreview, normalizeSkinPins, skinAttachmentSource } from '../
 import { duplicateBoneSubtree, removeBoneSubtree } from '../core/hierarchy-management';
 import { duplicateSlot, moveAttachmentToSlot, removeAttachment, removeSlot, renameAttachment, renameSlot, reparentSlot } from '../core/slot-management';
 import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
-import { rotateBoneFromDrag } from '../core/rotate-bone';
+import { rotateBoneFromDrag, rotateBonesFromDrag, type PivotMode } from '../core/rotate-bone';
 import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
 import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveSlotInSetupOrder, overrideSkinRegion, rotateAttachmentSetup, scaleAttachmentSetup, translateAttachmentSetup } from '../core/edit-attachments';
 import { addMeshVertex, addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, deleteMeshVertex,
@@ -119,6 +119,7 @@ export function App() {
   const [timelineGraphContext, setTimelineGraphContext] = useState<GraphKeySelection[]>([]);
   const [graphPasteMode, setGraphPasteMode] = useState<GraphPasteMode>('merge');
   const [axes, setAxes] = useState<'local' | 'parent' | 'world'>('local');
+  const [pivotMode, setPivotMode] = useState<PivotMode>('individual');
   const [frameExportOpen, setFrameExportOpen] = useState(false);
   const [mixPreviewOpen, setMixPreviewOpen] = useState(false);
   const mixPreviewTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -527,7 +528,10 @@ export function App() {
     if (!doc || !skin) return;
     try {
       const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
-      const next = rotateBoneFromDrag(source, skinForDoc(source)!, boneId, sourceAnimation, playback.time, start, end);
+      const useMulti = selectedBoneIds.length > 1 && selectedBoneIds.includes(boneId);
+      const next = useMulti
+        ? rotateBonesFromDrag(source, skinForDoc(source)!, selectedBoneIds, boneId, sourceAnimation, playback.time, start, end, pivotMode)
+        : rotateBoneFromDrag(source, skinForDoc(source)!, boneId, sourceAnimation, playback.time, start, end);
       if(preview){setGestureDoc(next);return;} setGestureDoc(null);
       if (animation && !autoKey) { setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
       else { commitDoc(next); if (animation) setPlayback(p => ({ ...p, time: Math.round(p.time * doc.fps) / doc.fps, playing: false })); }
@@ -745,8 +749,23 @@ export function App() {
   const keyBone = (channel: BoneChannel, patch: Partial<LocalTransform> = {}) => {
     if (!doc || !animation || !selectedBoneId || !animatedLocal) return;
     try {
+      const source = draftDoc ?? doc;
       const time = Math.round(playback.time * doc.fps) / doc.fps;
-      commitDoc(setBonePoseKey(draftDoc ?? doc, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
+      const hasPatch = Object.keys(patch).length > 0;
+      if (!hasPatch && selectedBoneIds.length > 1) {
+        const sourceAnim = source.animations.find(a => a.id === animation.id) ?? animation;
+        const currentPose = poseAt(source, sourceAnim, playback.time, skinForDoc(source));
+        let next = source;
+        for (const id of selectedBoneIds) {
+          const idx = next.bones.findIndex(b => b.id === id);
+          if (idx >= 0 && currentPose.activeBones[idx]) {
+            next = setBonePoseKey(next, animation.id, id, channel, time, currentPose.locals[idx]);
+          }
+        }
+        commitDoc(next);
+      } else {
+        commitDoc(setBonePoseKey(source, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
+      }
       setPlayback(p => ({ ...p, time, playing: false }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
@@ -1490,7 +1509,7 @@ export function App() {
     setPlayback(p => ({ ...p, time: 0, playing: false }));
     setFrameExportOpen(false);
     if (id === null) { setMixPreviewOpen(false); setGhostingPanelOpen(false); }
-    if (id !== null) setTool('select');
+    if (id !== null) setTool(t => t === 'create' ? 'select' : t);
   };
 
   return (
@@ -1592,9 +1611,14 @@ export function App() {
             onRemoveRecent={path => setRecentProjects(curr => removeRecentProject(curr, path))}
             onClearRecents={() => setRecentProjects(clearRecentProjects())}
           />}
-          {doc && (!meshEdit || animation) && <div className="axes-switch" role="group" aria-label="Axes">
+          {doc && (!meshEdit || animation) && <div className="axes-switch" role="group" aria-label="Axes and pivot">
             {([['local', '⌖', 'Local axes'], ['parent', '⊞', 'Parent axes'], ['world', '⊕', 'World axes']] as const).map(([id, icon, label]) =>
               <button key={id} aria-label={label} title={label} className={axes === id ? 'active' : ''} onClick={() => setAxes(id)}>{icon}</button>)}
+            <span className="axes-switch-divider" aria-hidden="true" />
+            <button aria-label="Individual origins pivot" title="Individual Origins: rotate each selected bone around its own pivot (Blender style)"
+              className={pivotMode === 'individual' ? 'active' : ''} onClick={() => setPivotMode('individual')}>◎</button>
+            <button aria-label="Group pivot" title="Group Pivot: rotate selected bone chain rigidly together"
+              className={pivotMode === 'active' ? 'active' : ''} onClick={() => setPivotMode('active')}>⊙</button>
           </div>}
           {doc && (!meshEdit || animation) && <div className="stage-hud"><button className={`mode-switch ${animation ? 'animate' : ''}`}
             aria-label="Switch Setup / Animate mode" title="Switch Setup / Animate mode" onClick={() => {

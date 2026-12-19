@@ -1,10 +1,10 @@
 # Bonework
 
-Bonework is an experimental 2D skeletal animation editor. It opens Spine skeleton JSON exports, imports native `.spine` projects through an installed Spine CLI, and saves its own `.bonework` projects. It exports Spine 3.8 JSON with an atlas and PNG pages.
+Bonework is an experimental 2D skeletal animation editor. It opens Spine 3.8 `.spine` project files natively (without needing Spine installed), opens Spine 3.6–3.8 skeleton JSON exports, falls back to an installed Spine CLI for newer `.spine` versions, and saves its own `.bonework` projects. It exports Spine 3.8 JSON with an atlas and PNG pages.
 
 ## Quick start
 
-To import a native `.spine` project, use **Open**, drop the file onto Bonework, or pass its path on the command line. The first import asks for the installed `Spine.com`; a successful choice is remembered. `SPINE_EXE` can also specify the executable. Bonework exports a temporary JSON copy using Spine's CLI, loads images relative to the original project, and saves edits separately as `.bonework`. This requires a working Spine installation compatible with the project and exporting Spine 3.6–3.8 data. When the project exports multiple skeletons, choose one in the skeleton picker. Each opens and saves independently; cancel or Escape keeps the current document. A shared scene containing multiple skeletons is not supported yet.
+To open a native `.spine` project, use **Open**, drop the file onto Bonework, or pass its path on the command line. Spine 3.8 `.spine` projects are parsed directly in pure TypeScript — no Spine installation is required on macOS or Windows — loading images relative to the original project (including case-insensitive `Images/` / `images/` folders) and saving edits separately as `.bonework`. Only if a `.spine` file was saved by a newer major Spine version (4.x) does Bonework prompt for an installed Spine CLI (`Spine.com` / `Spine.app` or `SPINE_EXE`). When a project contains multiple skeletons, choose one in the skeleton picker. Each opens and saves independently; cancel or Escape keeps the current document. A shared scene containing multiple skeletons is not supported yet.
 
 1. Open the Windows portable executable, then choose **New** or **Open**.
 2. In setup pose, select a parent bone and create a child bone in the viewport. **Add PNGs** makes image slots. Choose a slot to edit attachment, tint and draw order.

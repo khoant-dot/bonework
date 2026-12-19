@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { heroImages } from '../tests/helpers/hero';
 import { launchApp, writeHeroFixture } from './fixtures';
 
 test('native import can cancel, report failure, then open and save a separate Bonework project', async () => {
@@ -136,6 +137,38 @@ test('multi-skeleton picker cancels safely and saves only the selected skeleton'
     await expect(reopened.page.locator('.list li').getByText('beta-move', { exact: true })).toHaveCount(1);
     expect((await reopened.page.evaluate(() => window.__boneworkDebug.state())).warnings).toEqual([]);
   } finally { await reopened.app.close(); }
+});
+
+const SYNTHETIC_MULTI_SPINE_38_B64 =
+  'tZVLU9NQFMfPCSkptOnDIo/SpgGUqcO0jFNn6LgQ6mNnBFTqwrhoJWqHtCmklR2DfI1u/Aaw8WP4IVywd+HGFZ5zQymlGfBFZu4/Jye3539vzv1N40f6kV7IF/NLXyS8CVGUQpgBCbFiNz98k3AI84scVnK1euW95R7KNCWMSZARdxznB80AGegKsAyzKMv7AEGWEX4cZQmxhFlUfhFhiWvY6XROJjg7yTLFkmSZRkxh1Wkcp0HDTBRhD049q87mT/IMXuFZ0v/cM5QK9+yGaZsLGPOKs3jFWbwNsUOYRcVPEQ1P6AJUeYkHFSkyhLKXC3g3BTEIIwuJUQ3pxych7xYmI54vQwB1mME5uNRyhaIwizp2wbEqBQcck2yo+RpWe4ZKFPEGKlzFa3Pd+XgsUTKBMmQxwuEYjtDCMEmx9BzjFOckXtAQovxgv9uG5ZVuG/jxQutViEAUYhDnh26N0neqcde3xMN7l5fgQxeg1ivkJtMRDOAwKjbSt0OQZHpLTQzw1rJBikZpqLR4dVzVIxTHaIzTmKAxCVOkyTWkDzQtNCU0LVQTmhGqC52BWfyKj+6bG66145pPnzxbLa+aj5237brVaLnmi62abbsmHV5r19nZMoW4zVrDKhRz9bbdqjVtK7dUeLVRdM1ao9luzeEtWsFtuzA/uAHI+uT24JTRqtU6RZSiAUKNayU05AeocQbo+rUA+vKvAD1PiyH4LPvT8voa8DQEnuv+hpu/i6chmt1PZwPLXTq3Md+FcxtdD05/sEqfr2aTS1zG5sE/sGmcY7PRx+Yb9d3/YDO/KKA67FK1Oz9o3aPKOE+V2LQMyh1uxtkl2kwb7M9GORvrz8U5l4Ax9P5PU5ieR9BoZPrn6Txvpj83yzlaM83GUC/9Cw==';
+
+test('opens a real Spine 3.8 .spine project directly with zero Spine CLI installed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bonework-zero-cli-spine38-'));
+  const imagesDir = join(dir, 'Images');
+  mkdirSync(imagesDir);
+  for (const [key, png] of heroImages()) writeFileSync(join(imagesDir, `${key}.png`), png);
+  const source = join(dir, 'ZeroCli.spine');
+  writeFileSync(source, Buffer.from(SYNTHETIC_MULTI_SPINE_38_B64, 'base64'));
+
+  const prevSpineExe = process.env.SPINE_EXE;
+  delete process.env.SPINE_EXE;
+  const { app, page } = await launchApp([source]);
+  try {
+    const picker = page.getByRole('dialog', { name: 'Choose a skeleton' });
+    await expect(picker).toBeVisible({ timeout: 15_000 });
+    const list = picker.getByRole('listbox', { name: 'Skeleton', exact: true });
+    await expect(list.locator('option')).toHaveCount(2);
+    await list.selectOption('1');
+    await picker.getByRole('button', { name: 'Open skeleton', exact: true }).click();
+    await expect(page).toHaveTitle('beta — Bonework');
+    const state = await page.evaluate(() => window.__boneworkDebug.state());
+    expect(state.error).toBeNull();
+    expect(state.warnings).toEqual([]);
+    await expect(page.locator('.list li').getByText('beta-move', { exact: true })).toHaveCount(1);
+  } finally {
+    if (prevSpineExe !== undefined) process.env.SPINE_EXE = prevSpineExe;
+    await app.close();
+  }
 });
 
 test('installed Spine imports both skeletons from a native multi-skeleton project', async () => {

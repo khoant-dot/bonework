@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM"],
     "types": ["node"]
   },
-  "include": ["src/core", "src/io", "src/cli", "src/main", "src/preload", "src/shared", "tests", "e2e", "scripts", "electron.vite.config.ts", "playwright.config.ts", "vitest.config.ts"]
+  "include": ["src/core", "src/io", "src/cli", "src/mcp", "src/main", "src/preload", "src/shared", "tests", "e2e", "scripts", "electron.vite.config.ts", "playwright.config.ts", "vitest.config.ts"]
 }

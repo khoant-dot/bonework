@@ -1,6 +1,6 @@
 {
   "name": "bonework",
-  "version": "0.28.33",
+  "version": "0.28.34",
   "description": "Bonework: a 2D skeletal animation editor that exports Spine 3.8 data.",
   "main": "out/main/index.js",
   "scripts": {
@@ -14,6 +14,7 @@
     "fixture:spine38:multiple": "node --import tsx scripts/create-spine38-multiskeleton-fixture.mjs",
     "typecheck": "tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "bonework": "tsx src/cli/main.ts",
+    "mcp": "node out/main/mcp.js",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "app": "electron-vite preview",

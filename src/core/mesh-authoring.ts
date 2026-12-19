@@ -1,5 +1,5 @@
 import type { SkeletonDoc, MeshAttachment } from './model';
-import { addMeshVertex, changeMesh, guardDeformTopology, moveMeshVertex, triangulate } from './edit-mesh';
+import { addMeshVertex, changeMesh, delaunayOptimize, guardDeformTopology, moveMeshVertex, triangulate } from './edit-mesh';
 import { setupOf, setupPositions } from './mesh-weight-math';
 
 function positions(doc: SkeletonDoc, slot: string, mesh: MeshAttachment): number[] {
@@ -77,6 +77,101 @@ export function replaceMeshUvHull(doc: SkeletonDoc, skin: string, slot: string, 
   if (uvs.length < 6 || uvs.length % 2 || uvs.some(v => !Number.isFinite(v) || v < 0 || v > 1)) throw new Error('Invalid trace outline.');
   const xy = uvs.flatMap((u, i) => i % 2 ? [] : mapPoint(mesh.uvs, mesh.vertices.weighted ? [] : mesh.vertices.xy, mesh.triangles, u, uvs[i + 1]));
   return changeMesh(replaceMeshHull(doc, skin, slot, key, xy), skin, slot, key, m => ({ ...m, uvs: uvs.slice() }));
+}
+
+/**
+ * Seed a regular staggered interior vertex grid inside an unweighted mesh hull, insert each point,
+ * and apply constrained Delaunay edge-flipping so triangles stay near-equilateral with no thin slivers.
+ */
+export function populateMeshGrid(doc: SkeletonDoc, skin: string, slot: string, key: string, spacing: number): SkeletonDoc {
+  if (!Number.isFinite(spacing) || spacing <= 2) throw new Error('Grid spacing must be greater than 2.');
+  const initialMesh = meshOf(doc, skin, slot, key);
+  if (initialMesh.vertices.weighted) throw new Error('Unbind weights before populating a mesh grid.');
+
+  // 1. Subdivide any long hull edges so perimeter vertices are evenly spaced (prevents sawtooth edge slivers).
+  const initialPos = positions(doc, slot, initialMesh);
+  const refinedHullXy: number[] = [];
+  const refinedHullUv: number[] = [];
+  const origHull = initialMesh.hull;
+  for (let i = 0; i < origHull; i++) {
+    const next = (i + 1) % origHull;
+    const ax = initialPos[i * 2], ay = initialPos[i * 2 + 1];
+    const bx = initialPos[next * 2], by = initialPos[next * 2 + 1];
+    const au = initialMesh.uvs[i * 2], av = initialMesh.uvs[i * 2 + 1];
+    const bu = initialMesh.uvs[next * 2], bv = initialMesh.uvs[next * 2 + 1];
+    const len = Math.hypot(bx - ax, by - ay);
+    const segs = Math.max(1, Math.round(len / spacing));
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      refinedHullXy.push(ax + (bx - ax) * t, ay + (by - ay) * t);
+      refinedHullUv.push(au + (bu - au) * t, av + (bv - av) * t);
+    }
+  }
+  let result = changeMesh(doc, skin, slot, key, m => {
+    const { edges: _edges, ...rest } = m;
+    return {
+      ...rest,
+      uvs: refinedHullUv,
+      vertices: { weighted: false, xy: refinedHullXy },
+      hull: refinedHullXy.length / 2,
+      triangles: triangulate(refinedHullXy),
+    };
+  });
+
+  // 2. Seed staggered interior grid points well inside the refined hull.
+  const startMesh = meshOf(result, skin, slot, key);
+  const p = positions(result, slot, startMesh);
+  const hullCount = startMesh.hull;
+  const hullPts: [number, number][] = Array.from({ length: hullCount }, (_, i) => [p[i * 2], p[i * 2 + 1]]);
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [hx, hy] of hullPts) {
+    if (hx < minX) minX = hx; if (hx > maxX) maxX = hx;
+    if (hy < minY) minY = hy; if (hy > maxY) maxY = hy;
+  }
+
+  const pointInHull = (x: number, y: number): boolean => {
+    let inside = false;
+    for (let i = 0, j = hullPts.length - 1; i < hullPts.length; j = i++) {
+      const [xi, yi] = hullPts[i], [xj, yj] = hullPts[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  const distToHull = (x: number, y: number): number => {
+    let best = Infinity;
+    for (let i = 0; i < hullPts.length; i++) {
+      const [ax, ay] = hullPts[i], [bx, by] = hullPts[(i + 1) % hullPts.length];
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+      const d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const rowStep = spacing * Math.sqrt(3) / 2;
+  const margin = spacing * 0.45;
+  const candidates: [number, number][] = [];
+  for (let row = 0, y = minY + margin; y <= maxY - margin; row++, y += rowStep) {
+    const xOffset = (row % 2) * (spacing * 0.5);
+    for (let x = minX + margin + xOffset; x <= maxX - margin; x += spacing) {
+      if (pointInHull(x, y) && distToHull(x, y) >= margin) candidates.push([x, y]);
+    }
+  }
+
+  const maxAdd = Math.max(0, 600 - startMesh.uvs.length / 2);
+  for (const [cx, cy] of candidates.slice(0, maxAdd)) {
+    try {
+      result = addMeshVertex(result, skin, slot, key, cx, cy);
+    } catch {
+      // Skip boundary edge-case points cleanly.
+    }
+  }
+  return changeMesh(result, skin, slot, key, m => {
+    const xy = positions(result, slot, m);
+    return { ...m, triangles: delaunayOptimize(xy, m.triangles, m.hull, m.edges) };
+  });
 }
 function crosses(p: readonly number[], a:number,b:number,c:number,d:number): boolean {
   const side=(i:number,j:number,k:number)=>(p[j*2]-p[i*2])*(p[k*2+1]-p[i*2+1])-(p[j*2+1]-p[i*2+1])*(p[k*2]-p[i*2]);

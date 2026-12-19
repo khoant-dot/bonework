@@ -323,6 +323,7 @@ export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds
             aria-pressed={selected.has(bone.id)} title={active ? `${bone.name} (double-click or F2 to rename)` : `${bone.name} is inactive in this skin`}
             draggable={setup && !!bone.parentId} onDragStart={e => { e.dataTransfer.setData('application/x-bonework-bone', bone.id); e.dataTransfer.effectAllowed = 'move'; }}
             onDragEnd={() => setDropTarget(null)}
+            onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }}
             onClick={e => e.ctrlKey || e.metaKey || e.shiftKey ? onToggle(bone.id) : onSelect(bone.id)}
             onDoubleClick={e => { e.stopPropagation(); onSelect(bone.id); if (onRenameBone) startRename({ kind: 'bone', id: bone.id, original: bone.name }); }}>
             <svg style={{color:boneDisplayColor(bone,boneIndex)}} className="bone-tree-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">

@@ -10,6 +10,7 @@ import { registerFsHandlers } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAppUrl } from './navigation';
 import { importSpineProject } from './spine-import';
+import { importNativeSpine38Project, UnsupportedNativeSpineError } from './spine-native-38';
 import { MediaExportJobs } from './media-export';
 import type { MediaFormat } from '../shared/api';
 
@@ -38,6 +39,12 @@ async function chooseFile(): Promise<string | null> {
 }
 
 async function importNativeSpine(projectPath: string) {
+  try {
+    return await importNativeSpine38Project(projectPath);
+  } catch (nativeErr) {
+    if (!(nativeErr instanceof UnsupportedNativeSpineError)) throw nativeErr;
+  }
+
   const configPath = join(app.getPath('userData'), 'spine-cli.json');
   const environmentExecutable = process.env['SPINE_EXE'];
   let executable = environmentExecutable;

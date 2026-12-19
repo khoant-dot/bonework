@@ -481,6 +481,11 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
           const pose = poseAt(doc, animation, time, skin);
           const worldPt = screenToWorld(camera, size, x, y);
           const hitBoneIdx = showBones ? boneAt(doc, pose, camera, size, x, y) : null;
+          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            e.preventDefault();
+            if (hitBoneIdx !== null) onToggleBone(doc.bones[hitBoneIdx].id);
+            return;
+          }
           const hitSlotId = showImages ? attachmentAt(doc, pose, skin, images, ...worldPt) : null;
           const pendingClick = { boneId: hitBoneIdx !== null ? doc.bones[hitBoneIdx].id : null, slotId: hitSlotId };
           const unitAxis = (ax: number, ay: number, fb: [number, number]): [number, number] => {

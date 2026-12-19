@@ -77,7 +77,86 @@ export function triangulate(xy: readonly number[]): number[] {
     indices.splice(ear, 1);
   }
   triangles.push(...indices);
-  return triangles;
+  return delaunayOptimize(xy, triangles, n);
+}
+
+/**
+ * Constrained Lawson edge-flipping: improves interior triangle angles while keeping all hull edges
+ * and any explicitly locked manual edges untouched. Preserves winding sign and never creates inverted faces.
+ */
+export function delaunayOptimize(
+  xy: readonly number[],
+  triangles: readonly number[],
+  hull: number,
+  lockedEdges?: readonly number[],
+): number[] {
+  const tris = triangles.slice();
+  const triCount = tris.length / 3;
+  if (triCount < 2) return tris;
+  const edgeKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+  const locked = new Set<string>();
+  for (let i = 0; i < hull; i++) locked.add(edgeKey(i, (i + 1) % hull));
+  if (lockedEdges) {
+    for (let i = 0; i + 1 < lockedEdges.length; i += 2) {
+      locked.add(edgeKey(lockedEdges[i] / 2, lockedEdges[i + 1] / 2));
+    }
+  }
+  const minAngleScore = (a: number, b: number, c: number): number => {
+    const ax = xy[a * 2], ay = xy[a * 2 + 1];
+    const bx = xy[b * 2], by = xy[b * 2 + 1];
+    const cx = xy[c * 2], cy = xy[c * 2 + 1];
+    const ab = Math.hypot(bx - ax, by - ay);
+    const bc = Math.hypot(cx - bx, cy - by);
+    const ca = Math.hypot(ax - cx, ay - cy);
+    const area2 = Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+    if (area2 < 1e-9 || ab < 1e-9 || bc < 1e-9 || ca < 1e-9) return 0;
+    // Sin of minimum angle = area2 / max(product of two adjacent sides)
+    return area2 / Math.max(ab * bc, bc * ca, ca * ab);
+  };
+
+  const maxPasses = Math.max(64, triCount * 4);
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let flipped = false;
+    const edgeToTri = new Map<string, { t: number; a: number; b: number; opp: number }>();
+    const touched = new Set<number>();
+    for (let t = 0; t < triCount; t++) {
+      if (touched.has(t)) continue;
+      const i0 = tris[t * 3], i1 = tris[t * 3 + 1], i2 = tris[t * 3 + 2];
+      const edges: [number, number, number][] = [[i0, i1, i2], [i1, i2, i0], [i2, i0, i1]];
+      for (const [u, v, opp] of edges) {
+        const key = edgeKey(u, v);
+        if (locked.has(key)) continue;
+        const other = edgeToTri.get(key);
+        if (!other) {
+          edgeToTri.set(key, { t, a: u, b: v, opp });
+          continue;
+        }
+        if (touched.has(other.t)) continue;
+        // Triangle 1: (other.a, other.b, other.opp); Triangle 2: (u, v, opp) with u===other.b, v===other.a
+        const a = other.a, b = other.b, c = other.opp, d = opp;
+        const area1 = cross(xy[a * 2], xy[a * 2 + 1], xy[b * 2], xy[b * 2 + 1], xy[c * 2], xy[c * 2 + 1]);
+        const area2 = cross(xy[b * 2], xy[b * 2 + 1], xy[a * 2], xy[a * 2 + 1], xy[d * 2], xy[d * 2 + 1]);
+        const sign = Math.sign(area1);
+        if (sign === 0 || Math.sign(area2) !== sign) continue;
+        // Proposed flipped triangles preserving same winding sign: (a, d, c) and (b, c, d)
+        const nArea1 = cross(xy[a * 2], xy[a * 2 + 1], xy[d * 2], xy[d * 2 + 1], xy[c * 2], xy[c * 2 + 1]);
+        const nArea2 = cross(xy[b * 2], xy[b * 2 + 1], xy[c * 2], xy[c * 2 + 1], xy[d * 2], xy[d * 2 + 1]);
+        if (nArea1 * sign <= 1e-8 || nArea2 * sign <= 1e-8) continue;
+        const before = Math.min(minAngleScore(a, b, c), minAngleScore(b, a, d));
+        const after = Math.min(minAngleScore(a, d, c), minAngleScore(b, c, d));
+        if (after > before + 1e-6) {
+          tris[other.t * 3] = a; tris[other.t * 3 + 1] = d; tris[other.t * 3 + 2] = c;
+          tris[t * 3] = b; tris[t * 3 + 1] = c; tris[t * 3 + 2] = d;
+          touched.add(other.t);
+          touched.add(t);
+          flipped = true;
+          break;
+        }
+      }
+    }
+    if (!flipped) break;
+  }
+  return tris;
 }
 
 function editable(mesh: MeshAttachment): { xy: number[]; uvs: number[] } {
