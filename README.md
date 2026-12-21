@@ -1,10 +1,14 @@
 # Bonework
 
-Bonework is an experimental 2D skeletal animation editor. It opens Spine 3.8 `.spine` project files natively (without needing Spine installed), opens Spine 3.6–3.8 skeleton JSON exports, falls back to an installed Spine CLI for newer `.spine` versions, and saves its own `.bonework` projects. It exports Spine 3.8 JSON with an atlas and PNG pages.
+Bonework is an experimental 2D skeletal animation editor. It opens and saves Spine 3.8 `.spine` project files natively (without needing Spine installed), opens Spine 3.6–3.8 skeleton JSON exports, falls back to an installed Spine CLI for newer `.spine` versions, and saves its own `.bonework` projects. It exports Spine 3.8 JSON with an atlas and PNG pages.
 
 ## Quick start
 
-To open a native `.spine` project, use **Open**, drop the file onto Bonework, or pass its path on the command line. Spine 3.8 `.spine` projects are parsed directly in pure TypeScript — no Spine installation is required on macOS or Windows — loading images relative to the original project (including case-insensitive `Images/` / `images/` folders) and saving edits separately as `.bonework`. Only if a `.spine` file was saved by a newer major Spine version (4.x) does Bonework prompt for an installed Spine CLI (`Spine.com` / `Spine.app` or `SPINE_EXE`). When a project contains multiple skeletons, choose one in the skeleton picker. Each opens and saves independently; cancel or Escape keeps the current document. A shared scene containing multiple skeletons is not supported yet.
+Use **Open**, drop a `.spine` file onto Bonework, or pass the path on the command line. Bonework reads Spine 3.8 directly, including adjacent `Images/` or `images/` folders. Opening newer projects may require the Spine CLI. For multiple skeletons, choose one to edit. Cancel or Escape keeps the current document.
+
+- **Save** (Ctrl/Cmd+S) updates the open 3.8 project and keeps the first pre-save file as `<name>.spine.bak`. Bonework checks for external edits and verifies the skeleton structure and timeline counts before replacement. Native saving rebuilds the project in Spine 3.8.75 format, including other skeletons. Editor-only metadata can change. Use a copy first for production work.
+- **Save As** (Ctrl/Cmd+Shift+S) offers `.spine` and `.bonework`. Choose `.bonework` to retain Bonework export settings and skin preview. Use a fresh folder to avoid collisions with unrelated images. Send the referenced image folders with the project.
+- Use the trash button beside a slot under **Draw Order**, a custom skin under **Skins**, a constraint or an event. Review the name in the confirmation dialog. Escape cancels and Ctrl/Cmd+Z undoes a deletion. Deleting a slot also removes its attachments and related keys. Image files stay on disk. The default skin is protected.
 
 1. Open the Windows portable executable, then choose **New** or **Open**.
 2. In setup pose, select a parent bone and create a child bone in the viewport. **Add PNGs** makes image slots. Choose a slot to edit attachment, tint and draw order.

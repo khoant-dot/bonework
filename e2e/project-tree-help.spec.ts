@@ -203,3 +203,42 @@ test('Export guide is interactive inside the modal and closes with its owner', a
     expect(errors).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('delete from each project folder, cancel and undo without selecting the wrong row', async () => {
+  const { app, page } = await launchApp([fixture()]);
+  try {
+    await page.setViewportSize({ width: 1024, height: 600 });
+    const buttons = (name: string) => page.getByRole('button', { name, exact: true });
+    const removeAndUndo = async (name: string) => {
+      const trigger = buttons('Delete ' + name);
+      await trigger.click();
+      const dialog = page.getByRole('dialog').filter({ has: buttons('Delete') });
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await trigger.click();
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+      await expect(trigger).toHaveCount(0);
+      await page.keyboard.press('Control+z');
+      await expect(trigger).toBeVisible();
+    };
+    await buttons('New skin').click();
+    const created = await properties(page).getByRole('textbox', { name: 'Skin name', exact: true }).inputValue();
+    await folder(page, 'Skins').locator('button[title="default"]').click();
+    await expect(buttons('Delete skin default')).toHaveCount(0);
+    await removeAndUndo('skin ' + created);
+    await buttons('+ Event').click();
+    await buttons('+ Event').click();
+    await removeAndUndo('event event');
+    await expect(folder(page, 'Events').locator('.project-node')).toHaveCount(2);
+    await page.locator('.bone-list').getByRole('button', { name: 'body', exact: true }).click();
+    await newConstraint(page, 'IK');
+    await properties(page).getByRole('combobox', { name: 'IK target', exact: true }).selectOption({ label: 'root' });
+    await buttons('+ IK').click();
+    await removeAndUndo('ik constraint ik');
+    await buttons('Draw Order').click();
+    await removeAndUndo('slot a');
+    await expect(folder(page, 'Draw Order').locator('.draw-order-slot')).toHaveCount(2);
+    await page.screenshot({ path: test.info().outputPath('project-tree-delete.png') });
+  } finally { await app.close(); }
+});

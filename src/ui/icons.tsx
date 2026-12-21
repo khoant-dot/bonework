@@ -95,6 +95,7 @@ const UI_ICONS = {
   newFile: <><path d="M5 2.5h6.5L15 6v11.5H5Z" /><path d="M11.5 2.5V6H15M10 9v5M7.5 11.5h5" /></>,
   open: <path d="M2.5 15.5V4.5h5l1.5 2h7.5v2M2.5 15.5l2.5-7h13l-2.5 7Z" />,
   save: <><path d="M3.5 3.5h10l3 3v10h-13Z" /><path d="M6.5 3.5v4h6v-4M6 16.5v-5h8v5" /></>,
+  saveAs: <><path d="M8 16.5H3.5v-13h10l3 3V9M6.5 3.5v4h6v-4M6 16.5v-5h4M10 17l.6-2.9 5.6-5.6 2.3 2.3-5.6 5.6Z" /></>,
   export: <><path d="M10 12.5V3M6.5 6.5 10 3l3.5 3.5" /><path d="M4 11v5.5h12V11" /></>,
   addImage: <><rect x="2.5" y="4" width="11" height="10" rx="1.2" /><path d="M2.5 12 6 8.5l2.5 2.5 2-1.5 3 3" /><path d="M16 9v7M12.5 12.5h7" /></>,
   undo: <path d="M7.5 5 3.5 9l4 4M3.5 9H12a4.5 4.5 0 0 1 0 9H9" />,

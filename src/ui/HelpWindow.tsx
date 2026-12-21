@@ -203,7 +203,10 @@ export function HelpWindow() {
   if (!open) return null;
   const guide = GUIDES[open.topic], currentStep = guide.steps[step];
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
-    if (drag.current?.pointerId !== event.pointerId) return;
+    const active = drag.current;
+    if (active?.pointerId !== event.pointerId) return;
+    // The final move may be coalesced when the pointer leaves the window.
+    if (event.type === 'pointerup') setPosition(clamp({ x: event.clientX - active.dx, y: event.clientY - active.dy }));
     drag.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };

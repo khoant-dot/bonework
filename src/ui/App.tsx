@@ -88,7 +88,7 @@ export function App() {
   const [gestureDoc, setGestureDoc] = useState<SkeletonDoc | null>(null);
   const [draftDoc, setDraftDoc] = useState<SkeletonDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<React.ReactNode>(null);
   const [exportWarnings, setExportWarnings] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>(() => loadRecentProjects());
@@ -280,6 +280,7 @@ export function App() {
           : await new Promise<ImportedSpineSkeleton | null>(resolve => setSkeletonChoice({ skeletons: exported.skeletons, resolve }));
         if (!selected) return;
         next = await loadImportedSpine(rendererFs(), path, selected);
+        if (exported.nativeRevision) next.native = { skeletonName: selected.name, revision: exported.nativeRevision };
       } else next = await loadDocument(rendererFs(), path);
       if (revision !== revisionRef.current) throw new Error('The current document changed while opening. Please open the file again.');
       documentSessionRef.current++; revisionRef.current++;
@@ -290,7 +291,11 @@ export function App() {
       setTimelineSelection([]); setTimelineGraphContext([]);
       setDraftDoc(null);
       setError(null);
-      setNotice(null);
+      const missing = next.warnings.filter(message => message.startsWith('Missing image '));
+      setNotice(missing.length > 1 ? <details className="export-warnings">
+        <summary>{missing.length} missing images</summary>
+        <ul>{missing.map((message, i) => <li key={i}>{message}</li>)}</ul>
+      </details> : missing[0] ?? null);
       const savedPreview = next.project?.editor.skinPreview;
       const saved = savedPreview && typeof savedPreview === 'object' ? savedPreview as Record<string, unknown> : {};
       setSelectedSkinId(next.doc.skins.find(item => item.id === saved.activeSkinId)?.id ?? next.doc.skins[0]?.id ?? null);
@@ -401,20 +406,33 @@ export function App() {
     setRedo(redo.slice(0, -1)); setDirty(true);
   };
 
-  const save = async () => {
+  const save = async (saveAs = false) => {
     if (!loaded || savingRef.current) return;
     savingRef.current = true;
     const session = documentSessionRef.current, revision = revisionRef.current;
     try {
-      const path = loaded.path.toLowerCase().endsWith('.bonework') ? loaded.path : await window.bonework.saveDialog(`${loaded.name}.bonework`);
-      if (!path) return;
-      const project = { ...(loaded.project ?? createProject(loaded.doc)), doc: loaded.doc, exportSettings: { ...atlasSettings },
-        editor: { ...loaded.project?.editor, skinPreview: { activeSkinId: skin?.id ?? null, pinnedSkinIds: pins } } };
+      const canSaveHere = loaded.native || /\.bonework$/i.test(loaded.path);
+      const suggested = loaded.native ? basenamePath(loaded.path) : loaded.name + '.bonework';
+      const path = !saveAs && canSaveHere ? loaded.path : await window.bonework.saveDialog(suggested);
+      if (!path || session !== documentSessionRef.current) return;
+      if (!/\.(spine|bonework)$/i.test(path)) throw new Error('Choose a .spine or .bonework extension.');
       const pngs = new Map([...loaded.images].map(([name, image]) => [name, encodePng(image)]));
-      await saveProject(rendererFs(), path, project, pngs);
+      const name = basenamePath(path).replace(/\.(bonework|spine)$/i, '');
+      let native: LoadedDocument['native'], project: LoadedDocument['project'];
+      if (/\.spine$/i.test(path)) {
+        const skeletonName = loaded.native?.skeletonName ?? loaded.name;
+        const saved = await window.bonework.saveSpineProject({
+          projectPath: path, skeletonName, doc: loaded.doc, images: [...pngs],
+          source: loaded.native ? { path: loaded.path, revision: loaded.native.revision } : undefined,
+        });
+        native = { skeletonName, revision: saved };
+      } else {
+        project = { ...(loaded.project ?? createProject(loaded.doc)), doc: loaded.doc, exportSettings: { ...atlasSettings },
+          editor: { ...loaded.project?.editor, skinPreview: { activeSkinId: skin?.id ?? null, pinnedSkinIds: pins } } };
+        await saveProject(rendererFs(), path, project, pngs);
+      }
       if (documentSessionRef.current !== session) return;
-      const name = basenamePath(path).replace(/\.bonework$/i, '');
-      setLoaded(current => current ? { ...current, path, name, project } : current);
+      setLoaded(current => current ? { ...current, path, name, project, native } : current);
       setRecentProjects(curr => recordRecentProject(curr, {
         path, name, boneCount: loaded.doc.bones.length, animationCount: loaded.doc.animations.length,
       }));
@@ -692,10 +710,12 @@ export function App() {
     const result = duplicateSkin(doc, skin.id, name, copyKeys);
     commitDoc(result.doc); selectSkin(result.skin.id);
   };
-  const deleteSelectedSkin = () => {
-    if (!doc || !skin) return;
-    const next = removeSkin(doc, skin.id);
-    commitDoc(next); setGraphClipboard(null); selectSkin(next.skins[0].id);
+  const deleteSelectedSkin = (id = skin?.id) => {
+    if (!doc || !id) return;
+    const next = removeSkin(doc, id);
+    commitDoc(next); setGraphClipboard(null);
+    setPinnedSkinIds(normalizeSkinPins(next, pins));
+    if (skin?.id === id) selectSkin(next.skins[0].id);
   };
 
   // Structure edits throw on dependency conflicts; the action panels show the message in place.
@@ -723,10 +743,11 @@ export function App() {
     const result = duplicateSlot(doc, selectedSlotId);
     commitDoc(result.doc); setGraphClipboard(null); selectSlot(result.slot.id, result.doc);
   };
-  const deleteSelectedSlot = () => {
-    if (!doc || !selectedSlotId) return;
-    const boneId = doc.slots.find(s => s.id === selectedSlotId)?.boneId ?? null;
-    commitDoc(removeSlot(doc, selectedSlotId)); setGraphClipboard(null); selectBone(boneId);
+  const deleteSelectedSlot = (id = selectedSlotId) => {
+    if (!doc || !id) return;
+    const boneId = doc.slots.find(s => s.id === id)?.boneId ?? null;
+    commitDoc(removeSlot(doc, id)); setGraphClipboard(null);
+    if (selectedSlotId === id) selectBone(boneId);
   };
   const renameAttachmentById = (slotId: Id, key: string, name: string) => {
     if (!doc) return;
@@ -1163,7 +1184,7 @@ export function App() {
     if (doc && !animation) editWeight(() => changeTransformConstraint(doc, name, patch));
   };
   const removeTransform = (name: string) => {
-    if (doc && !animation) editWeight(() => removeTransformConstraint(doc, name));
+    if (doc) commitDoc(removeTransformConstraint(doc, name));
   };
   const keyTransform = (name: string, mix: Record<TransformMix, number>) => {
     if (!doc || !animation) return;
@@ -1195,7 +1216,7 @@ export function App() {
     if (doc && !animation) editWeight(() => changePathConstraint(doc, name, patch));
   };
   const removePath = (name: string) => {
-    if (doc && !animation) editWeight(() => removePathConstraint(doc, name));
+    if (doc) commitDoc(removePathConstraint(doc, name));
   };
   const keyPath = (name: string, channel: PathKeyChannel, values: Raw) => {
     if (!doc || !animation) return;
@@ -1445,7 +1466,7 @@ export function App() {
   onKeyRef.current = (e: KeyboardEvent) => {
     if (openingRef.current) return;
     if (e.target instanceof Element && e.target.closest('.mix-preview-window, .ghosting-window')) return;
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(e.shiftKey); return; }
     if (meshTrace && e.key === 'Escape') { e.preventDefault(); setMeshTrace(null); return; }
     if (isTextEntry(e.target as HTMLInputElement | null)) return;
     if (e.key === 'F2' && doc && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1531,6 +1552,7 @@ export function App() {
         <IconButton icon="newFile" label="New" onClick={() => newProject('blank')} />
         <IconButton icon="open" label="Open…" onClick={() => void chooseAndOpen()} />
         <IconButton icon="save" label="Save" onClick={() => void save()} disabled={!doc} />
+        <IconButton icon="saveAs" label="Save As…" title="Save As… (Ctrl/⌘+Shift+S)" onClick={() => void save(true)} disabled={!doc} />
         <details className="toolbar-dropdown"><summary className="icon-btn" title="Export"><UiIcon name="export" /><span className="sr-only">Export</span></summary><div className="dropdown-menu">
           <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); openExport('json'); }} disabled={!doc}>Spine JSON + atlas + images…</button>
           {(['png', 'gif', 'mp4', 'mov'] as const).map(format => <button key={format} disabled={!doc?.animations.length}

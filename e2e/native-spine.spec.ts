@@ -1,3 +1,4 @@
+import { importNativeSpine38Project } from '../src/main/spine-native-38';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -201,4 +202,45 @@ test('installed Spine imports both skeletons from a native multi-skeleton projec
     await expect(page.locator('.list li').getByText('alpha-move', { exact: true })).toHaveCount(1);
     expect(readFileSync(source).equals(before)).toBe(true);
   } finally { await app.close(); }
+});
+
+test('Save As .spine, edit, Ctrl+S to the same file, then save a .bonework copy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bonework-save-as-'));
+  const initial = writeHeroFixture(dir);
+  const native = join(dir, 'Edited.spine').replaceAll('\\', '/');
+  const copy = join(dir, 'Copy.bonework').replaceAll('\\', '/');
+  const { app, page } = await launchApp([initial]);
+  let original: Buffer;
+  try {
+    await expect(page).toHaveTitle('hero — Bonework');
+    await app.evaluate(({ ipcMain }, paths) => {
+      ipcMain.removeHandler('dialog:save');
+      ipcMain.handle('dialog:save', () => paths.shift() ?? null);
+    }, [native, copy]);
+    await page.getByRole('button', { name: 'Save As…', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.__boneworkDebug.state().path)).toBe(native);
+    original = readFileSync(native);
+    await page.getByRole('button', { name: '+ Event', exact: true }).click();
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => readFileSync(native).equals(original)).toBe(false);
+    expect(readFileSync(native + '.bak').equals(original)).toBe(true);
+    expect(existsSync(copy)).toBe(false);
+    const saved = await importNativeSpine38Project(native);
+    expect(JSON.parse(saved.skeletons[0].json).events).toHaveProperty('event');
+    await page.keyboard.press('Control+Shift+s');
+    await expect.poll(() => page.evaluate(() => window.__boneworkDebug.state().path)).toBe(copy);
+    expect(JSON.parse(readFileSync(copy, 'utf8')).doc.extras.events).toHaveProperty('event');
+  } finally { await app.close(); }
+  const reopened = await launchApp([native]);
+  try {
+    await expect(reopened.page).toHaveTitle('hero — Bonework');
+    await reopened.page.getByRole('button', { name: 'Events', exact: true }).click();
+    await expect(reopened.page.getByRole('button', { name: 'Edit event event', exact: true })).toBeVisible();
+    await reopened.page.getByRole('button', { name: 'Delete event event', exact: true }).click();
+    await reopened.page.getByRole('dialog', { name: 'Delete event' }).getByRole('button', { name: 'Delete', exact: true }).click();
+    await reopened.page.keyboard.press('Control+s');
+    await expect.poll(async () => JSON.parse((await importNativeSpine38Project(native)).skeletons[0].json).events).toBeUndefined();
+    expect(readFileSync(native + '.bak').equals(original)).toBe(true);
+    expect((await reopened.page.evaluate(() => window.__boneworkDebug.state())).error).toBeNull();
+  } finally { await reopened.app.close(); }
 });

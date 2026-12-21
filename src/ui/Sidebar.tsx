@@ -1,3 +1,4 @@
+import { TreeDeleteButton } from './TreeDeleteButton';
 import { ConstraintManager } from './ConstraintManager';
 import { ArtworkThumbnail } from './ArtworkThumbnail';
 import { SkinLayers, SkinArtwork } from './SkinLayers';
@@ -66,7 +67,7 @@ interface Props {
   onSelectSkin(id: Id): void;
   onRenameSkin(name: string): void;
   onDuplicateSkin(name: string, copyKeys: boolean): void;
-  onDeleteSkin(): void;
+  onDeleteSkin(id?: Id): void;
   selectedBoneId: Id | null;
   onSelectBone(id: Id): void;
   onReparentBone(id: Id, parentId: Id): void;
@@ -163,7 +164,7 @@ interface Props {
   onRenameSlot(name: string): void;
   onRenameSlotById(slotId: Id, name: string): void;
   onDuplicateSlot(): void;
-  onDeleteSlot(): void;
+  onDeleteSlot(id?: Id): void;
   onRenameAttachment(key: string, name: string): void;
   onRenameAttachmentById(slotId: Id, key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
@@ -370,8 +371,8 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
     const key = idx !== undefined ? (slotStates ? slotStates[idx]?.attachmentKey : doc.slots[idx]?.attachmentName) : null;
     return `${slotId}=${key ?? ''}`;
   }).join('|') : '';
-  const drawOrderHandlersRef = useRef({ onSelectSlot, onMoveSlotOrder });
-  drawOrderHandlersRef.current = { onSelectSlot, onMoveSlotOrder };
+  const drawOrderHandlersRef = useRef({ onSelectSlot, onMoveSlotOrder, onDeleteSlot });
+  drawOrderHandlersRef.current = { onSelectSlot, onMoveSlotOrder, onDeleteSlot };
   const drawOrderRowsEl = useMemo(() => {
     if (!expanded.slots) return null;
     return drawOrder.map((slotId, index) => {
@@ -389,6 +390,7 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
           onClick={() => drawOrderHandlersRef.current.onMoveSlotOrder(slotId, -1)}>↓</button>
         <button aria-label={`Move ${slot.name} toward front`} disabled={index === drawOrder.length - 1}
           onClick={() => drawOrderHandlersRef.current.onMoveSlotOrder(slotId, 1)}>↑</button>
+        <TreeDeleteButton kind="slot" name={slot.name} onDelete={() => drawOrderHandlersRef.current.onDeleteSlot(slotId)} />
       </div>;
     });
   }, [expanded.slots, drawOrderSignature, doc.slots, slotIndexById, skinEntryMap, selectedSlotId, images]);
@@ -588,7 +590,7 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         <ProjectFolder label="Skins" icon="skin" topic="skins" count={doc.skins.length} active={section === 'skins'} expanded={expanded.skins}
           onSelect={() => chooseSection('skins')} onToggle={() => setExpanded(value => ({ ...value, skins: !value.skins }))}
           actions={<IconButton icon="plus" label="New skin" onClick={() => { chooseSection('skins'); onCreateSkin(); }} />}>
-          <SkinLayers doc={doc} skin={skin} images={images} pinnedIds={pinnedSkinIds} onChangePins={onChangeSkinPins}
+          <SkinLayers doc={doc} skin={skin} images={images} pinnedIds={pinnedSkinIds} onChangePins={onChangeSkinPins} onDelete={onDeleteSkin}
             onSelect={id => { chooseSection('skins'); onSelectSkin(id); }} />
         </ProjectFolder>
         <ProjectFolder label="Constraints" icon="constraint" topic="constraints" count={constraints.length} active={section === 'constraints'} expanded={expanded.constraints}
@@ -596,14 +598,18 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
           <div className="constraint-create"><select aria-label="New constraint type" value={newKind} onChange={event => setNewKind(event.target.value as ConstraintKind)}>
             <option value="ik">IK</option><option value="transform">Transform</option><option value="path">Path</option>
           </select><button aria-label="New constraint" onClick={() => { chooseSection('constraints'); setCreating(newKind); setConstraint(null); }}>New</button></div>
-          <ConstraintManager doc={doc} setup={!animation} onMove={onMoveConstraint} selected={creating ? null : constraint}
+          <ConstraintManager doc={doc} setup={!animation} onMove={onMoveConstraint}
+            onDelete={(kind, name) => ({ ik: onRemoveIk, transform: onRemoveTransform, path: onRemovePath })[kind](name)} selected={creating ? null : constraint}
             onSelect={(kind, name) => { chooseSection('constraints'); setConstraint({ kind, name }); setCreating(null); }} />
         </ProjectFolder>
         <ProjectFolder label="Events" icon="event" topic="events" count={events.length} active={section === 'events'} expanded={expanded.events}
           onSelect={() => chooseSection('events')} onToggle={() => setExpanded(value => ({ ...value, events: !value.events }))}
           actions={<IconButton icon="plus" label="+ Event" title="New event" onClick={() => { chooseSection('events'); pendingEvent.current = new Set(events.map(item => item.name)); onAddEvent(); }} />}>
-          {events.map(item => <button key={item.name} className="project-node" aria-label={`Edit event ${item.name}`} aria-pressed={eventName === item.name}
-            onClick={() => { chooseSection('events'); setEventName(item.name); }}><UiIcon name="key" /><span>{item.name}</span></button>)}
+          {events.map(item => <div key={item.name} className="event-tree-row">
+            <button className="project-node" aria-label={`Edit event ${item.name}`} aria-pressed={eventName === item.name}
+            onClick={() => { chooseSection('events'); setEventName(item.name); }}><UiIcon name="key" /><span>{item.name}</span></button>
+            <TreeDeleteButton kind="event" name={item.name} onDelete={() => onRemoveEvent(item.name)} />
+          </div>)}
           {!events.length && <p className="panel-help">New event → chọn frame → Key event.</p>}
         </ProjectFolder>
       </div>

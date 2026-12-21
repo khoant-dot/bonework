@@ -10,6 +10,7 @@ import { registerFsHandlers } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAppUrl } from './navigation';
 import { importSpineProject } from './spine-import';
+import { saveNativeSpine38Project } from './spine-save';
 import { importNativeSpine38Project, UnsupportedNativeSpineError } from './spine-native-38';
 import { MediaExportJobs } from './media-export';
 import type { MediaFormat } from '../shared/api';
@@ -98,7 +99,16 @@ async function importNativeSpine(projectPath: string) {
 }
 
 async function chooseSavePath(defaultPath?: string): Promise<string | null> {
-  const options = { defaultPath, filters: [{ name: 'Bonework project', extensions: ['bonework'] }] };
+  const filters = [{ name: 'Bonework project', extensions: ['bonework'] }, { name: 'Spine 3.8 project', extensions: ['spine'] }];
+  if (defaultPath?.toLowerCase().endsWith('.spine')) filters.reverse();
+  // The macOS save panel has no file-type drop-down.
+  if (process.platform === 'darwin') {
+    const choice = await dialog.showMessageBox({ message: 'Save project as', buttons: [...filters.map(f => f.name), 'Cancel'], cancelId: 2 });
+    if (choice.response === 2) return null;
+    filters.splice(0, filters.length, filters[choice.response]);
+    defaultPath = defaultPath?.replace(/\.(bonework|spine)$/i, '.' + filters[0].extensions[0]);
+  }
+  const options = { defaultPath, filters };
   const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
   return result.canceled || !result.filePath ? null : toPosix(result.filePath);
 }
@@ -189,6 +199,10 @@ void app.whenReady().then(() => {
     if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked Spine import from an untrusted page.');
     if (typeof projectPath !== 'string' || !/\.spine$/i.test(projectPath)) throw new Error('Choose a .spine project.');
     return importNativeSpine(resolve(projectPath));
+  });
+  ipcMain.handle(CHANNELS.saveSpineProject, (event, payload) => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked save from an untrusted page.');
+    return saveNativeSpine38Project(payload);
   });
   ipcMain.handle(CHANNELS.saveDialog, (event, defaultPath?: string) => {
     if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked save dialog from an untrusted page.');

@@ -17,6 +17,7 @@ export interface LoadedDocument {
   images: Map<string, RgbaImage>;
   warnings: string[];
   project?: ProjectFile;
+  native?: { skeletonName: string; revision: string };
 }
 
 /** The CLI has resolved skeleton.images against the original project, never the temporary export folder. */

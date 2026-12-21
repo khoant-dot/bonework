@@ -9,11 +9,11 @@
  * Projects saved by newer major versions (4.x) or containing unrecognized Kryo class IDs throw
  * `UnsupportedNativeSpineError` so the caller can fall back to the installed Spine CLI.
  */
+import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { encodeDrawOrder } from '../io/spine-json/draw-order';
-import { roundNum } from '../io/numbers';
+import { shortestFloat32 } from '../io/numbers';
 import type { ImportedSpineProject, ImportedSpineSkeleton } from '../shared/api';
 
 export class UnsupportedNativeSpineError extends Error {
@@ -39,7 +39,6 @@ interface RawBone {
   shearY: number;
   color: ColorRef | null;
   transformMode: EnumRef | null;
-  skinRequired: boolean;
 }
 
 interface RawSlot {
@@ -88,6 +87,8 @@ interface RawAttachment {
   slot: RawSlot;
   placeholder?: RawAttachment | null;
   skin?: RawSkin | null;
+  /** False when Export is switched off for it in Spine. */
+  exported?: boolean;
   color?: ColorRef | null;
   // Region / Point fields
   x?: number;
@@ -121,6 +122,8 @@ interface RawSkin {
   attachments: RawAttachment[] | null;
   bones: RawBone[] | null;
   constraints: RawConstraint[] | null;
+  /** False when Export is switched off for it in Spine. */
+  exported?: boolean;
 }
 
 interface RawIkConstraint {
@@ -134,7 +137,7 @@ interface RawIkConstraint {
   compress: boolean;
   stretch: boolean;
   uniform: boolean;
-  skinRequired: boolean;
+  skins?: RawSkin[];
 }
 
 interface RawTransformConstraint {
@@ -154,7 +157,7 @@ interface RawTransformConstraint {
   offsetShearY: number;
   relative: boolean;
   local: boolean;
-  skinRequired: boolean;
+  skins?: RawSkin[];
 }
 
 interface RawPathConstraint {
@@ -170,7 +173,7 @@ interface RawPathConstraint {
   rotateMode: EnumRef | null;
   spacingMode: EnumRef | null;
   positionMode: EnumRef | null;
-  skinRequired: boolean;
+  skins?: RawSkin[];
 }
 
 type RawConstraint = RawIkConstraint | RawTransformConstraint | RawPathConstraint;
@@ -235,10 +238,30 @@ interface RawTimelineGroup {
   timelines: RawChannelTimeline[];
 }
 
+/** One entry of a draw order key: the slot moves by this many places, as in Spine's JSON. */
+interface RawDrawOrderOffset {
+  __class: 'DrawOrderOffset';
+  slot: RawSlot;
+  offset: number;
+}
+
 interface RawAnimation {
   __class: 'Animation';
   name: string;
   groups: RawTimelineGroup[];
+  /** False when Export is switched off for it in Spine. */
+  exported?: boolean;
+}
+
+/** Per kind and name of a constraint: the full names of the skins it is bound to. */
+export type Spine38ConstraintSkins = Record<'ik' | 'transform' | 'path', Record<string, string[]>>;
+
+/** What has Export switched off in Spine: Spine leaves it out of the JSON, binary and atlas it exports. */
+export interface Spine38NotExported {
+  /** `skin` is the full name of the skin, null for an attachment that is in no skin. */
+  attachments: { skin: string | null; slot: string; key: string }[];
+  skins: string[];
+  animations: string[];
 }
 
 interface RawSkeleton {
@@ -250,6 +273,7 @@ interface RawSkeleton {
   slots: RawSlot[];
   defaultAttachments: RawAttachment[];
   skins: RawSkin[];
+  selectedSkin?: RawSkin | null;
   events: RawEvent[];
   animations: RawAnimation[];
   ik: RawIkConstraint[];
@@ -258,6 +282,9 @@ interface RawSkeleton {
   constraints: RawConstraint[];
   bounds: { x: number; y: number; w: number; h: number } | null;
 }
+
+/** Spine 3.8 stores the values of a deform key in blocks of this many floats. */
+export const DEFORM_BLOCK = 128;
 
 class KryoInput {
   pos = 0;
@@ -407,7 +434,8 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
   }
 
   const inp = new KryoInput(raw);
-  inp.rawString();
+  // The first byte marks the layout of the project: 0x11 for one saved by Spine 3.8.75, 0x10 by 3.8.55.
+  const layout = (inp.rawString() ?? '').charCodeAt(0);
   inp.rawString();
   const version = (inp.rawString() ?? '').trim();
   if (!/^3\.8(\.|$)/.test(version)) {
@@ -415,7 +443,8 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
       `Native .spine reader currently supports Spine 3.8 projects (file version is '${version || 'unknown'}').`,
     );
   }
-  inp.bool();
+  // Layout 0x11 has one more flag here; the rest of a project is laid out the same in both.
+  if (!(layout < 0x11)) inp.bool();
 
   const BONE_TAGS: Record<number, (o: RawBone) => void> = {};
   const SLOT_TAGS: Record<number, (o: RawSlot) => void> = {};
@@ -442,7 +471,7 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
 
   const initBone = (b: RawBone): RawBone => {
     b.length = 0; b.x = 0; b.y = 0; b.rotation = 0;
-    b.scaleX = 1; b.scaleY = 1; b.shearX = 0; b.shearY = 0; b.skinRequired = false;
+    b.scaleX = 1; b.scaleY = 1; b.shearX = 0; b.shearY = 0;
     return inp.readTagged(b, 'Bone', BONE_TAGS);
   };
 
@@ -542,7 +571,7 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
       case 0x38:
         return inp.readRefObject<RawIkConstraint>(o => {
           o.mix = 1; o.softness = 0; o.bendPositive = true;
-          o.compress = false; o.stretch = false; o.uniform = false; o.skinRequired = false;
+          o.compress = false; o.stretch = false; o.uniform = false;
           return inp.readTagged(o, 'IkConstraint', IK_TAGS);
         });
       case 0x41:
@@ -550,27 +579,33 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
           o.rotateMix = 1; o.translateMix = 1; o.scaleMix = 1; o.shearMix = 1;
           o.offsetRotation = 0; o.offsetX = 0; o.offsetY = 0;
           o.offsetScaleX = 0; o.offsetScaleY = 0; o.offsetShearY = 0;
-          o.relative = false; o.local = false; o.skinRequired = false;
+          o.relative = false; o.local = false;
           return inp.readTagged(o, 'TransformConstraint', TRANSFORM_TAGS);
         });
       case 0x48:
         return inp.readRefObject<RawPathConstraint>(o => {
           o.position = 0; o.spacing = 0; o.rotateMix = 1; o.translateMix = 1;
-          o.offsetRotation = 0; o.skinRequired = false;
+          o.offsetRotation = 0;
           return inp.readTagged(o, 'PathConstraint', PATH_CONSTRAINT_TAGS);
         });
       case 0x6b:
         return inp.readRefObject<DeformRef>(o => {
           o.__class = 'DeformVertices';
+          // The values come in blocks of 128. Each block starts with the count of its non-zero values,
+          // and a block without any is left out. Blocks after the last one written are all zero.
           o.total = inp.varInt(true);
-          if (inp.bool()) {
-            const pairs = inp.varInt(true);
-            const arr = new Float32Array(pairs * 2);
-            for (let i = 0; i < pairs * 2; i++) arr[i] = inp.f32();
-            o.values = arr;
-          } else {
-            o.values = new Float32Array(0);
+          const blocks = inp.varInt(true);
+          if (o.total > inp.buf.length / 4 || blocks > Math.ceil(o.total / DEFORM_BLOCK)) {
+            throw new UnsupportedNativeSpineError('Invalid deform array length.');
           }
+          const arr = new Float32Array(o.total);
+          for (let block = 0; block < blocks; block++) {
+            if (inp.u8() === 0) continue;
+            const start = block * DEFORM_BLOCK;
+            const end = Math.min(o.total, start + DEFORM_BLOCK);
+            for (let i = start; i < end; i++) arr[i] = inp.f32();
+          }
+          o.values = arr;
         });
       case 0x12:
         return inp.readRefObject<RawAnimation>(o => inp.readTagged(o, 'Animation', ANIMATION_TAGS));
@@ -580,6 +615,11 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
         return inp.readRefObject<RawChannelTimeline>(o => inp.readTagged(o, 'ChannelTimeline', CHANNEL_TL_TAGS));
       case 0x52:
         return inp.readRefObject<RawKeyframe>(o => inp.readTagged(o, 'Keyframe', KEYFRAME_TAGS));
+      case 0x27:
+        return inp.readRefObject<RawDrawOrderOffset>(o => inp.readTagged(o, 'DrawOrderOffset', {
+          0x00: x => { x.slot = inp.readRefObject<RawSlot>(initSlot)!; },
+          0x01: x => { x.offset = inp.varInt(false); },
+        }));
       case 0x50:
         return inp.readRefObject<Record<string, unknown>>(o => inp.readTagged(o as never, 'FolderState' as never, {
           0x00: () => { inp.bool(); },
@@ -627,7 +667,8 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x1e: () => { readClassAndObject(); },
     0x1f: () => { readClassAndObject(); },
     0x20: () => { readClassAndObject(); },
-    0x21: () => { inp.bool(); },
+    // The skin selected in Spine's Skins view: a reference, so it takes two bytes in a larger project.
+    0x21: (o: RawSkeleton) => { o.selectedSkin = inp.readRefObject<RawSkin>(sk => inp.readTagged(sk, 'Skin', SKIN_TAGS)); },
     0x22: (o: RawSkeleton) => { o.audioPath = inp.readStringRef(); },
     0x23: () => { inp.bool(); },
     0x24: () => { readClassAndObject(); },
@@ -654,13 +695,14 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x0d: (o: RawBone) => { o.scaleX = inp.f32(); },
     0x0e: (o: RawBone) => { o.scaleY = inp.f32(); },
     0x11: (o: RawBone) => { o.color = readClassAndObject() as ColorRef | null; },
-    0x17: () => { inp.f32(); },
+    // Each shear axis is a pair: the setup value, then the pose the editor was showing when it saved.
+    0x17: (o: RawBone) => { o.shearX = inp.f32(); },
     0x18: () => { inp.f32(); },
-    0x19: (o: RawBone) => { o.shearX = inp.f32(); },
-    0x1a: (o: RawBone) => { o.shearY = inp.f32(); },
+    0x19: (o: RawBone) => { o.shearY = inp.f32(); },
+    0x1a: () => { inp.f32(); },
     0x1b: (o: RawBone) => { o.transformMode = inp.readEnumRef('TransformMode'); },
     0x1c: () => { inp.readStringRef(); },
-    0x1d: (o: RawBone) => { o.skinRequired = inp.bool(); },
+    0x1d: () => { inp.bool(); },
     0x1e: () => { inp.bool(); },
     0x1f: () => { readClassAndObject(); },
     0x7e: () => { inp.bool(); },
@@ -687,7 +729,7 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x01: o => { o.name = inp.readStringRef() ?? 'attachment'; },
     0x02: o => { o.path = inp.readStringRef(); },
     0x04: o => { o.placeholder = inp.readRefObject<RawAttachment>(p => inp.readTagged(p, 'SkinPlaceholder', PLACEHOLDER_TAGS)); },
-    0x05: () => { inp.bool(); },
+    0x05: o => { o.exported = inp.bool(); },
     0x20: o => { o.skin = inp.readRefObject<RawSkin>(sk => inp.readTagged(sk, 'Skin', SKIN_TAGS)); },
     0x21: () => { inp.bool(); },
     0x23: () => { readClassAndObject(); },
@@ -762,7 +804,7 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x01: (o: RawSkin) => { o.name = inp.readStringRef() ?? 'skin'; },
     0x02: (o: RawSkin) => { o.attachments = readClassAndObject() as RawAttachment[] | null; },
     0x03: () => { inp.bool(); },
-    0x04: () => { inp.bool(); },
+    0x04: (o: RawSkin) => { o.exported = inp.bool(); },
     0x05: (o: RawSkin) => { o.folder = readClassAndObject() as FolderRef | null; },
     0x06: (o: RawSkin) => { o.bones = readClassAndObject() as RawBone[] | null; },
     0x07: (o: RawSkin) => { o.constraints = readClassAndObject() as RawConstraint[] | null; },
@@ -797,18 +839,19 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x01: (o: RawIkConstraint) => { o.name = inp.readStringRef() ?? 'ik'; },
     0x02: (o: RawIkConstraint) => { o.bones = (readClassAndObject() as RawBone[]) ?? []; },
     0x03: (o: RawIkConstraint) => { o.target = inp.readRefObject<RawBone>(initBone)!; },
+    // Each setting that can be keyed is a pair: the setup value, and the pose the editor was showing when it saved.
     0x04: (o: RawIkConstraint) => { o.bendPositive = inp.varInt(false) >= 0; },
     0x05: (o: RawIkConstraint) => { o.mix = inp.f32(); },
-    0x06: (o: RawIkConstraint) => { o.softness = inp.f32(); },
-    0x08: () => { inp.bool(); },
-    0x09: () => { inp.bool(); },
-    0x0a: (o: RawIkConstraint) => { o.compress = inp.bool(); },
-    0x0b: (o: RawIkConstraint) => { o.stretch = inp.bool(); },
-    0x0c: (o: RawIkConstraint) => { o.uniform = inp.bool(); },
-    0x0d: (o: RawIkConstraint) => { o.skinRequired = inp.bool(); },
-    0x0e: () => { inp.f32(); },
+    0x06: () => { inp.f32(); },
+    0x08: () => { inp.varInt(false); },
+    0x09: (o: RawIkConstraint) => { o.stretch = inp.bool(); },
+    0x0a: () => { inp.bool(); },
+    0x0b: (o: RawIkConstraint) => { o.compress = inp.bool(); },
+    0x0c: () => { inp.bool(); },
+    0x0d: (o: RawIkConstraint) => { o.uniform = inp.bool(); },
+    0x0e: (o: RawIkConstraint) => { o.softness = inp.f32(); },
     0x0f: () => { inp.f32(); },
-    0x16: () => { readClassAndObject(); },
+    0x16: (o: RawConstraint) => { o.skins = (readClassAndObject() as RawSkin[] | null) ?? []; },
   });
 
   Object.assign(TRANSFORM_TAGS, {
@@ -826,14 +869,14 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x0c: (o: RawTransformConstraint) => { o.shearMix = inp.f32(); },
     0x0d: () => { inp.f32(); },
     0x0e: (o: RawTransformConstraint) => { o.offsetRotation = inp.f32(); },
-    0x0f: (o: RawTransformConstraint) => { o.skinRequired = inp.bool(); },
+    0x0f: () => { inp.bool(); },
     0x10: (o: RawTransformConstraint) => { o.offsetScaleX = inp.f32(); },
     0x11: (o: RawTransformConstraint) => { o.offsetScaleY = inp.f32(); },
     0x12: (o: RawTransformConstraint) => { o.offsetShearY = inp.f32(); },
     0x13: (o: RawTransformConstraint) => { o.bones = (readClassAndObject() as RawBone[]) ?? []; },
     0x14: (o: RawTransformConstraint) => { o.local = inp.bool(); },
     0x15: (o: RawTransformConstraint) => { o.relative = inp.bool(); },
-    0x16: () => { readClassAndObject(); },
+    0x16: (o: RawConstraint) => { o.skins = (readClassAndObject() as RawSkin[] | null) ?? []; },
   });
 
   Object.assign(PATH_CONSTRAINT_TAGS, {
@@ -851,11 +894,11 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x0b: () => { inp.bool(); },
     0x0c: (o: RawPathConstraint) => { o.spacing = inp.f32(); },
     0x0d: () => { inp.f32(); },
-    0x0e: (o: RawPathConstraint) => { o.rotateMode = inp.readEnumRef('RotateMode'); },
-    0x0f: (o: RawPathConstraint) => { o.spacingMode = inp.readEnumRef('SpacingMode'); },
+    0x0e: (o: RawPathConstraint) => { o.spacingMode = inp.readEnumRef('SpacingMode'); },
+    0x0f: (o: RawPathConstraint) => { o.rotateMode = inp.readEnumRef('RotateMode'); },
     0x10: (o: RawPathConstraint) => { o.positionMode = inp.readEnumRef('PositionMode'); },
-    0x11: (o: RawPathConstraint) => { o.skinRequired = inp.bool(); },
-    0x16: () => { readClassAndObject(); },
+    0x11: () => { inp.bool(); },
+    0x16: (o: RawConstraint) => { o.skins = (readClassAndObject() as RawSkin[] | null) ?? []; },
   });
 
   Object.assign(EVENT_TAGS, {
@@ -885,7 +928,7 @@ export function parseSpine38Buffer(compressed: Buffer): { version: string; fps: 
     0x01: (o: RawAnimation) => { o.name = inp.readStringRef() ?? 'animation'; },
     0x02: (o: RawAnimation) => { o.groups = (readClassAndObject() as RawTimelineGroup[]) ?? []; },
     0x03: () => { inp.bool(); },
-    0x05: () => { inp.bool(); },
+    0x05: (o: RawAnimation) => { o.exported = inp.bool(); },
     0x06: () => { inp.bool(); },
     0x07: () => { readClassAndObject(); },
   });
@@ -964,7 +1007,36 @@ const POSITION_MODES: Record<number, string> = { 1: 'fixed', 2: 'percent' };
 const SPACING_MODES: Record<number, string> = { 1: 'length', 2: 'fixed', 3: 'percent' };
 const ROTATE_MODES: Record<number, string> = { 1: 'tangent', 2: 'chain', 3: 'chainScale' };
 
-function skinFullName(skin: RawSkin): string {
+/**
+ * The attachments, skins and animations of a skeleton that Spine does not export. The JSON of
+ * skeletonToSpine38Json lists them all the same, so that they can be edited and are still there after a save.
+ */
+export function spine38NotExported(sk: RawSkeleton): Spine38NotExported {
+  const keyOf = (att: RawAttachment): string => att.placeholder ? att.placeholder.name : att.name;
+  const hidden = (att: RawAttachment): boolean => att.exported === false && Boolean(att.slot) && att.__class !== 'SkinPlaceholder';
+  return {
+    attachments: [
+      ...sk.defaultAttachments.filter(att => !att.skin && hidden(att)).map(att => ({ skin: null, slot: att.slot.name, key: keyOf(att) })),
+      ...sk.skins.flatMap(skin => (skin.attachments ?? []).filter(hidden)
+        .map(att => ({ skin: skinFullName(skin), slot: att.slot.name, key: keyOf(att) }))),
+    ],
+    skins: sk.skins.filter(skin => skin.exported === false).map(skinFullName),
+    animations: sk.animations.filter(animation => animation.exported === false).map(animation => animation.name),
+  };
+}
+
+/**
+ * The skins each skin constraint of a skeleton is bound to. Spine exports a constraint as a skin constraint when
+ * it is bound to a skin, also when that skin does not list it, which is how Spine's project import leaves it.
+ */
+export function spine38ConstraintSkins(sk: RawSkeleton): Spine38ConstraintSkins {
+  const bound = (constraints: readonly RawConstraint[]): Record<string, string[]> => Object.fromEntries(
+    constraints.filter(c => c.skins?.length).map(c => [c.name, c.skins!.map(skinFullName)]));
+  return { ik: bound(sk.ik), transform: bound(sk.transform), path: bound(sk.path) };
+}
+
+/** The name of a skin as Spine's JSON gives it: its folders, then its own name. */
+export function skinFullName(skin: RawSkin): string {
   const parts = [skin.name];
   let folder = skin.folder;
   while (folder) {
@@ -979,10 +1051,10 @@ function applyCurve(out: Record<string, unknown>, key: RawKeyframe): void {
   if (ord === 3) {
     out.curve = 'stepped';
   } else if (ord === 2) {
-    out.curve = roundNum(key.cx1 ?? 0);
-    if (roundNum(key.cy1 ?? 0) !== 0) out.c2 = roundNum(key.cy1 ?? 0);
-    if (roundNum(key.cx2 ?? 1) !== 1) out.c3 = roundNum(key.cx2 ?? 1);
-    if (roundNum(key.cy2 ?? 1) !== 1) out.c4 = roundNum(key.cy2 ?? 1);
+    out.curve = shortestFloat32(key.cx1 ?? 0);
+    if (shortestFloat32(key.cy1 ?? 0) !== 0) out.c2 = shortestFloat32(key.cy1 ?? 0);
+    if (shortestFloat32(key.cx2 ?? 1) !== 1) out.c3 = shortestFloat32(key.cx2 ?? 1);
+    if (shortestFloat32(key.cy2 ?? 1) !== 1) out.c4 = shortestFloat32(key.cy2 ?? 1);
   }
 }
 
@@ -1001,33 +1073,50 @@ function unpackLibgdxRgbHex(bits: number): string {
   return [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
+// These coordinates and offsets go back into native Float32 arrays. Rounding
+// intermediate values can change the mesh or a deform key on each save.
 function serializeVertexList(
   att: RawAttachment,
   vertexCount: number,
   boneIndex: ReadonlyMap<RawBone, number>,
 ): number[] {
-  const isWeighted = att.weighted !== false && Boolean(att.weights && att.weights.bones.length > 0 && att.weights.vertices.length === vertexCount);
-  if (isWeighted && att.weights) {
+  const weights = att.weights && att.weights.bones.length > 0 && att.weights.vertices.length === vertexCount ? att.weights : null;
+  if (weights && att.weighted !== false) {
     const vertices: number[] = [];
     for (let v = 0; v < vertexCount; v++) {
-      const vw = att.weights.vertices[v];
+      const vw = weights.vertices[v];
       const entries: [number, number, number, number][] = [];
-      for (let k = 0; k < att.weights.bones.length; k++) {
+      for (let k = 0; k < weights.bones.length; k++) {
+        // Spine exports every bone with a weight other than zero, also a negative or tiny one.
         const w = vw.weights[k] ?? 0;
-        if (w <= 1e-7) continue;
-        const bIdx = boneIndex.get(att.weights.bones[k]) ?? 0;
-        entries.push([bIdx, roundNum(vw.coords[k * 2] ?? 0), roundNum(vw.coords[k * 2 + 1] ?? 0), roundNum(w)]);
+        if (w === 0) continue;
+        const bIdx = boneIndex.get(weights.bones[k]) ?? 0;
+        entries.push([bIdx, vw.coords[k * 2] ?? 0, vw.coords[k * 2 + 1] ?? 0, w]);
       }
       if (entries.length === 0) {
-        const bIdx = boneIndex.get(att.weights.bones[0]) ?? 0;
-        entries.push([bIdx, roundNum(vw.coords[0] ?? 0), roundNum(vw.coords[1] ?? 0), 1]);
+        const bIdx = boneIndex.get(weights.bones[0]) ?? 0;
+        entries.push([bIdx, vw.coords[0] ?? 0, vw.coords[1] ?? 0, 1]);
       }
       vertices.push(entries.length);
       for (const e of entries) vertices.push(e[0], e[1], e[2], e[3]);
     }
     return vertices;
   }
-  return Array.from(att.vertices ?? [], v => roundNum(v));
+  // Spine keeps the setup positions of an unweighted attachment in its one-bone weights and exports
+  // those. The plain vertex array is not updated when vertices are moved afterwards.
+  if (weights && weights.bones.length === 1) return weights.vertices.flatMap(vw => [vw.coords[0] ?? 0, vw.coords[1] ?? 0]);
+  return Array.from(att.vertices ?? []);
+}
+
+/**
+ * `name` when the attachment is not named like its key in the skin, `path` when it shows another image than its
+ * name says. Spine exports the two apart; an attachment of a named skin has a key that is not its name.
+ */
+function attachmentNames(att: RawAttachment, keyName: string): { name?: string; path?: string } {
+  const names: { name?: string; path?: string } = {};
+  if (att.name && att.name !== keyName) names.name = att.name;
+  if (att.path && att.path.trim() && att.path !== att.name) names.path = att.path;
+  return names;
 }
 
 function serializeAttachment(
@@ -1037,14 +1126,12 @@ function serializeAttachment(
   skinByRef: ReadonlyMap<RawSkin, string>,
 ): Record<string, unknown> | null {
   if (att.__class === 'RegionAttachment') {
-    const out: Record<string, unknown> = {};
-    const path = att.path && att.path.trim() ? att.path : att.name;
-    if (path && path !== keyName) out.name = path;
-    if (att.x) out.x = roundNum(att.x);
-    if (att.y) out.y = roundNum(att.y);
-    if (att.scaleX !== undefined && roundNum(att.scaleX) !== 1) out.scaleX = roundNum(att.scaleX);
-    if (att.scaleY !== undefined && roundNum(att.scaleY) !== 1) out.scaleY = roundNum(att.scaleY);
-    if (att.rotation) out.rotation = roundNum(att.rotation);
+    const out: Record<string, unknown> = { ...attachmentNames(att, keyName) };
+    if (att.x) out.x = shortestFloat32(att.x);
+    if (att.y) out.y = shortestFloat32(att.y);
+    if (att.scaleX !== undefined && shortestFloat32(att.scaleX) !== 1) out.scaleX = shortestFloat32(att.scaleX);
+    if (att.scaleY !== undefined && shortestFloat32(att.scaleY) !== 1) out.scaleY = shortestFloat32(att.scaleY);
+    if (att.rotation) out.rotation = shortestFloat32(att.rotation);
     out.width = Math.max(1, Math.round(att.width ?? 32));
     out.height = Math.max(1, Math.round(att.height ?? 32));
     if (att.color && att.color.hex !== 'ffffffff') out.color = att.color.hex;
@@ -1052,10 +1139,10 @@ function serializeAttachment(
   }
 
   if (att.__class === 'PointAttachment') {
-    const out: Record<string, unknown> = { type: 'point' };
-    if (att.x) out.x = roundNum(att.x);
-    if (att.y) out.y = roundNum(att.y);
-    if (att.rotation) out.rotation = roundNum(att.rotation);
+    const out: Record<string, unknown> = { ...attachmentNames(att, keyName), type: 'point' };
+    if (att.x) out.x = shortestFloat32(att.x);
+    if (att.y) out.y = shortestFloat32(att.y);
+    if (att.rotation) out.rotation = shortestFloat32(att.rotation);
     if (att.color && att.color.hex !== 'f1f100ff' && att.color.hex !== 'ffffffff') out.color = att.color.hex;
     return out;
   }
@@ -1064,29 +1151,27 @@ function serializeAttachment(
     const vertexCount = att.vertices ? Math.floor(att.vertices.length / 2) : (att.weights?.vertices.length ?? 0);
     const vertices = serializeVertexList(att, vertexCount, boneIndex);
     if (att.__class === 'BoundingBoxAttachment') {
-      const out: Record<string, unknown> = { type: 'boundingbox', vertexCount, vertices };
+      const out: Record<string, unknown> = { ...attachmentNames(att, keyName), type: 'boundingbox', vertexCount, vertices };
       if (att.color && att.color.hex !== '60ef00ff' && att.color.hex !== 'ffffffff') out.color = att.color.hex;
       return out;
     }
     if (att.__class === 'ClippingAttachment') {
-      const out: Record<string, unknown> = { type: 'clipping', vertexCount, vertices };
+      const out: Record<string, unknown> = { ...attachmentNames(att, keyName), type: 'clipping', vertexCount, vertices };
       if (att.endSlot) out.end = att.endSlot.name;
       if (att.color && att.color.hex !== 'ce3a3aff' && att.color.hex !== 'ffffffff') out.color = att.color.hex;
       return out;
     }
-    const out: Record<string, unknown> = { type: 'path', vertexCount, vertices };
+    const out: Record<string, unknown> = { ...attachmentNames(att, keyName), type: 'path', vertexCount, vertices };
     if (att.closed) out.closed = true;
     if (att.constantSpeed === false) out.constantSpeed = false;
-    if (att.lengths && att.lengths.length > 0) out.lengths = att.lengths.map(v => roundNum(v));
+    if (att.lengths && att.lengths.length > 0) out.lengths = att.lengths.map(v => shortestFloat32(v));
     if (att.color && att.color.hex !== 'ff7f00ff' && att.color.hex !== 'ffffffff') out.color = att.color.hex;
     return out;
   }
 
   if (att.__class === 'MeshAttachment') {
     if (att.parentMesh) {
-      const out: Record<string, unknown> = { type: 'linkedmesh' };
-      const path = att.path && att.path.trim() ? att.path : att.name;
-      if (path && path !== keyName) out.name = path;
+      const out: Record<string, unknown> = { ...attachmentNames(att, keyName), type: 'linkedmesh' };
       const parentKey = att.parentMesh.placeholder ? att.parentMesh.placeholder.name : att.parentMesh.name;
       out.parent = parentKey;
       if (att.parentMesh.skin) {
@@ -1100,21 +1185,20 @@ function serializeAttachment(
       return out;
     }
 
-    const uvs = Array.from(att.uvs ?? [], v => roundNum(v));
+    const uvs = Array.from(att.uvs ?? []);
     const triangles = Array.from(att.triangles ?? [], v => Number(v));
     const vertexCount = uvs.length / 2;
     const vertices = serializeVertexList(att, vertexCount, boneIndex);
     const hull = att.hull && att.hull >= 3 ? att.hull : Math.max(3, vertexCount);
     const out: Record<string, unknown> = {
+      ...attachmentNames(att, keyName),
       type: 'mesh',
       uvs,
       triangles,
       vertices,
       hull,
     };
-    const path = att.path && att.path.trim() ? att.path : att.name;
-    if (path && path !== keyName) out.name = path;
-    if (att.edges && att.edges.length > 0) out.edges = att.edges;
+    if (att.edges && att.edges.length > 0) out.edges = att.edges.map(index => index * 2);
     if (att.color && att.color.hex !== 'ffffffff') out.color = att.color.hex;
     if (att.width) out.width = Math.round(att.width);
     if (att.height) out.height = Math.round(att.height);
@@ -1130,7 +1214,7 @@ function serializeDeformKey(
   fps: number,
 ): Record<string, unknown> {
   const item: Record<string, unknown> = {};
-  const t = roundNum(key.frame / fps);
+  const t = key.frame / fps;
   if (t !== 0) item.time = t;
 
   const deform = key.obj10 as DeformRef | null;
@@ -1146,18 +1230,18 @@ function serializeDeformKey(
         const vw = att.weights.vertices[v];
         let pushed = false;
         for (let b = 0; b < numBones; b++) {
-          if ((vw.weights[b] ?? 0) <= 1e-7) continue;
+          if ((vw.weights[b] ?? 0) === 0) continue;
           const base = (v * numBones + b) * 2;
-          values.push(roundNum(raw[base] ?? 0), roundNum(raw[base + 1] ?? 0));
+          values.push(raw[base] ?? 0, raw[base + 1] ?? 0);
           pushed = true;
         }
         if (!pushed) {
           const base = v * numBones * 2;
-          values.push(roundNum(raw[base] ?? 0), roundNum(raw[base + 1] ?? 0));
+          values.push(raw[base] ?? 0, raw[base + 1] ?? 0);
         }
       }
     } else {
-      values = Array.from(raw, v => roundNum(v));
+      values = Array.from(raw);
     }
 
     let start = 0;
@@ -1174,7 +1258,7 @@ function serializeDeformKey(
   return item;
 }
 
-function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, resolvedImagesDir: string): Record<string, unknown> {
+export function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, resolvedImagesDir: string): Record<string, unknown> {
   const orderedBones: RawBone[] = [];
   const visitedBones = new Set<RawBone>();
   const visitBone = (b: RawBone) => {
@@ -1189,18 +1273,17 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
   const bonesJson = orderedBones.map(b => {
     const out: Record<string, unknown> = { name: b.name };
     if (b.parent) out.parent = b.parent.name;
-    if (b.length) out.length = roundNum(b.length);
-    if (b.x) out.x = roundNum(b.x);
-    if (b.y) out.y = roundNum(b.y);
-    if (b.rotation) out.rotation = roundNum(b.rotation);
-    if (b.scaleX !== undefined && roundNum(b.scaleX) !== 1) out.scaleX = roundNum(b.scaleX);
-    if (b.scaleY !== undefined && roundNum(b.scaleY) !== 1) out.scaleY = roundNum(b.scaleY);
-    if (b.shearX) out.shearX = roundNum(b.shearX);
-    if (b.shearY) out.shearY = roundNum(b.shearY);
+    if (b.length) out.length = shortestFloat32(b.length);
+    if (b.x) out.x = shortestFloat32(b.x);
+    if (b.y) out.y = shortestFloat32(b.y);
+    if (b.rotation) out.rotation = shortestFloat32(b.rotation);
+    if (b.scaleX !== undefined && shortestFloat32(b.scaleX) !== 1) out.scaleX = shortestFloat32(b.scaleX);
+    if (b.scaleY !== undefined && shortestFloat32(b.scaleY) !== 1) out.scaleY = shortestFloat32(b.scaleY);
+    if (b.shearX) out.shearX = shortestFloat32(b.shearX);
+    if (b.shearY) out.shearY = shortestFloat32(b.shearY);
     const tf = TRANSFORM_MODES[b.transformMode?.ordinal ?? 1] ?? 'normal';
     if (tf !== 'normal') out.transform = tf;
-    if (b.skinRequired) out.skin = true;
-    if (b.color && b.color.hex !== '9b9b9bff') out.color = b.color.hex;
+    if (b.color) out.color = b.color.hex;
     return out;
   });
 
@@ -1208,7 +1291,6 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
   for (const att of sk.defaultAttachments) if (att.slot) slotSet.add(att.slot);
   for (const skin of sk.skins) for (const att of skin.attachments ?? []) if (att.slot) slotSet.add(att.slot);
   const orderedSlots = [...slotSet];
-  const slotIndex = new Map<RawSlot, number>(orderedSlots.map((s, i) => [s, i]));
 
   const slotsJson = orderedSlots.map(s => {
     const out: Record<string, unknown> = { name: s.name, bone: s.bone.name };
@@ -1269,13 +1351,13 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
       bones: c.bones.map(b => b.name),
       target: c.target.name,
     };
-    if (c.mix !== undefined && roundNum(c.mix) !== 1) out.mix = roundNum(c.mix);
-    if (c.softness) out.softness = roundNum(c.softness);
+    if (c.mix !== undefined && shortestFloat32(c.mix) !== 1) out.mix = shortestFloat32(c.mix);
+    if (c.softness) out.softness = shortestFloat32(c.softness);
     if (!c.bendPositive) out.bendPositive = false;
     if (c.compress) out.compress = true;
     if (c.stretch) out.stretch = true;
     if (c.uniform) out.uniform = true;
-    if (c.skinRequired) out.skin = true;
+    if (c.skins?.length) out.skin = true;
     return out;
   });
 
@@ -1288,17 +1370,17 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
     };
     if (c.local) out.local = true;
     if (c.relative) out.relative = true;
-    if (c.offsetRotation) out.rotation = roundNum(c.offsetRotation);
-    if (c.offsetX) out.x = roundNum(c.offsetX);
-    if (c.offsetY) out.y = roundNum(c.offsetY);
-    if (c.offsetScaleX) out.scaleX = roundNum(c.offsetScaleX);
-    if (c.offsetScaleY) out.scaleY = roundNum(c.offsetScaleY);
-    if (c.offsetShearY) out.shearY = roundNum(c.offsetShearY);
-    if (c.rotateMix !== undefined && roundNum(c.rotateMix) !== 1) out.rotateMix = roundNum(c.rotateMix);
-    if (c.translateMix !== undefined && roundNum(c.translateMix) !== 1) out.translateMix = roundNum(c.translateMix);
-    if (c.scaleMix !== undefined && roundNum(c.scaleMix) !== 1) out.scaleMix = roundNum(c.scaleMix);
-    if (c.shearMix !== undefined && roundNum(c.shearMix) !== 1) out.shearMix = roundNum(c.shearMix);
-    if (c.skinRequired) out.skin = true;
+    if (c.offsetRotation) out.rotation = shortestFloat32(c.offsetRotation);
+    if (c.offsetX) out.x = shortestFloat32(c.offsetX);
+    if (c.offsetY) out.y = shortestFloat32(c.offsetY);
+    if (c.offsetScaleX) out.scaleX = shortestFloat32(c.offsetScaleX);
+    if (c.offsetScaleY) out.scaleY = shortestFloat32(c.offsetScaleY);
+    if (c.offsetShearY) out.shearY = shortestFloat32(c.offsetShearY);
+    if (c.rotateMix !== undefined && shortestFloat32(c.rotateMix) !== 1) out.rotateMix = shortestFloat32(c.rotateMix);
+    if (c.translateMix !== undefined && shortestFloat32(c.translateMix) !== 1) out.translateMix = shortestFloat32(c.translateMix);
+    if (c.scaleMix !== undefined && shortestFloat32(c.scaleMix) !== 1) out.scaleMix = shortestFloat32(c.scaleMix);
+    if (c.shearMix !== undefined && shortestFloat32(c.shearMix) !== 1) out.shearMix = shortestFloat32(c.shearMix);
+    if (c.skins?.length) out.skin = true;
     return out;
   });
 
@@ -1315,12 +1397,12 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
     if (posMode !== 'percent') out.positionMode = posMode;
     if (spcMode !== 'length') out.spacingMode = spcMode;
     if (rotMode !== 'tangent') out.rotateMode = rotMode;
-    if (c.offsetRotation) out.rotation = roundNum(c.offsetRotation);
-    if (c.position) out.position = roundNum(c.position);
-    if (c.spacing) out.spacing = roundNum(c.spacing);
-    if (c.rotateMix !== undefined && roundNum(c.rotateMix) !== 1) out.rotateMix = roundNum(c.rotateMix);
-    if (c.translateMix !== undefined && roundNum(c.translateMix) !== 1) out.translateMix = roundNum(c.translateMix);
-    if (c.skinRequired) out.skin = true;
+    if (c.offsetRotation) out.rotation = shortestFloat32(c.offsetRotation);
+    if (c.position) out.position = shortestFloat32(c.position);
+    if (c.spacing) out.spacing = shortestFloat32(c.spacing);
+    if (c.rotateMix !== undefined && shortestFloat32(c.rotateMix) !== 1) out.rotateMix = shortestFloat32(c.rotateMix);
+    if (c.translateMix !== undefined && shortestFloat32(c.translateMix) !== 1) out.translateMix = shortestFloat32(c.translateMix);
+    if (c.skins?.length) out.skin = true;
     return out;
   });
 
@@ -1338,12 +1420,12 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
   for (const [name, ev] of eventsMap) {
     const out: Record<string, unknown> = {};
     if (ev.intVal) out.int = ev.intVal;
-    if (ev.floatVal) out.float = roundNum(ev.floatVal);
+    if (ev.floatVal) out.float = shortestFloat32(ev.floatVal);
     if (ev.strVal) out.string = ev.strVal;
     if (ev.audioPath) {
       out.audio = ev.audioPath;
-      if (ev.volume !== undefined && roundNum(ev.volume) !== 1 && roundNum(ev.volume) !== 0) out.volume = roundNum(ev.volume);
-      if (ev.balance) out.balance = roundNum(ev.balance);
+      if (ev.volume !== undefined && shortestFloat32(ev.volume) !== 1) out.volume = shortestFloat32(ev.volume);
+      if (ev.balance) out.balance = shortestFloat32(ev.balance);
     }
     eventsJson[name] = out;
   }
@@ -1370,9 +1452,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           if (ord === 26) {
             const list = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const angle = roundNum(k.v1 ?? 0);
+              const angle = shortestFloat32(k.v1 ?? 0);
               if (angle !== 0) item.angle = angle;
               applyCurve(item, k);
               return item;
@@ -1382,9 +1464,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
             const chName = ord === 25 ? 'translate' : 'shear';
             const list = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const x = roundNum(k.v1 ?? 0), y = roundNum(k.v2 ?? 0);
+              const x = shortestFloat32(k.v1 ?? 0), y = shortestFloat32(k.v2 ?? 0);
               if (x !== 0) item.x = x;
               if (y !== 0) item.y = y;
               applyCurve(item, k);
@@ -1394,9 +1476,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           } else if (ord === 24) {
             const list = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const x = roundNum(k.v1 ?? 1), y = roundNum(k.v2 ?? 1);
+              const x = shortestFloat32(k.v1 ?? 1), y = shortestFloat32(k.v2 ?? 1);
               if (x !== 1) item.x = x;
               if (y !== 1) item.y = y;
               applyCurve(item, k);
@@ -1407,7 +1489,7 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
         } else if (ord === 27 && tl.slot) {
           const list = keys.map(k => {
             const item: Record<string, unknown> = {};
-            const t = roundNum(k.frame / fps);
+            const t = k.frame / fps;
             if (t !== 0) item.time = t;
             item.name = k.att
               ? (k.att.__class === 'SkinPlaceholder' ? k.att.name : (k.att.placeholder ? k.att.placeholder.name : k.att.name))
@@ -1419,7 +1501,7 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           if (tl.slot.hasDarkColor) {
             const list = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
               item.light = unpackLibgdxRgbaHex(k.v1Bits ?? 0, k.v3 ?? 1);
               item.dark = unpackLibgdxRgbHex(k.v2Bits ?? 0);
@@ -1430,7 +1512,7 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           } else {
             const list = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
               item.color = unpackLibgdxRgbaHex(k.v1Bits ?? 0, k.v3 ?? 1);
               applyCurve(item, k);
@@ -1441,18 +1523,10 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
         } else if (ord === 40) {
           for (const k of keys) {
             const item: Record<string, unknown> = {};
-            const t = roundNum(k.frame / fps);
+            const t = k.frame / fps;
             if (t !== 0) item.time = t;
-            const slotList = Array.isArray(k.objF) ? (k.objF as RawSlot[]) : [];
-            if (slotList.length === orderedSlots.length && orderedSlots.length > 0) {
-              const perm = slotList.map(s => slotIndex.get(s) ?? -1);
-              if (perm.every(idx => idx >= 0)) {
-                const offsets = encodeDrawOrder(perm);
-                if (offsets.length > 0) {
-                  item.offsets = offsets.map(o => ({ slot: orderedSlots[o.slotIndex].name, offset: o.offset }));
-                }
-              }
-            }
+            const offsets = Array.isArray(k.objF) ? (k.objF as RawDrawOrderOffset[]) : [];
+            if (offsets.length > 0) item.offsets = offsets.map(o => ({ slot: o.slot.name, offset: o.offset }));
             drawOrderAnim.push(item);
           }
         } else if (ord === 36) {
@@ -1461,26 +1535,28 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
             const ev = inst?.event ?? tl.event;
             if (!ev) continue;
             const item: Record<string, unknown> = { name: ev.name };
-            const t = roundNum(k.frame / fps);
+            const t = k.frame / fps;
             if (t !== 0) item.time = t;
             if (inst) {
               if (inst.intVal !== ev.intVal) item.int = inst.intVal;
-              if (roundNum(inst.floatVal) !== roundNum(ev.floatVal)) item.float = roundNum(inst.floatVal);
+              if (shortestFloat32(inst.floatVal) !== shortestFloat32(ev.floatVal)) item.float = shortestFloat32(inst.floatVal);
               if (inst.strVal !== null && inst.strVal !== ev.strVal) item.string = inst.strVal;
+              if (ev.audioPath && inst.volume !== ev.volume) item.volume = shortestFloat32(inst.volume);
+              if (ev.audioPath && inst.balance !== ev.balance) item.balance = shortestFloat32(inst.balance);
             }
             eventsAnim.push(item);
           }
         } else if (ord === 57 && tl.constraint && tl.constraint.__class === 'IkConstraint') {
           const list = keys.map(k => {
             const item: Record<string, unknown> = {};
-            const t = roundNum(k.frame / fps);
+            const t = k.frame / fps;
             if (t !== 0) item.time = t;
-            const mix = roundNum(k.v1 ?? 1);
+            const mix = shortestFloat32(k.v1 ?? 1);
             if (mix !== 1) item.mix = mix;
-            if (k.f11) item.softness = roundNum(k.f11);
+            if (k.f11) item.softness = shortestFloat32(k.f11);
             if ((k.v2 ?? 1) < 0) item.bendPositive = false;
-            if (k.v3) item.compress = true;
-            if (k.v4) item.stretch = true;
+            if (k.v4) item.compress = true;
+            if (k.v3) item.stretch = true;
             applyCurve(item, k);
             return item;
           });
@@ -1488,12 +1564,12 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
         } else if (ord === 67 && tl.transformConstraint) {
           const list = keys.map(k => {
             const item: Record<string, unknown> = {};
-            const t = roundNum(k.frame / fps);
+            const t = k.frame / fps;
             if (t !== 0) item.time = t;
-            const rot = roundNum(k.v1 ?? 1);
-            const tr = roundNum(k.v2 ?? 1);
-            const sc = roundNum(k.v3 ?? 1);
-            const sh = roundNum(k.v4 ?? 1);
+            const rot = shortestFloat32(k.v1 ?? 1);
+            const tr = shortestFloat32(k.v2 ?? 1);
+            const sc = shortestFloat32(k.v3 ?? 1);
+            const sh = shortestFloat32(k.v4 ?? 1);
             if (rot !== 1) item.rotateMix = rot;
             if (tr !== 1) item.translateMix = tr;
             if (sc !== 1) item.scaleMix = sc;
@@ -1507,9 +1583,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           if (ord === 74) {
             (pathAnim[pcName] ??= {}).position = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const pos = roundNum(k.v1 ?? 0);
+              const pos = shortestFloat32(k.v1 ?? 0);
               if (pos !== 0) item.position = pos;
               applyCurve(item, k);
               return item;
@@ -1517,9 +1593,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           } else if (ord === 73) {
             (pathAnim[pcName] ??= {}).spacing = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const sp = roundNum(k.v1 ?? 0);
+              const sp = shortestFloat32(k.v1 ?? 0);
               if (sp !== 0) item.spacing = sp;
               applyCurve(item, k);
               return item;
@@ -1527,10 +1603,10 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
           } else {
             (pathAnim[pcName] ??= {}).mix = keys.map(k => {
               const item: Record<string, unknown> = {};
-              const t = roundNum(k.frame / fps);
+              const t = k.frame / fps;
               if (t !== 0) item.time = t;
-              const rot = roundNum(k.v1 ?? 1);
-              const tr = roundNum(k.v2 ?? 1);
+              const rot = shortestFloat32(k.v1 ?? 1);
+              const tr = shortestFloat32(k.v2 ?? 1);
               if (rot !== 1) item.rotateMix = rot;
               if (tr !== 1) item.translateMix = tr;
               applyCurve(item, k);
@@ -1563,14 +1639,14 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
 
   const skeletonMeta: Record<string, unknown> = {
     spine: version,
-    fps: roundNum(fps),
+    fps: shortestFloat32(fps),
     images: resolvedImagesDir,
   };
   if (sk.bounds) {
-    skeletonMeta.x = roundNum(sk.bounds.x);
-    skeletonMeta.y = roundNum(sk.bounds.y);
-    skeletonMeta.width = roundNum(sk.bounds.w);
-    skeletonMeta.height = roundNum(sk.bounds.h);
+    skeletonMeta.x = shortestFloat32(sk.bounds.x);
+    skeletonMeta.y = shortestFloat32(sk.bounds.y);
+    skeletonMeta.width = shortestFloat32(sk.bounds.w);
+    skeletonMeta.height = shortestFloat32(sk.bounds.h);
   }
   if (sk.audioPath) skeletonMeta.audio = sk.audioPath;
 
@@ -1588,9 +1664,9 @@ function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: number, re
   return root;
 }
 
-async function resolveImagesFolder(projectPath: string, rawImagesPath: string | null): Promise<string> {
+export async function resolveImagesFolder(projectPath: string, rawImagesPath: string | null): Promise<string> {
   const baseDir = dirname(projectPath);
-  const trimmed = (rawImagesPath ?? '').trim();
+  const trimmed = (rawImagesPath ?? '').trim().replaceAll('\\', '/');
   const rel = trimmed.length > 0 ? trimmed : 'images';
   const candidate = resolve(baseDir, rel);
   try {
@@ -1638,5 +1714,9 @@ export async function importNativeSpine38Project(projectPath: string): Promise<I
     });
   }
   skeletons.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-  return { skeletons };
+  return { skeletons, nativeRevision: spineRevision(bytes) };
+}
+
+export function spineRevision(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
 }

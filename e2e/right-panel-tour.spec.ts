@@ -164,15 +164,16 @@ test('right panel tour: constraints, events, draw order, animations and polygons
     await shot('animate');
 
     // Rename, duplicate and delete the animation.
+    await page.locator('.anim-row.active .list-name').dblclick();
     const name = page.getByRole('textbox', { name: 'Animation name', exact: true });
-    await name.fill('walk'); await button('Rename animation').click();
-    await button('Duplicate animation').click();
+    await name.fill('walk'); await name.press('Enter');
+    await button('Duplicate walk').click();
     await save();
     await expect.poll(() => saved().animations.map(a => a.name)).toEqual(['walk', 'walk copy']);
-    await button('Delete animation').click();
+    await button('Delete walk copy').click();
     await button('Confirm delete animation').click();
     await save();
-    await expect.poll(() => saved().animations.length).toBe(1);
+    await expect.poll(() => saved().animations.map(a => a.name)).toEqual(['walk']);
 
     expect((await page.evaluate(() => window.__boneworkDebug.state())).error).toBeNull();
   } finally { await app.close(); }

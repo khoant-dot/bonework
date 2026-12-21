@@ -71,3 +71,23 @@
 .project-properties .constraint-item { margin-top:5px; }
 .project-properties .panel-help { font-size:11px; }
 .project-warnings { flex:none; max-height:80px; overflow:auto; padding:0 10px; border-top:1px solid var(--edge); }
+
+.event-tree-row { display:flex; align-items:center; gap:2px; }
+.project-folder-children .event-tree-row .project-node { flex:1; }
+.project-folder-children .tree-delete.icon-btn {
+  display:grid; place-items:center; flex:0 0 22px; width:22px; height:23px; padding:3px;
+  border:0; background:transparent; color:#b6bdc2;
+}
+.project-folder-children .tree-delete.icon-btn svg { width:15px; height:15px; color:inherit; }
+.project-folder-children .tree-delete.icon-btn:is(:hover,:focus-visible) { color:#ffb4a7; background:#5e3938; }
+.tree-delete-dialog {
+  width:min(340px, 90vw); padding:16px; border:1px solid #626b71; border-radius:5px;
+  color:#f1f3f5; background:#373d41; box-shadow:0 12px 36px #0007; overflow-wrap:anywhere;
+}
+.tree-delete-dialog::backdrop { background:#0b111659; }
+.tree-delete-dialog p { margin:10px 0 16px; color:#ccd5da; line-height:1.5; }
+.tree-delete-dialog p[role=alert] { color:#ffb4a7; }
+.tree-delete-dialog div { display:flex; gap:8px; justify-content:flex-end; }
+.tree-delete-dialog button { min-width:72px; padding:6px 12px; }
+.tree-delete-dialog .confirm-delete { background:#a43d36; border-color:#b44c44; color:white; }
+.tree-delete-dialog .confirm-delete:hover { background:#bc4a41; }

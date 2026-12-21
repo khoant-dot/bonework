@@ -4,6 +4,8 @@ import { ownSkinEntry } from '../core/lookup';
 import { imageNameOf, type SkeletonDoc, type Skin } from '../core/model';
 import type { RgbaImage } from '../io/image';
 import { ArtworkThumbnail } from './ArtworkThumbnail';
+import { isDefaultSkin } from '../core/skin-management';
+import { TreeDeleteButton } from './TreeDeleteButton';
 import { UiIcon } from './icons';
 
 interface Props {
@@ -13,6 +15,7 @@ interface Props {
   pinnedIds: readonly Id[];
   onSelect(id: Id): void;
   onChangePins(ids: Id[]): void;
+  onDelete(id: Id): void;
 }
 
 function representative(skin: Skin, base: Skin, images: ReadonlyMap<string, RgbaImage>) {
@@ -34,7 +37,7 @@ function representative(skin: Skin, base: Skin, images: ReadonlyMap<string, Rgba
   return best;
 }
 
-export function SkinLayers({ doc, skin, images, pinnedIds, onSelect, onChangePins }: Props) {
+export function SkinLayers({ doc, skin, images, pinnedIds, onSelect, onChangePins, onDelete }: Props) {
   const thumbnails = useMemo(() => new Map(doc.skins.map(item =>
     [item.id, representative(item, doc.skins[0], images)])), [doc.skins, images]);
   const move = (from: number, to: number) => {
@@ -56,6 +59,7 @@ export function SkinLayers({ doc, skin, images, pinnedIds, onSelect, onChangePin
           onClick={() => onChangePins(pinnedIds.includes(item.id) ? pinnedIds.filter(id => id !== item.id) : [item.id, ...pinnedIds])}>
           <UiIcon name="pin" />
         </button>}
+        {!isDefaultSkin(doc, item) && <TreeDeleteButton kind="skin" name={item.name} onDelete={() => onDelete(item.id)} />}
       </div>)}
     </div>
     {!!pinnedIds.length && <div className="skin-pins" aria-label="Pinned skins">

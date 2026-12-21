@@ -1,3 +1,4 @@
+import { TreeDeleteButton } from './TreeDeleteButton';
 import { useState } from 'react';
 import { constraintList, type ConstraintKind } from '../core/constraint-order';
 import type { SkeletonDoc } from '../core/model';
@@ -6,9 +7,10 @@ interface Props {
   setup: boolean;
   selected?: { kind: ConstraintKind; name: string } | null;
   onSelect?(kind: ConstraintKind, name: string): void;
+  onDelete(kind: ConstraintKind, name: string): void;
   onMove(kind: ConstraintKind, name: string, delta: -1 | 1): void;
 }
-export function ConstraintManager({doc,setup,onMove,selected,onSelect}:Props) {
+export function ConstraintManager({doc,setup,onMove,selected,onSelect,onDelete}:Props) {
   const [query,setQuery]=useState('');
   const list=constraintList(doc), q=query.toLowerCase();
   const visible=list.filter(c=>[c.name,c.kind,c.target,...c.bones].join(' ').toLowerCase().includes(q));
@@ -27,6 +29,7 @@ export function ConstraintManager({doc,setup,onMove,selected,onSelect}:Props) {
       }}><span><small>{index+1} · {c.kind.toUpperCase()}</small> {c.name}</span><small>{c.bones.join(', ')} → {c.target}</small></button>
       {setup&&<><button aria-label={`Move ${c.name} earlier`} disabled={index===0} onClick={()=>onMove(c.kind,c.name,-1)}>↑</button>
       <button aria-label={`Move ${c.name} later`} disabled={index===list.length-1} onClick={()=>onMove(c.kind,c.name,1)}>↓</button></>}
+      <TreeDeleteButton kind={`${c.kind} constraint`} name={c.name} onDelete={() => onDelete(c.kind, c.name)} />
     </div>;})}
     {!visible.length&&<p className="panel-help">{list.length?'No matching constraints.':'Select a bone, then choose New IK, Transform or Path.'}</p>}
   </section>;

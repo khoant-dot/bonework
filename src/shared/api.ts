@@ -2,6 +2,7 @@
  * The contract between Electron's main process, the preload script and the renderer.
  * The renderer only ever talks to the outside world through `window.bonework`.
  */
+import type { SkeletonDoc } from '../core/model';
 import type { FileAccess } from '../io/file-access';
 
 export const FS_METHODS = ['readText', 'readBytes', 'writeText', 'writeBytes', 'exists', 'isDirectory',
@@ -12,6 +13,7 @@ export const CHANNELS = {
   fs: (m: FsMethod) => `fs:${m}`,
   openDialog: 'dialog:open',
   importSpineProject: 'spine:import-project',
+  saveSpineProject: 'spine:save-project',
   saveDialog: 'dialog:save',
   imageDialog: 'dialog:images',
   exportDialog: 'dialog:export',
@@ -26,7 +28,14 @@ export const CHANNELS = {
 export interface ImportedSpineSkeleton {
   name: string; json: string; boneCount: number; animationCount: number;
 }
-export interface ImportedSpineProject { skeletons: ImportedSpineSkeleton[] }
+export interface ImportedSpineProject { skeletons: ImportedSpineSkeleton[]; nativeRevision?: string }
+export interface SaveNativeSpinePayload {
+  projectPath: string;
+  skeletonName: string;
+  doc: SkeletonDoc;
+  images: [string, Uint8Array][];
+  source?: { path: string; revision: string };
+}
 export type MediaFormat = 'gif' | 'mp4' | 'mov';
 export interface MediaJob { id: string; framePrefix: string; outputPath: string }
 
@@ -36,7 +45,8 @@ export interface BoneworkApi {
   openDialog(): Promise<string | null>;
   /** Convert a native Spine project; null when choosing the installed executable is canceled. */
   importSpineProject(path: string): Promise<ImportedSpineProject | null>;
-  /** Pick a .bonework project path without writing it yet. */
+  saveSpineProject(payload: SaveNativeSpinePayload): Promise<string>;
+  /** Pick a .spine or .bonework destination. */
   saveDialog(defaultPath?: string): Promise<string | null>;
   /** Pick PNG files to add to the current project. */
   imageDialog(): Promise<string[]>;

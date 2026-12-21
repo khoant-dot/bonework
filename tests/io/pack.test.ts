@@ -28,3 +28,19 @@ test('errors name the image', () => {
   expect(() => packRects([{ id: 'big', width: 300, height: 10 }], opts)).toThrow("Image 'big' (300x10) does not fit in a 256x256 page with padding 2");
   expect(() => packRects([{ id: 'z', width: 0, height: 5 }], opts)).toThrow("Image 'z' has zero size");
 });
+
+test('a large limit still packs a grid without wasting a power-of-two strip', () => {
+  const tiles = Array.from({ length: 16 }, (_, i) => ({ id: String(i), width: 60, height: 60 }));
+  const pages = packRects(tiles, { maxSize: 2048, padding: 2, pot: true });
+  expect(pages.map(p => [p.width, p.height])).toEqual([[256, 256]]);
+  noOverlap(pages[0], 2);
+});
+
+test('fits complementary rectangles into a tight non-square page', () => {
+  const items = [{ id: 'a', width: 90, height: 80 }, { id: 'b', width: 40, height: 39 },
+    { id: 'c', width: 40, height: 39 }];
+  const [page] = packRects(items, { ...opts, maxSize: 2048 });
+  noOverlap(page, 2);
+  expect([page.width, page.height]).toEqual([136, 84]);
+  expect(page.items).toHaveLength(3);
+});

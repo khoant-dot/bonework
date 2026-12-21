@@ -24,8 +24,7 @@ interface Bin { free: Rect[]; items: PackedItem[] }
  * is drawn at its bin position shifted by `padding`. So an image sits `padding` pixels from the left
  * and top edges and the page ends `padding` pixels after the right-most and bottom-most image.
  *
- * Images are placed tallest first (then widest, then by id), each on the first open page that has room,
- * otherwise on a new page. Throws when an image has no area or cannot fit even an empty page.
+ * Tries deterministic placement orders, then compacts each page independently. Throws when an image has no area or cannot fit even an empty page.
  */
 export function packRects(items: PackItem[], opts: PackOptions): PackedPage[] {
   const { maxSize, padding, pot } = opts;
@@ -39,6 +38,55 @@ export function packRects(items: PackItem[], opts: PackOptions): PackedPage[] {
       throw new Error(`Image '${it.id}' (${it.width}x${it.height}) does not fit in a ${maxSize}x${maxSize} page with padding ${padding}`);
   }
 
+  if (!sorted.length) return [];
+  // A large empty square steers short-side fit toward long strips. Keep the old
+  // layout as a candidate, then try tighter bins at different aspect ratios.
+  const orders = (list: PackItem[]) => [
+    list,
+    [...list].sort((a, b) => b.width * b.height - a.width * a.height),
+    [...list].sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height)),
+    [...list].sort((a, b) => b.width - a.width),
+  ];
+  const layouts = orders(sorted).map(list => place(list, binSize, binSize, padding, pot));
+  const area = (pages: PackedPage[]) => pages.reduce((sum, p) => sum + p.width * p.height, 0);
+  layouts.sort((a, b) => a.length - b.length || area(a) - area(b));
+  return layouts[0].map(page => {
+    if (page.items.length < 2) return page;
+    const list = page.items.map(({ id, width, height }) => ({ id, width, height }))
+      .sort((a,b) => b.height - a.height || b.width - a.width || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const minWidth = Math.max(...list.map(it => it.width)) + padding;
+    const minHeight = Math.max(...list.map(it => it.height)) + padding;
+    const pixels = list.reduce((sum, it) => sum + (it.width + padding) * (it.height + padding), 0);
+    const widths = new Set([minWidth, binSize, Math.ceil(pixels / minHeight)]);
+    for (const ratio of [0.5, 0.67, 0.8, 1, 1.15, 1.33, 1.5, 2]) {
+      widths.add(Math.ceil(Math.sqrt(pixels * ratio)));
+    }
+    // Include exact edge alignments and power-of-two transitions.
+    let row = 0;
+    for (const it of list.slice(0, 12)) {
+      row += it.width + padding;
+      widths.add(row);
+    }
+    for (let n = 1; n <= maxSize; n *= 2) widths.add(n - padding);
+    let best = page;
+    const variants = orders(list);
+    const candidates = [...widths].filter(w => w >= minWidth && w <= binSize && w * binSize >= pixels)
+      .sort((a,b) => Math.abs(a - Math.sqrt(pixels)) - Math.abs(b - Math.sqrt(pixels)));
+    // Bound the search on large sheets, where each MaxRects pass is more expensive.
+    const limit = list.length > 500 ? 2 : list.length > 150 ? 6 : candidates.length;
+    for (const w of candidates.slice(0, limit)) {
+      for (const order of variants) {
+        const [trial] = place(order, w, binSize, padding, pot, true);
+        if (!trial) continue;
+        const diff = trial.width * trial.height - best.width * best.height;
+        if (diff < 0 || (diff === 0 && Math.max(trial.width, trial.height) < Math.max(best.width, best.height))) best = trial;
+      }
+    }
+    return best;
+  });
+}
+
+function place(sorted: PackItem[], widthLimit: number, heightLimit: number, padding: number, pot: boolean, single = false): PackedPage[] {
   const bins: Bin[] = [];
   for (const it of sorted) {
     const w = it.width + padding;
@@ -50,8 +98,8 @@ export function packRects(items: PackItem[], opts: PackOptions): PackedPage[] {
       if (slot) { bin = open; break; }
     }
     if (!bin || !slot) {
-      // The item fits an empty bin (checked above), so the fresh page always has a slot.
-      bin = { free: [{ x: 0, y: 0, w: binSize, h: binSize }], items: [] };
+      if (single && bins.length) return [];
+      bin = { free: [{ x: 0, y: 0, w: widthLimit, h: heightLimit }], items: [] };
       bins.push(bin);
       slot = findSlot(bin, w, h)!;
     }
