@@ -109,6 +109,33 @@ export function moveSlotInSetupOrder(doc: SkeletonDoc, slotId: Id, direction: -1
   return { ...doc, slots };
 }
 
+/** `order` with `item` moved so that it ends at `index` (clamped to the order). The same array when nothing moves. */
+export function moveInOrder<T>(order: readonly T[], item: T, index: number): readonly T[] {
+  const from = order.indexOf(item);
+  if (from < 0) return order;
+  const to = Math.max(0, Math.min(order.length - 1, Math.round(index)));
+  if (to === from) return order;
+  const next = order.slice();
+  next.splice(to, 0, next.splice(from, 1)[0]);
+  return next;
+}
+
+/** The index `dragged` has after it is dropped just before or just after `target`; its own index when nothing moves. */
+export function dropIndex<T>(order: readonly T[], dragged: T, target: T, after: boolean): number {
+  const from = order.indexOf(dragged), at = order.indexOf(target);
+  if (from < 0 || at < 0) return from;
+  const gap = at + (after ? 1 : 0);
+  return gap > from ? gap - 1 : gap;
+}
+
+/** Move a slot to `index` of the setup draw order (0 is drawn first, at the back). */
+export function moveSlotToSetupIndex(doc: SkeletonDoc, slotId: Id, index: number): SkeletonDoc {
+  const slot = doc.slots.find(item => item.id === slotId);
+  if (!slot) throw new Error('Slot no longer exists.');
+  const slots = moveInOrder(doc.slots, slot, index);
+  return slots === doc.slots ? doc : { ...doc, slots: slots.slice() };
+}
+
 /** World transform matrix of a RegionAttachment in its slot bone's world space. */
 export function regionWorldTransform(bone: BoneWorld, att: RegionAttachment): BoneWorld {
   const cos = cosDeg(att.rotation), sin = sinDeg(att.rotation);

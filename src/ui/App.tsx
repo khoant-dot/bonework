@@ -10,7 +10,7 @@ import { duplicateSlot, moveAttachmentToSlot, removeAttachment, removeSlot, rena
 import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
 import { rotateBoneFromDrag, rotateBonesFromDrag, type PivotMode } from '../core/rotate-bone';
 import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
-import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveSlotInSetupOrder, overrideSkinRegion, rotateAttachmentSetup, scaleAttachmentSetup, translateAttachmentSetup } from '../core/edit-attachments';
+import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveInOrder, moveSlotInSetupOrder, moveSlotToSetupIndex, overrideSkinRegion, rotateAttachmentSetup, scaleAttachmentSetup, translateAttachmentSetup } from '../core/edit-attachments';
 import { addMeshVertex, addVertexInfluence, bindMeshToBone, changeVertexInfluence, convertRegionToMesh, deleteMeshVertex,
   insertMeshVertex, moveMeshVertex, removeVertexInfluence } from '../core/edit-mesh';
 import { autoWeightMesh, paintMeshWeights, pruneMeshWeights, removeMeshBone, smoothMeshWeights, unbindMesh } from '../core/mesh-weights';
@@ -1061,6 +1061,19 @@ export function App() {
       } else commitDoc(moveSlotInSetupOrder(doc, slotId, direction));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  /** A Draw Order row dropped at `index`: the setup order in Setup, a draw order key at the current frame while animating. */
+  const moveSlotOrderTo = (slotId: Id, index: number) => {
+    if (!doc) return;
+    try {
+      if (animation) {
+        const order = moveInOrder(currentDrawOrder, slotId, index);
+        if (order === currentDrawOrder) return;
+        const time = Math.round(playback.time * doc.fps) / doc.fps;
+        commitDoc(setDrawOrderKey(doc, animation.id, time, order));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } else commitDoc(moveSlotToSetupIndex(doc, slotId, index));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
   const keyDrawOrder = () => {
     if (!doc || !animation) return;
     try {
@@ -1823,7 +1836,7 @@ export function App() {
           onChangeSlotColor={changeSlotColor} onToggleSlotDarkColor={toggleSlotDarkColor} onChangeSlotDarkColor={changeSlotDarkColor}
           onKeySlotColor={keySlotColor} onKeySlotTwoColor={keySlotTwoColor}
           onDeleteSlotColorKey={deleteColorKey} onDeleteSlotTwoColorKey={deleteTwoColorKey}
-          drawOrder={currentDrawOrder} slotStates={pose?.slots} onMoveSlotOrder={moveSlotOrder} onKeyDrawOrder={keyDrawOrder} onDeleteDrawOrderKey={deleteOrderKey}
+          drawOrder={currentDrawOrder} slotStates={pose?.slots} onMoveSlotOrder={moveSlotOrder} onMoveSlotOrderTo={moveSlotOrderTo} onKeyDrawOrder={keyDrawOrder} onDeleteDrawOrderKey={deleteOrderKey}
           onReplaceSkinImage={() => void replaceSkinImage()}
           meshEdit={meshEdit} selectedMeshVertex={selectedMeshVertex} onSelectMeshVertex={setSelectedMeshVertex} onToggleMeshEdit={() => { setTool('select'); setMeshEdit(v => !v); setPathPaint(null); setSelectedMeshVertex(null); setPlayback(p => ({ ...p, playing: false })); }}
           pathPaint={pathPaint} onPathPaintChange={options => { setPathPaint(options); if (options) setMeshEdit(false); }}

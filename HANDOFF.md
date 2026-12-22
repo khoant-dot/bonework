@@ -1,5 +1,18 @@
 # Bonework — Cross-Agent Handoff State
 
+## 0.28.40 — 2026-12-22 (+07), released
+
+Tag `v0.28.40`, GitHub release with `Bonework-0.28.40-portable.exe` (131,843,413 bytes, SHA256
+`2EB93D891B99291D215A5D6F27BA330751DCFE086AC591EC47D2196C3688E2ED`); both smoke scripts passed on it.
+
+- Draw Order rows are dragged to a new place (`Sidebar.tsx`; a line shows the drop place). In Setup a drop changes
+  the setup order, while animating it keys the draw order at the current frame; one undo step. The up / down
+  buttons stay. Core: `moveInOrder`, `dropIndex`, `moveSlotToSetupIndex` in `src/core/edit-attachments.ts`.
+- A row names its slot, so renaming an attachment in the Tree seemed to have no effect there. The row now also
+  shows the attachment the slot draws when its name differs from the slot's, and has the slot icon.
+- Tests: `tests/core/draw-order-move.test.ts` (3), `e2e/draw-order-drag.spec.ts` (2), each seen failing first.
+  Typecheck clean, 741 unit tests passed, 9 e2e specs around the right column: 30 passed. Full e2e suite not run.
+
 ## 0.28.39 — 2026-12-22 (+07), released
 
 Released when the user asked for it, after testing the EXE: one commit on `main` after the 0.28.35 commit, tag
@@ -319,6 +332,7 @@ the section at the top.)
 - `0.28.31`: **Graph curve editing for `twoColor` timelines** (7 light/dark channels, Bézier/stepped handles, Sidebar `CurvePanel`) + GitHub Public repo + automated macOS CI.
 - `0.28.32`: **Inline & `F2` rename** for bones, slots & image attachments in Setup + Animate + macOS `Spine.app` picker & ad-hoc codesigning.
 - `0.28.33`: **60 FPS playback perf**, **Setup image/slot move & reparenting**, **drag-from-anywhere** (`V/C/X/Z`), **resizable Spine workspace + 3-button tree filters**, and **Spine 4.x-style Welcome screen**.
+- `0.28.40`: Draw Order rows dragged to a new place; rows also show the attachment name when it differs from the slot's.
 - `0.28.39` (0.28.36 to 0.28.38 were local builds): bind order and Export switch of Spine projects kept, constraints set by a click on a bone, dopesheet follow + zoom + red hidden keys, Tree eye keys visibility, Left / Right / Tab shortcuts, slot panel without name rows, project tree fills the column, a skin from a folder of PNGs.
 - `0.28.35`: Save into `.spine`, wider native `.spine` reading, tight atlas packing, delete in the project tree.
 - `0.28.34`: **Native zero-CLI `.spine` 3.8 reader**, **Bonework MCP server** (11 tools), **smooth Delaunay hair mesh grid + chain weights + WebGL2 mipmaps**, and **Blender-style Individual Origins multi-bone rotation**.

@@ -30,9 +30,10 @@ import { activeBoneFlags } from '../core/skin-activation';
 import { BoneTree } from './BoneTree';
 import { BoneActions } from './BoneActions';
 import { SlotActions } from './SlotActions';
-import { AnimationIcon, AttachmentIcon, SetupPoseIcon, SlotIcon, UiIcon, type UiIconName } from './icons';
+import { AnimationIcon, SetupPoseIcon, SlotIcon, UiIcon, type UiIconName } from './icons';
 import { animationDuration } from '../core/animation';
-import { attachmentKind, slotNodes } from '../core/slot-tree';
+import { slotNodes } from '../core/slot-tree';
+import { dropIndex } from '../core/edit-attachments';
 import { ownSkinEntry } from '../core/lookup';
 import { ConstraintPanel } from './ConstraintPanel';
 import type { PathKeyChannel } from '../core/path-constraint';
@@ -109,6 +110,8 @@ interface Props {
   drawOrder: readonly Id[];
   slotStates?: readonly SlotState[];
   onMoveSlotOrder(slotId: Id, direction: -1 | 1): void;
+  /** A Draw Order row was dragged: the slot goes to `index` of the order (0 is the back). */
+  onMoveSlotOrderTo(slotId: Id, index: number): void;
   onKeyDrawOrder(): void;
   onDeleteDrawOrderKey(time: number): void;
   onReplaceSkinImage(): void;
@@ -194,6 +197,8 @@ const NEW_CONSTRAINTS: { kind: ConstraintKind; label: string; title: string }[] 
   { kind: 'transform', label: 'Transform', title: 'New transform constraint: a bone copies the transform of a target bone' },
   { kind: 'path', label: 'Path', title: 'New path constraint: a bone moves along a path' },
 ];
+/** What a dragged Draw Order row carries: the id of its slot. */
+const DRAW_ORDER_DRAG = 'application/x-bonework-draw-order';
 const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
 const channels: { name: BoneChannel; label: string; fields: (keyof LocalTransform)[] }[] = [
   { name: 'rotate', label: 'Rotate', fields: ['rotation'] },
@@ -210,7 +215,7 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
   onKeyBone, onPreviewBone, onSeekKey, selectedSlotId, onSelectSlot,
   onChangeSlotSetup, onChangeRegion, activeAttachmentKey, onKeySlotAttachment, onDeleteSlotKey,
   activeSlotColor, activeSlotDarkColor, onChangeSlotColor, onToggleSlotDarkColor, onChangeSlotDarkColor, onKeySlotColor, onKeySlotTwoColor, onDeleteSlotColorKey, onDeleteSlotTwoColorKey,
-  drawOrder, slotStates, onMoveSlotOrder, onKeyDrawOrder, onDeleteDrawOrderKey, onReplaceSkinImage,
+  drawOrder, slotStates, onMoveSlotOrder, onMoveSlotOrderTo, onKeyDrawOrder, onDeleteDrawOrderKey, onReplaceSkinImage,
   selectedCurveKey, onChangeCurve, selectedColorCurveKey, onChangeColorCurve,
   meshEdit, pathPaint, onPathPaintChange, selectedMeshVertex, onSelectMeshVertex, onToggleMeshEdit,
   onConvertMesh, onMoveMeshVertex, onMovePathVertex, onInsertMeshVertex, onDeleteMeshVertex,
@@ -392,8 +397,10 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
     const key = idx !== undefined ? (slotStates ? slotStates[idx]?.attachmentKey : doc.slots[idx]?.attachmentName) : null;
     return `${slotId}=${key ?? ''}`;
   }).join('|') : '';
-  const drawOrderHandlersRef = useRef({ onSelectSlot, onMoveSlotOrder, onDeleteSlot });
-  drawOrderHandlersRef.current = { onSelectSlot, onMoveSlotOrder, onDeleteSlot };
+  const drawOrderHandlersRef = useRef({ onSelectSlot, onMoveSlotOrder, onMoveSlotOrderTo, onDeleteSlot });
+  drawOrderHandlersRef.current = { onSelectSlot, onMoveSlotOrder, onMoveSlotOrderTo, onDeleteSlot };
+  // The Draw Order row being dragged, and the row and half under the pointer, where a line shows the drop place.
+  const [orderDrag, setOrderDrag] = useState<{ id: Id; over: Id | null; after: boolean } | null>(null);
   const drawOrderRowsEl = useMemo(() => {
     if (!expanded.slots) return null;
     return drawOrder.map((slotId, index) => {
@@ -402,11 +409,39 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
       const slot = doc.slots[idx];
       const key = slotStates ? slotStates[idx]?.attachmentKey : slot.attachmentName;
       const entry = key === null || key === undefined ? undefined : skinEntryMap.get(`${slot.id}\0${key}`);
-      return <div className="draw-order-row" key={slotId}>
+      // A row names its slot; the attachment the slot shows is added when it is called something else.
+      const shownKey = key !== null && key !== undefined && key !== slot.name ? key : null;
+      const lowerHalf = (e: React.DragEvent<HTMLDivElement>) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        return e.clientY > box.top + box.height / 2;
+      };
+      const drop = orderDrag && orderDrag.over === slotId
+        && dropIndex(drawOrder, orderDrag.id, slotId, orderDrag.after) !== drawOrder.indexOf(orderDrag.id)
+        ? (orderDrag.after ? ' drop-after' : ' drop-before') : '';
+      return <div className={`draw-order-row${orderDrag?.id === slotId ? ' dragging' : ''}${drop}`} key={slotId}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes(DRAW_ORDER_DRAG)) return;
+          e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+          const after = lowerHalf(e);
+          setOrderDrag(drag => drag && (drag.over !== slotId || drag.after !== after) ? { ...drag, over: slotId, after } : drag);
+        }}
+        onDrop={e => {
+          const dragged = e.dataTransfer.getData(DRAW_ORDER_DRAG);
+          if (!dragged) return;
+          e.preventDefault(); setOrderDrag(null);
+          const to = dropIndex(drawOrder, dragged, slotId, lowerHalf(e));
+          if (to !== drawOrder.indexOf(dragged)) drawOrderHandlersRef.current.onMoveSlotOrderTo(dragged, to);
+        }}>
         <button className={`draw-order-slot ${selectedSlotId === slotId ? 'active' : ''}`} aria-label={slot.name}
+          title={shownKey ? `${slot.name} shows ${shownKey}` : slot.name} draggable
+          onDragStart={e => { e.dataTransfer.setData(DRAW_ORDER_DRAG, slotId); e.dataTransfer.effectAllowed = 'move';
+            setOrderDrag({ id: slotId, over: null, after: false }); }}
+          onDragEnd={() => setOrderDrag(null)}
           onClick={() => { chooseSection('slots'); drawOrderHandlersRef.current.onSelectSlot(slotId); }}>
+          <span className="draw-order-grip"><UiIcon name="grip" /></span>
           <ArtworkThumbnail images={images} entry={entry} />
-          {entry && <AttachmentIcon kind={attachmentKind(entry.attachment)} />}<span>{slot.name}</span></button>
+          <SlotIcon /><span className="draw-order-name">{slot.name}</span>
+          {shownKey && <small className="draw-order-attachment">{shownKey}</small>}</button>
         <button aria-label={`Move ${slot.name} toward back`} disabled={index === 0}
           onClick={() => drawOrderHandlersRef.current.onMoveSlotOrder(slotId, -1)}>↓</button>
         <button aria-label={`Move ${slot.name} toward front`} disabled={index === drawOrder.length - 1}
@@ -414,7 +449,7 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
         <TreeDeleteButton kind="slot" name={slot.name} onDelete={() => drawOrderHandlersRef.current.onDeleteSlot(slotId)} />
       </div>;
     });
-  }, [expanded.slots, drawOrderSignature, doc.slots, slotIndexById, skinEntryMap, selectedSlotId, images]);
+  }, [expanded.slots, drawOrderSignature, doc.slots, slotIndexById, skinEntryMap, selectedSlotId, images, orderDrag]);
   // While animating the Tree eyes show what each slot draws at the playhead. Both maps keep their identity until
   // their content changes, so that playback does not redraw the whole tree on every frame.
   const shownSignature = animation && slotStates ? slotStates.map(state => state.attachmentKey ?? '\u0001').join('\0') : null;

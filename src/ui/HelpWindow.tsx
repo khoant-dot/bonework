@@ -65,7 +65,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
     steps: [
       { title: 'Chọn đúng đối tượng', body: 'Mở bone trong Tree rồi chọn slot hoặc attachment bên dưới. Thuộc tính bên phải cho biết hình đang được chỉnh.' },
       { title: 'Chọn hình hiển thị', body: 'Slot image chọn attachment đang hiện. Opacity thay đổi độ trong suốt; Blend chọn cách hòa màu trong Setup.' },
-      { title: 'Sắp trước và sau', body: 'Mở Draw Order. Dùng các nút lên/xuống cạnh slot để đổi vị trí vẽ từ phía sau ra phía trước.' },
+      { title: 'Sắp trước và sau', body: 'Mở Draw Order. Nắm một hàng và kéo thả tới vị trí mới (đường kẻ xanh cho biết chỗ sẽ thả), hoặc dùng các nút lên/xuống cạnh slot. Danh sách đi từ phía sau ra phía trước. Trong Animate, thao tác này tạo key draw order tại frame đang đứng. Mỗi hàng ghi tên slot, kèm tên attachment đang hiện nếu khác tên slot.' },
       { title: 'Đổi hình trong hoạt ảnh', body: 'Trong Animate, chọn frame và tạo key attachment. Các đoạn màu xanh lá trong Dopesheet giúp thấy hình nào đang được giữ giữa các key.' },
     ], tip: 'Chọn một attachment để chỉnh không nhất thiết đổi hình đang hiển thị. Dùng Slot image hoặc nút hiển thị để đổi hình. Trong Animate, bấm con mắt ở Tree sẽ tạo key hiện/ẩn hình ngay tại frame đang đứng. Đổi tên slot hoặc attachment bằng F2 hay nhấp đúp ngay trong Tree; các nút nhân bản và xoá của mục đang chọn nằm ở đầu Tree.',
   },

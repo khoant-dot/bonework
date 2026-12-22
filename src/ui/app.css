@@ -400,6 +400,21 @@ button:disabled { opacity: 0.5; }
 .bone-tree-search button .tree-icon { width: 16px; height: 16px; }
 .draw-order-row button.draw-order-slot { display: flex; align-items: center; gap: 5px; }
 .draw-order-slot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Rows are dragged to a new place; a line marks where the row will land. */
+.draw-order-row { position: relative; }
+.draw-order-row.dragging { opacity: .45; }
+.draw-order-row.drop-before::before, .draw-order-row.drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 2px;
+  background: var(--accent); pointer-events: none; }
+.draw-order-row.drop-before::before { top: 0; }
+.draw-order-row.drop-after::after { bottom: 0; }
+.draw-order-row button.draw-order-slot { cursor: grab; }
+.draw-order-row button.draw-order-slot:active { cursor: grabbing; }
+.draw-order-slot .draw-order-grip { flex: 0 0 9px; display: flex; color: #7b8386; overflow: visible; }
+.draw-order-slot .draw-order-grip .ui-icon { width: 9px; height: 14px; }
+.draw-order-slot:hover .draw-order-grip { color: #d2d8da; }
+.draw-order-slot .draw-order-name { flex: 0 1 auto; min-width: 0; }
+.draw-order-slot .draw-order-attachment { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #9ba4a7; font-size: 11px; }
 .picked-hint { color: #e8b45e; }
 .graph-channel-row { display: flex; align-items: center; }
 .graph-channel-row input { width: 12px; height: 12px; flex-shrink: 0; margin: 4px; }
