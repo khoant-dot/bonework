@@ -48,3 +48,13 @@
 .retime-range.previewing .retime-handle.end::after { left: 12px; }
 .retime-error { display: flex; align-items: center; gap: 6px; padding: 3px 8px; color: #f5d6a5; border-top: 1px solid #786348; background: #403a32; font-size: 11px; }
 .retime-error button { margin-left: auto; padding: 0 6px; }
+/* Every row is exactly 24px, its border included: a 1px border is thinner than 1px on a scaled display, and the
+   rows that are not drawn (long lists) and the jump to a bone both count in whole rows. */
+.dopesheet .dopesheet-row { box-sizing: border-box; height: 24px; }
+/* Time zoom: the grid follows the numbered frames of the ruler. */
+.dopesheet .dopesheet-track { background-image: repeating-linear-gradient(to right, transparent 0 calc(var(--dope-grid, 70px) - 1px), #272c307d calc(var(--dope-grid, 70px) - 1px) var(--dope-grid, 70px)); background-position-x: 8px; }
+.dopesheet-zoom { display: inline-flex; gap: 3px; padding-right: 8px; margin-right: 5px; border-right: 1px solid #52585d; }
+/* A key that hides the image of its slot is red, and so is the stretch during which nothing is drawn. */
+.dopesheet .attachment-track-row .dopesheet-key.hides:not(.selected) { background: #e5484d; border-color: #ff9a9a; }
+.dopesheet .attachment-span.attachment-hidden { border-top-color: #e5484d; background: #e5484d1f; }
+.dopesheet .attachment-span.attachment-hidden > span { color: #ffaaaa; }

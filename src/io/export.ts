@@ -4,6 +4,7 @@
  * returned, so the CLI and the editor decide where they go.
  */
 import { imageNameOf, type Attachment, type SkeletonDoc } from '../core/model';
+import { withoutNotExported } from '../core/spine-project-data';
 import { writeAtlas, type AtlasPage, type AtlasRegion } from './atlas';
 import { blitImage, createImage, cropImage, premultiply, resizeImage, trimBounds, type Rect, type RgbaImage } from './image';
 import { packRects, type PackedPage } from './pack';
@@ -99,7 +100,8 @@ function pack(parts: Part[], settings: ExportSettings): PackedPage[] {
 }
 
 /**
- * Builds the files for `doc` at `settings`. Every distinct image the skeleton draws is loaded once through
+ * Builds the files for `source` at `settings`, without what has Export switched off in its Spine project.
+ * Every distinct image the skeleton draws is loaded once through
  * `loadImage` (null when it is not there) and packed once, however many attachments and skins share it.
  * `offset` of a region counts from the bottom-left of the untrimmed image, as in Spine's own atlases.
  *
@@ -108,12 +110,14 @@ function pack(parts: Part[], settings: ExportSettings): PackedPage[] {
  * The warnings of `validateForExport` are returned in `warnings`.
  */
 export async function exportSkeleton(
-  doc: SkeletonDoc,
+  source: SkeletonDoc,
   loadImage: (name: string) => Promise<Uint8Array | null>,
   settings: ExportSettings,
 ): Promise<ExportResult> {
   const problems = exportSettingsErrors(settings);
   if (problems.length > 0) throw new ExportValidationError(problems);
+  // What has Export switched off in the Spine project stays out of the JSON and the atlas, as in Spine's own export.
+  const doc = withoutNotExported(source);
 
   const names = new Set<string>();
   const meshImages = new Set<string>();

@@ -66,8 +66,10 @@ test('readable controls: independent Y scrub, linked scale, percent opacity, att
 test('constraint manager finds, opens and reorders constraints across types and saves order',async()=>{
   const file=writeHeroFixture(mkdtempSync(join(tmpdir(),'bonework-rig-manager-')));
   const raw=JSON.parse(readFileSync(file,'utf8'));
-  raw.ik=[{name:'aim',bones:['body'],target:'root',mix:0,order:0}];
-  raw.transform=[{name:'follow',bones:['body'],target:'root',rotateMix:0,translateMix:0,scaleMix:0,shearMix:0,order:1}];
+  // Four constraints: the list offers its search box from four on.
+  raw.ik=[{name:'aim',bones:['body'],target:'root',mix:0,order:0},{name:'reach',bones:['body'],target:'root',mix:0,order:2}];
+  raw.transform=[{name:'follow',bones:['body'],target:'root',rotateMix:0,translateMix:0,scaleMix:0,shearMix:0,order:1},
+    {name:'copy',bones:['body'],target:'root',rotateMix:0,translateMix:0,scaleMix:0,shearMix:0,order:3}];
   writeFileSync(file,JSON.stringify(raw));
   const {app,page}=await launchApp([file]);
   try {

@@ -123,7 +123,7 @@ test('slots and attachments appear under their bones with a distinct icon per ki
   } finally { await app.close(); }
 });
 
-test('the Tree eye is a setup-pose control: while animating it only marks what is drawn', async () => {
+test('while animating, the Tree eye shows what is drawn at the playhead and keys the slot at that frame', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bonework-slot-tree-anim-'));
   const file = join(root, 'rig.bonework'), doc = rig();
   doc.animations.push({ id: 'anim-1', name: 'move', bones: {}, slots: {}, preserved: {} });
@@ -133,11 +133,39 @@ test('the Tree eye is a setup-pose control: while animating it only marks what i
   writeFileSync(file, serializeProject(createProject(doc)));
   const { app, page } = await launchApp([file]);
   try {
+    const saved = (): SkeletonDoc => JSON.parse(readFileSync(file, 'utf8')).doc;
+    const frame = page.getByRole('spinbutton', { name: 'Frame' });
+    const eye = (name: string) => page.getByRole('button', { name, exact: true });
     await page.getByRole('button', { name: 'Expand all bones', exact: true }).click();
-    await expect(page.locator('.attachment-eye:not(.static)')).toHaveCount(5); // Every attachment has an eye in Setup.
+    await expect(page.locator('button.attachment-eye')).toHaveCount(5); // Every attachment has an eye in Setup.
     await expect(page.locator('.attachment-eye.on')).toHaveCount(4); // Four of them are the drawn ones.
     await page.getByRole('listitem').filter({ hasText: 'move' }).click();
-    await expect(page.locator('.attachment-eye:not(.static)')).toHaveCount(0);
-    await expect(page.locator('.attachment-eye.static')).toHaveCount(4);
+    // Animate keeps every eye, and it is still a button.
+    await expect(page.locator('button.attachment-eye')).toHaveCount(5);
+    await expect(page.locator('.attachment-eye.on')).toHaveCount(4);
+
+    // Hiding the image at frame 6 keys the slot there: nothing drawn, and the key is the red kind in the dopesheet.
+    await frame.fill('6');
+    await eye('Hide c on c').click();
+    await expect(eye('Show c on c')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.dopesheet-key.hides')).toHaveCount(1);
+    // Showing the mesh at frame 12 keys that image there.
+    await frame.fill('12');
+    await eye('Show c2 on c').click();
+    await expect(eye('Hide c2 on c')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.attachment-track-row .dopesheet-key')).toHaveCount(2);
+    // The eyes follow the playhead: hidden at frame 6, the setup image before the first key.
+    await frame.fill('6');
+    await expect(eye('Show c2 on c')).toHaveAttribute('aria-pressed', 'false');
+    await expect(eye('Show c on c')).toHaveAttribute('aria-pressed', 'false');
+    await frame.fill('0');
+    await expect(eye('Hide c on c')).toHaveAttribute('aria-pressed', 'true');
+
+    // The keys are saved, and the setup pose still draws the first image.
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => saved().animations[0].slots[saved().slots.find(s => s.name === 'c')!.id]?.attachment)
+      .toEqual([{ time: 6 / doc.fps, name: null }, { time: 12 / doc.fps, name: 'c2' }]);
+    expect(saved().slots.find(s => s.name === 'c')?.attachmentName).toBe('c');
+    expect((await page.evaluate(() => window.__boneworkDebug.state())).error).toBeNull();
   } finally { await app.close(); }
 });

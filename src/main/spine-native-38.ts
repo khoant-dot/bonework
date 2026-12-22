@@ -264,6 +264,19 @@ export interface Spine38NotExported {
   animations: string[];
 }
 
+/** The bones a weighted attachment of a project is bound to, in the order they were bound. */
+export interface Spine38Binding {
+  /** `skin` is the full name of the skin, null for an attachment that is in no skin. */
+  skin: string | null;
+  slot: string;
+  key: string;
+  bones: string[];
+  /** Those of `bones` that weigh on no vertex. An export does not name them. */
+  idle: string[];
+  /** For each vertex and each of `bones`: its weight, and the vertex in its space as x, y. */
+  vertices?: { weights: number[]; coords: number[] }[];
+}
+
 interface RawSkeleton {
   __class: 'Skeleton';
   name: string;
@@ -1026,6 +1039,28 @@ export function spine38NotExported(sk: RawSkeleton): Spine38NotExported {
 }
 
 /**
+ * The bones of every attachment that is bound to more than one, in bind order. Spine lists the bones in its Weights
+ * view in that order and sorts the triangles of a mesh by it, and its JSON names only the bones that weigh on a
+ * vertex. With `withVertices` also what the project stores per vertex, for a save that has to keep it.
+ */
+export function spine38Bindings(sk: RawSkeleton, withVertices = false): Spine38Binding[] {
+  const all = [
+    ...sk.defaultAttachments.filter(att => !att.skin).map(att => ({ att, skin: null as string | null })),
+    ...sk.skins.flatMap(skin => (skin.attachments ?? []).map(att => ({ att, skin: skinFullName(skin) as string | null }))),
+  ];
+  return all.flatMap(({ att, skin }): Spine38Binding[] => {
+    const weights = att.weights;
+    if (!weights || weights.bones.length < 2 || att.weighted === false || !att.slot || att.__class === 'SkinPlaceholder') return [];
+    const bones = weights.bones.map(bone => bone.name);
+    const idle = bones.filter((_, k) => weights.vertices.every(vertex => !vertex.weights[k]));
+    return [{
+      skin, slot: att.slot.name, key: att.placeholder ? att.placeholder.name : att.name, bones, idle,
+      ...(withVertices ? { vertices: weights.vertices.map(vertex => ({ weights: Array.from(vertex.weights), coords: Array.from(vertex.coords) })) } : {}),
+    }];
+  });
+}
+
+/**
  * The skins each skin constraint of a skeleton is bound to. Spine exports a constraint as a skin constraint when
  * it is bound to a skin, also when that skin does not list it, which is how Spine's project import leaves it.
  */
@@ -1649,6 +1684,13 @@ export function skeletonToSpine38Json(sk: RawSkeleton, version: string, fps: num
     skeletonMeta.height = shortestFloat32(sk.bounds.h);
   }
   if (sk.audioPath) skeletonMeta.audio = sk.audioPath;
+  // What the project knows and Spine's JSON has no place for. Bonework keeps it in the document: for its own
+  // export, which leaves out what Spine would, and for a save, which binds the bones the way they were.
+  const notExported = spine38NotExported(sk), bindings = spine38Bindings(sk);
+  const projectData: Record<string, unknown> = {};
+  if (notExported.attachments.length + notExported.skins.length + notExported.animations.length > 0) projectData.notExported = notExported;
+  if (bindings.length > 0) projectData.bindings = bindings;
+  if (Object.keys(projectData).length > 0) skeletonMeta.bonework = projectData;
 
   const root: Record<string, unknown> = {
     skeleton: skeletonMeta,

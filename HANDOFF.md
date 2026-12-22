@@ -1,5 +1,194 @@
 # Bonework — Cross-Agent Handoff State
 
+## 0.28.39 — 2026-12-22 (+07), released
+
+Released when the user asked for it, after testing the EXE: one commit on `main` after the 0.28.35 commit, tag
+`v0.28.39`, and a GitHub release with `Bonework-0.28.39-portable.exe` (131,842,192 bytes, SHA256
+`6A29A845C81FE47C8F1581DC63C24DA671E5A63378D84D35D64F698903F8753C`) and notes in English and Vietnamese. The tag
+starts the macOS workflow, which attaches the DMG and ZIP files. The EXE was built from these sources with
+`npm run dist:win:release` (`dist/` is not in git).
+The numbers 0.28.36 to 0.28.38 were local builds only (parts 1 to 5; part 6 without the filling project tree;
+part 6 complete) and do not exist on GitHub.
+How the user works on this project: a change, a new patch number, the EXE, both smoke scripts, then the user
+tests the EXE; git only when the user asks. `dist/` keeps only the newest EXE: once a new build has passed its
+smoke scripts the older EXE files are deleted (the user's standing request of 2026-12-22), except one that is
+running.
+`scripts/smoke-portable.ps1` reads `work/smoke-export-<version>.json`, so run `smoke-export-package.mjs` first.
+Right after a build the first start of the packaged app can be slow: with another Bonework open it took 6.5 s
+to show the project (1.5 s on the next start), and the export smoke gives up on the window title after 5 s.
+That failure is the timeout, not the app: run the script again. Both smoke scripts leave a Bonework that they
+did not start alone (checked with a second instance started by hand).
+A release is the commit, the push to `main`, the tag and the GitHub release with notes in English and
+Vietnamese. A source change needs a new build and both smoke scripts again.
+
+### 1. The two Spine limits of 0.28.35 are fixed
+- **Bind order of weighted meshes.** A `.spine` save keeps the order in which bones are bound, and a bone that is
+  bound without any weight. The reader passes it on as `skeleton.bonework.bindings` in the JSON it returns;
+  `readSpineJson` turns names into ids (`doc.extras.bindings`); the save turns them back and also hands the
+  writer the weights as the file stores them (`storedWeights`). For a bone a vertex does not name, Spine stores
+  a position that depends on the history of the project and cannot be recomputed, so the writer keeps the stored
+  value for a vertex that was not changed, and writes the vertex's setup position (plain bone transforms) only
+  for a changed vertex or a newly bound bone. Code: `spine38Bindings` in `src/main/spine-native-38.ts`,
+  `buildVerticesInfo` in `src/main/spine-native-38-write.ts`, `src/main/spine-save.ts`.
+- **Export switch.** Bonework's own export leaves out the skins, animations and attachments that Spine keeps
+  out (`withoutNotExported` in `src/core/spine-project-data.ts`, called first in `exportSkeleton`), and a rename
+  in Bonework keeps the switch (`doc.extras.notExported` holds ids; `renameAttachmentRefs`).
+- Checked: real saves of copies of the 21 Spine examples: 505 of 505 weighted attachments keep the same bones in
+  the same order and every stored weight and position (was 393); the 71 studio projects: 16 of 16. Spine 3.8.75
+  exports the saved copy of mix-and-match-pro and the original to the same attachments, triangles included.
+- Left open: deform keys of a hidden attachment are left out of the export by inference from the runtime, not
+  compared with a Spine export; an attachment key in an animation that names a hidden attachment is exported as
+  it is; a bone renamed in Bonework keeps its place in the bind order but gets a computed stored position.
+
+### 2. Constraints: click a bone instead of looking for its name
+- New: `src/ui/BonePick.tsx` (pick request, `PickButton`, `BoneChips`), pick mode in `Viewport` (banner, ring
+  and name on the bone under the pointer, excluded bones marked), state in `App` (`bonePick`, `pickBone`,
+  `chooseBone`; Esc cancels; a click on a bone in the tree answers a pick too).
+- The Constraints folder has three buttons, `+ IK`, `+ Transform`, `+ Path` (aria-labels `New IK constraint`
+  and so on), in place of the type list and New. With a bone selected a new IK or transform constraint waits at
+  once for a click on its target; without one the first click chooses the bone. For IK a click on empty space
+  makes a target bone there (`addIkConstraintAt` in `src/core/edit-ik.ts`, one undo step). Two selected bones
+  that are parent and child start a two-bone chain. The lists by name are still there.
+- An open constraint shows its bones as chips (click selects the bone) and its target with a pick button; the
+  transform target can now be changed (`changeTransformConstraint` takes `targetId`).
+- The list numbers the constraints in the order they apply, shows the kind as an icon and offers its search box
+  from four constraints on. Help texts (`HelpWindow`) describe the new flow.
+- e2e: `newConstraint` in `e2e/fixtures.ts` presses the new buttons; `ui-readability.spec.ts` builds four
+  constraints because of the search box.
+
+### 3. The dopesheet follows the work
+- Selecting a bone or slot, or editing a timeline outside the dopesheet (viewport, properties, a constraint
+  panel, undo of one bone) scrolls its rows into view; rows that already show leave the view alone, and so do
+  actions in the dopesheet itself. Rules and tests: `src/ui/dopesheet-follow.ts`,
+  `tests/ui/dopesheet-follow.test.ts`; wiring in `src/ui/Dopesheet.tsx`. Each track carries `source`, the
+  timeline it was read from, and a changed object identity marks an edited row.
+- Rows are exactly 24px now (`.dopesheet .dopesheet-row`, border included). Before, a 1px border on a scaled
+  display made a row 23.57px while the code counted 24.
+
+### 4. Dopesheet zoom, red hidden keys, the Tree eye while animating
+- **Zoom.** The width of a frame is a state of the dopesheet (2 to 56px, 14 by default, kept when another
+  animation opens). Ctrl or Alt + wheel anywhere, or the plain wheel over the frame ruler, zooms around the
+  pointer; the plain wheel over the rows still scrolls them. Three toolbar buttons: `Zoom dopesheet out`,
+  `Zoom dopesheet in`, `Fit dopesheet to keys`. The ruler numbers and the grid follow the zoom. Rules and tests:
+  `src/ui/dopesheet-zoom.ts`, `tests/ui/dopesheet-zoom.test.ts`.
+- **Red.** An attachment key that hides the image (`name: null`) has class `hides` and is red, and the Hidden
+  stretch after it is red too (`src/ui/dopesheet.css`).
+- **Tree eye.** In Animate every attachment keeps its eye. It shows what the slot draws at the playhead, and a
+  click keys the slot at that frame: this image, or hidden when it is the drawn one (`toggleAttachmentVisible`
+  in `App`, `shownBySlot` / `keyedBySlot` from `Sidebar` to `BoneTree`). The selection does not change; the
+  dopesheet follows to the slot's attachment row. A dot marks the image keyed at the playhead; the eye is red
+  when the slot is keyed hidden there. `e2e/slot-tree.spec.ts` was rewritten for this (before, the eye was a
+  setup-only control and the test said so).
+
+### 5. Keyboard: Left / Right to the next key, Alt + arrow to move keys, Tab for Setup / Animate
+All three are in the window key handler of `App` (`onKeyRef`), after the text-field check.
+- **Left / Right** (Animate): the playhead goes to the nearest key on that side, over every key of the animation
+  (the dots of the `All keys` row), and playback stops. No key on that side: nothing happens. Rule and tests:
+  `src/ui/key-step.ts`, `tests/ui/key-step.test.ts`.
+- **Alt + Left / Right** (Animate, keys selected in the Dopesheet): the selected keys move one frame, with the
+  same function as a key drag (`moveSelectedTimelineKeys`), one undo step for each press. The request could be
+  read as either of these two, so both exist; the plain arrows have the reading that looked more likely.
+- A field, a slider, a radio and a list keep their arrows (`usesArrowKeys` in `src/ui/input.ts`), and so does
+  anything inside a dialog.
+- **Tab**: the same as the Setup / Animate button (`toggleMode`). A text field keeps Tab (it still commits and
+  goes to the next field, which many e2e tests use), and so does a dialog; Shift + Tab is untouched. Elsewhere
+  Tab no longer moves the keyboard focus: that is the price of the shortcut.
+- The switch now comes back to the animation and the frame that Animate was left at (`lastAnimate`, written in
+  `selectAnimation`); before, it always opened the first animation at frame 0.
+- `e2e/timeline-shortcuts.spec.ts` covers the three. With the two handlers switched off it fails 3 of 3.
+
+### 6. Slot panel without the name rows; no empty panel for a bone
+- The slot panel (`SlotPanel`) no longer has the two name rows (slot name with rename / duplicate / delete,
+  attachment name with rename / delete). The user found them redundant with the Tree.
+- Nothing was lost: a name changes in the Tree (F2 or a double click, as before), and `SlotActions` is now a
+  group of icon buttons in the Tree heading row, where `BoneActions` already was. It follows the Tree selection:
+  a slot gives `Duplicate slot` and `Delete slot`; an attachment picked in the Tree gives `Delete attachment`
+  (disabled when a skin that is not being edited owns it). Before, `Delete attachment` acted on the attachment
+  the panel edited, which in Animate is the drawn one and not the picked one. Confirmations are modal dialogs
+  (`Confirm slot deletion`, `Confirm attachment deletion`), as for a bone. While a slot is selected the bone
+  actions of its bone are not shown.
+- `Add clipping` and `Add bounding box` moved from the `Polygons` row of the properties panel to the Tree
+  heading row (group `Add polygon`; Setup, a bone selected, no slot selected: the same condition as before).
+- With no slot selected the slot section draws nothing: no `Slot & attachment` heading, no `Select a slot`.
+  The properties section and its splitter are not rendered at all then (`showProperties` in `Sidebar`), unless
+  the easing panel of one selected key has to be shown.
+- The project tree then fills the rest of the right column (class `fill`), so a long Draw Order list shows as
+  many rows as fit. The first version left that space empty to keep the layout still, and the user asked for
+  the space. When a slot is picked the panel comes back and the tree gets shorter; a layout effect scrolls the
+  picked Draw Order row into view so that it does not end up hidden.
+- `e2e/structure-management.spec.ts` was rewritten for this and failed before the change on the first new
+  assertion (the properties region still existed for a bone).
+
+### 7. A skin from a folder of PNGs (top bar), and new images drawn at once
+The user understood skins after an explanation, said that one image at a time is fine for a few and asked for a
+bulk way: one button in the top bar that takes a folder.
+- Top bar, after the skin box and `+`: `Skin images from folder…` (icon `skinFolder`). It opens a folder dialog
+  (`imageFolderDialog`, channel `dialog:image-folder`, new in `shared/api.ts`, `preload.ts`, `main.ts`), lists
+  the PNGs below the folder and gives the skin being viewed its own attachment for every image whose name
+  matches. While the default skin is viewed the folder becomes a new skin called like the folder, because the
+  default skin holds what every skin falls back to. One undo step; a notice says how many images were set and
+  lists the PNGs that matched nothing; a folder with no match changes nothing and says so.
+- `src/core/skin-folder.ts`: `matchSkinFolder` (which file goes to which slot and key), `applySkinFolder`,
+  `imagesNoLongerDrawn`, `addSkinNamedAfter`. Matching compares the end of the path without letter case: the
+  file name must equal the last part of the image name or of the key, and folders before it decide between
+  images that share a file name. A file goes only to the attachments it fits best. The PNG is stored as
+  `<skin name>/<path below the folder>`, never under a name that another attachment draws (letter case
+  ignored, because image files are case-insensitive on Windows).
+- What the skin gets: a region is a copy of the original (place, rotation, scale, colour) with the new image
+  and its pixel size. A mesh of another skin becomes a linked mesh of it (deform inherited), so vertices,
+  weights and deform keys are shared; a mesh the skin already owns keeps its own vertices and only changes
+  image. The original is the skin's own attachment, else the default skin's, else the first other skin's.
+  Images that the replaced attachments drew and nothing draws any more are dropped from the project.
+- Bug found on the way, older than this work: the viewport drew in a layout effect and uploaded textures in a
+  passive effect, so an edit that brought new images (`Add PNGs…`, `Set image`, this import) was drawn before
+  its textures existed, as magenta "missing image" boxes that stayed until something else redrew. The renderer
+  and its textures are now set up in layout effects declared before the drawing one (`Viewport.tsx`).
+  `e2e/skin-folder.spec.ts` checks the pixels: 352,216 placeholder pixels before the fix, none after.
+- Help: the skins topic's tip describes the button (topics keep four steps).
+- Tests: `tests/core/skin-folder.test.ts` (9), `e2e/skin-folder.spec.ts` (2), each seen failing first.
+- Not covered: a file that fits two different images equally (a lone `left.png` for `arm/left` and `leg/left`)
+  goes to both; image names are not matched by anything but the name (no prefix or suffix rules).
+
+### Verified on these sources (2026-12-22)
+- Packaged 0.28.39: `scripts/smoke-export-package.mjs` passed (supplied JSON imported, 22 vertices traced, Unity
+  bundle exported, settings saved and read back) and `scripts/smoke-portable.ps1` passed (the portable EXE
+  opened the supplied JSON). Nobody has used the new features by hand in the packaged app yet.
+- `npm run typecheck`: clean. `npx vitest run --maxWorkers=4`: 101 files passed, 4 skipped; 738 tests passed,
+  6 skipped (after part 7).
+- Built app driven with Playwright (scratch scripts, not in the repo): IK target by a click on a bone in the
+  viewport, transform target by a click in the tree, Esc, IK onto empty space, target change and undo; dopesheet
+  jump on tree selection, on a property edit after scrolling away, on a viewport drag, and no movement when a
+  key is dragged in the dopesheet; zoom by the buttons, by Ctrl + wheel (the key under the pointer stays), by
+  the wheel over the ruler, Fit, a key drag at another zoom, and the Tree eye keying a hidden key.
+- e2e, only the 14 specs that touch constraints and the dopesheet (advanced-ik-graph, animation-ui, closed-path,
+  dopesheet-multiselect, dopesheet-retime, edit-path, events-constraints, graph-multiselect, ik-deform,
+  path-deform, path-topology, project-tree-help, right-panel-tour, ui-readability): 27 passed, 1 skipped (the
+  dopesheet-retime test that needs a studio file outside the repo). This run was before part 4.
+- e2e after part 4, the 13 specs that use the dopesheet or the Tree eye (animation-ui, dopesheet-multiselect,
+  dopesheet-retime, graph-clipboard, interaction-upgrade, mix-preview, project-tree-help, skin-placeholders,
+  slot-tree, two-color-tint, ui-readability, ui-redesign, workspace-controls): 35 passed, 2 skipped (both need
+  a studio file outside the repo), 1 failed: the guide test wants four steps in every help topic and the
+  dopesheet topic had six. The new help text moved into the tip; `project-tree-help.spec.ts` then passed 5 of 5.
+  Every help topic must keep exactly four steps.
+- e2e after part 5, the 21 specs that press Tab or an arrow key or use the mode switch (the new
+  `timeline-shortcuts` among them): 41 passed, 2 skipped (they need a studio file outside the repo), 0 failed.
+- e2e after part 6, the 11 specs that touch the slot panel, the Tree heading actions or the polygon buttons
+  (edit-bones, mesh-weights, nuoc-mesh, project-tree-help, right-panel-tour, slot-tree, structure-management,
+  ui-readability, skin-placeholders, polygon, timeline-shortcuts): 32 passed, 1 skipped, 0 failed. Unit suite
+  and typecheck were run again after part 6 with the same result as above.
+- After the filling project tree: structure-management, project-tree-help, right-panel-tour, slot-tree,
+  ui-readability, skin-placeholders: 18 passed, 0 failed; unit suite and typecheck unchanged.
+- e2e after part 7, the 10 specs around the viewport, skins, help and the top bar (skin-folder,
+  skin-placeholders, edit-bones, ghosting, mix-preview, project-tree-help, ui-readability,
+  structure-management, slot-tree, timeline-shortcuts): 35 passed, 1 skipped, 0 failed.
+- Part 7 in the built app (scratch script): the supplied sample project with a folder of recoloured copies of
+  its images: 3 images set, 6 PNGs listed as unmatched (the rig draws 3 of the 8 images), the recoloured art
+  drawn in place at once, default skin unchanged, 210 ms. The same run against the packaged
+  `dist/win-unpacked/Bonework.exe` of 0.28.39 gave the same result.
+
+Not done: the full e2e suite, the 72-project Spine batch, QA by hand in the packaged app, a rig with meshes
+and several skins through the folder import (the linked-mesh path is covered by unit tests only).
+
 ## Takeover by Claude Code — 2026-12-21 (+07), version 0.28.35
 
 Released as `v0.28.35` on 2026-12-21 at the user's request: one commit on `main`, the Windows EXE attached to
@@ -64,18 +253,10 @@ Files touched in this takeover: `src/main/spine-native-38.ts`, `src/main/spine-n
 `HANDOFF.md`. The other modified files are Antigravity's and Codex's part of 0.28.35.
 
 ### Known limits
-- Bonework's own JSON/atlas export does not honour Spine's Export switch; only an in-place `.spine` save keeps
-  it, and an item renamed in Bonework loses it.
+(The Export switch limit and the bind-order limit of weighted meshes that stood here are fixed after 0.28.35: see
+the section at the top.)
 - A default-skin attachment with both a name other than its key and an image path loses that name (a Spine
   project cannot hold it either: Spine renames it on import).
-- Weighted meshes: the order in which bones are bound (the order of the Weights view, which decides which
-  triangles of one mesh are drawn on top) cannot always be told from the vertices. When no vertex names two of
-  the bones together, a save may bind them in another order, and a bone that is bound without any weight is
-  dropped. Checked without Spine (write, read back, compare the bound bones): the 71 studio projects hold 16
-  weighted attachments and all 16 keep their bind order; in the 21 examples 112 of 505 change (mix-and-match-pro
-  106, raptor-pro 2, stretchyman-pro 2, tank-pro 2). Fix idea: carry the original bind order as save metadata
-  like `notExported`, and write the vertex position in the setup space of every bound bone (today zeros for a
-  bone the vertex does not name, which is also what Spine's own JSON import writes).
 - Triangle order inside one bone group is not stable in Spine itself: Spine sorts the triangles of a weighted
   mesh by the bone that weighs most (last bound bone first) and reverses each group every time it loads a
   project. A Bonework save keeps the stored order, so Spine exports the same order before and after it. One mesh
@@ -90,7 +271,7 @@ Files touched in this takeover: `src/main/spine-native-38.ts`, `src/main/spine-n
 
 ### Next
 1. If wanted: re-run the e2e suite and the 72-project Spine batch on the final sources; packaged-app QA by hand.
-2. Next Spine 3.8 parity task: keep the bind order of weighted meshes on save (see limits).
+2. Done after 0.28.35 (see the top section): bind order of weighted meshes, Export switch in Bonework's export.
 
 
 > **Last updated:** 2026-12-19 16:05 (+07) by **Gemini / Antigravity**
@@ -138,6 +319,8 @@ Files touched in this takeover: `src/main/spine-native-38.ts`, `src/main/spine-n
 - `0.28.31`: **Graph curve editing for `twoColor` timelines** (7 light/dark channels, Bézier/stepped handles, Sidebar `CurvePanel`) + GitHub Public repo + automated macOS CI.
 - `0.28.32`: **Inline & `F2` rename** for bones, slots & image attachments in Setup + Animate + macOS `Spine.app` picker & ad-hoc codesigning.
 - `0.28.33`: **60 FPS playback perf**, **Setup image/slot move & reparenting**, **drag-from-anywhere** (`V/C/X/Z`), **resizable Spine workspace + 3-button tree filters**, and **Spine 4.x-style Welcome screen**.
+- `0.28.39` (0.28.36 to 0.28.38 were local builds): bind order and Export switch of Spine projects kept, constraints set by a click on a bone, dopesheet follow + zoom + red hidden keys, Tree eye keys visibility, Left / Right / Tab shortcuts, slot panel without name rows, project tree fills the column, a skin from a folder of PNGs.
+- `0.28.35`: Save into `.spine`, wider native `.spine` reading, tight atlas packing, delete in the project tree.
 - `0.28.34`: **Native zero-CLI `.spine` 3.8 reader**, **Bonework MCP server** (11 tools), **smooth Delaunay hair mesh grid + chain weights + WebGL2 mipmaps**, and **Blender-style Individual Origins multi-bone rotation**.
 
 ## Prioritized Next Backlog (`0.28.34+`)

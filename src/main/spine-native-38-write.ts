@@ -23,7 +23,8 @@ import type {
 import { parseCurveJson } from '../io/spine-json/curves';
 import { encodeDrawOrder } from '../io/spine-json/draw-order';
 import { decodeMeshVertices } from '../io/spine-json/mesh';
-import { DEFORM_BLOCK, type Spine38ConstraintSkins, type Spine38NotExported } from './spine-native-38';
+import { createSetupPose, inverseTransformPoint, transformPoint, updateWorldTransforms, type BoneWorld } from '../core/pose';
+import { DEFORM_BLOCK, type Spine38Binding, type Spine38ConstraintSkins, type Spine38NotExported } from './spine-native-38';
 
 const SPINE_38_VERSION = '3.8.75';
 
@@ -395,6 +396,15 @@ export interface Spine38SkeletonInput {
   notExported?: Spine38NotExported;
   /** The skins each skin constraint was bound to in the project, for a skin constraint that no skin lists. */
   constraintSkins?: Spine38ConstraintSkins;
+  /** The bones weighted attachments are bound to in the project, by the names the document has now. */
+  bindings?: Spine38Binding[];
+  /** What the project file stores per vertex for its weighted attachments, by the names in that file. */
+  storedWeights?: Spine38Binding[];
+}
+
+/** Whether two numbers are the same 32-bit float, one of them read back from its shortest decimal form. */
+function sameFloat(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
 /**
@@ -619,8 +629,23 @@ function writeOneSkeleton(
 
   // Build OutAttachment helper
   const boneIds = doc.bones.map(b => b.id);
+  const attachmentKey = (skin: string | null | undefined, slot: string, key: string): string => `${skin ?? ''}\0${slot}\0${key}`;
+  const bindings = new Map((skInput.bindings ?? []).map(item => [attachmentKey(item.skin, item.slot, item.key), item]));
+  const storedWeights = new Map((skInput.storedWeights ?? []).map(item => [attachmentKey(item.skin, item.slot, item.key), item]));
+  const boneIndex = new Map(doc.bones.map((b, i) => [b.id, i]));
+  let setupWorld: BoneWorld[] | null = null;
+  /** The setup transform of a bone, from its own values and its parents' alone, as Spine binds with. */
+  const worldOf = (bone: OutBone): BoneWorld | undefined => {
+    if (!setupWorld) {
+      const pose = createSetupPose(doc);
+      updateWorldTransforms(doc, pose);
+      setupWorld = pose.world;
+    }
+    return setupWorld[boneIndex.get(bone.bone.id) ?? -1];
+  };
   const buildVerticesInfo = (
     slot: OutSlot,
+    identity: string,
     meshVerts: MeshAttachment['vertices'] | null,
     rawVerts?: unknown,
     rawVertCount?: number,
@@ -661,22 +686,82 @@ function writeOneSkeleton(
       };
     }
     const vc = decoded.influences.length;
-    const uniqueBoneIds = bindOrder(decoded.influences.map(inf => inf.boneIds.filter(bid => boneById.has(bid))));
+    const named = bindOrder(decoded.influences.map(inf => inf.boneIds.filter(bid => boneById.has(bid))));
+    let uniqueBoneIds = named;
+    const binding = bindings.get(identity);
+    if (binding) {
+      // The order the project bound the bones in. A bone that weighed on a vertex there and that the document no
+      // longer names was taken off the mesh in Bonework; one that weighed on none stays bound. Bones that were
+      // bound in Bonework come last.
+      const stillNamed = new Set(named), idle = new Set(binding.idle);
+      const kept = new Set(binding.bones.flatMap(name => {
+        const id = boneByName.get(name)?.bone.id;
+        return id !== undefined && (stillNamed.has(id) || idle.has(name)) ? [id] : [];
+      }));
+      uniqueBoneIds = [...kept, ...named.filter(id => !kept.has(id))];
+    }
     if (uniqueBoneIds.length === 0) uniqueBoneIds.push(slot.bone.bone.id);
     const weightBones = uniqueBoneIds.map(id => boneById.get(id)!);
     const localIdx = new Map<string, number>(uniqueBoneIds.map((id, idx) => [id, idx]));
     const nb = weightBones.length;
+    const stored = storedWeights.get(identity);
+    const storedVertices = stored?.vertices?.length === vc ? stored.vertices : null;
+    /** For each bone bound here, its place among the bones the project file bound, or -1. */
+    const storedIdx = stored && storedVertices ? weightBones.map(b => stored.bones.indexOf(b.bone.name)) : null;
     const vws: Array<{ weights: number[]; coords: number[] }> = [];
     for (let v = 0; v < vc; v++) {
       const inf = decoded.influences[v];
       const wArr = new Array<number>(nb).fill(0);
       const cArr = new Array<number>(nb * 2).fill(0);
+      const namedHere = new Set<number>();
       for (let k = 0; k < inf.boneIds.length; k++) {
         const bi = localIdx.get(inf.boneIds[k]);
         if (bi === undefined) continue;
+        namedHere.add(bi);
         wArr[bi] = inf.weights[k] ?? 0;
         cArr[bi * 2] = inf.xs[k] ?? 0;
         cArr[bi * 2 + 1] = inf.ys[k] ?? 0;
+      }
+      if (namedHere.size < nb) {
+        // Spine holds every vertex in the space of every bound bone and uses that when weight is painted onto a
+        // bone later. A vertex that is as the project file has it keeps what the file stores; any other gets the
+        // place it has in the setup pose, which is what Spine stores when it binds a bone.
+        const sv = storedVertices?.[v];
+        const unchanged = sv !== undefined && storedIdx !== null
+          && sv.weights.every((w, k) => !w || storedIdx.some((si, bi) => si === k && namedHere.has(bi)))
+          && [...namedHere].every(bi => {
+            const si = storedIdx[bi];
+            if (!wArr[bi]) return si < 0 || !sv.weights[si];
+            return si >= 0 && sameFloat(sv.weights[si], wArr[bi])
+              && sameFloat(sv.coords[si * 2], cArr[bi * 2]) && sameFloat(sv.coords[si * 2 + 1], cArr[bi * 2 + 1]);
+          });
+        let world: [number, number] | null | undefined;
+        for (let bi = 0; bi < nb; bi++) {
+          if (namedHere.has(bi)) continue;
+          const si = storedIdx?.[bi] ?? -1;
+          if (unchanged && sv && si >= 0) {
+            cArr[bi * 2] = sv.coords[si * 2] ?? 0;
+            cArr[bi * 2 + 1] = sv.coords[si * 2 + 1] ?? 0;
+            continue;
+          }
+          if (world === undefined) {
+            let x = 0, y = 0, sum = 0;
+            for (const from of namedHere) {
+              const w = wArr[from], m = worldOf(weightBones[from]);
+              if (!w || !m) continue;
+              const [px, py] = transformPoint(m, cArr[from * 2], cArr[from * 2 + 1]);
+              x += px * w; y += py * w; sum += w;
+            }
+            world = Math.abs(sum) > 1e-9 ? [x / sum, y / sum] : null;
+          }
+          const m = worldOf(weightBones[bi]);
+          if (!world || !m) continue;
+          try {
+            [cArr[bi * 2], cArr[bi * 2 + 1]] = inverseTransformPoint(m, world[0], world[1]);
+          } catch {
+            // A bone with zero scale has no space to place the vertex in.
+          }
+        }
       }
       vws.push({ weights: wArr, coords: cArr });
     }
@@ -723,7 +808,7 @@ function writeOneSkeleton(
       };
     }
     if (att.type === 'mesh') {
-      const vInfo = buildVerticesInfo(os, att.vertices);
+      const vInfo = buildVerticesInfo(os, attachmentKey(skin?.fullName, os.slot.name, key), att.vertices);
       return {
         classId: 0x2e,
         slot: os,
@@ -759,7 +844,7 @@ function writeOneSkeleton(
       const vc = typeof raw.vertexCount === 'number'
         ? raw.vertexCount
         : (Array.isArray(raw.vertices) ? Math.floor(raw.vertices.length / 2) : 0);
-      const vInfo = buildVerticesInfo(os, null, raw.vertices, vc);
+      const vInfo = buildVerticesInfo(os, attachmentKey(skin?.fullName, os.slot.name, key), null, raw.vertices, vc);
       return {
         classId: cid,
         slot: os,

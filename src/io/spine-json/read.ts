@@ -2,8 +2,8 @@ import { WHITE } from '../../core/color';
 import type { Id } from '../../core/ids';
 import {
   createBone, createRegion, createSkin, createSlot,
-  type Attachment, type BlendMode, type Bone, type MeshAttachment, type PreservedData, type RegionAttachment,
-  type SkeletonDoc, type Skin, type Slot, type TransformMode,
+  type Animation, type Attachment, type AttachmentRef, type BlendMode, type Bone, type MeshAttachment, type PreservedData,
+  type RegionAttachment, type SkeletonDoc, type Skin, type Slot, type TransformMode,
 } from '../../core/model';
 import { SpineFormatError } from './errors';
 import {
@@ -38,8 +38,8 @@ export function readSpineJson(text: string): SpineReadResult {
   slots.forEach((s, i) => { if (!slotIndex.has(s.name)) slotIndex.set(s.name, i); });
   const names: SkeletonNames = { bones: boneByName, slots, slotIndex };
   const skins = readSkins(field(root, 'skins'), names, bones.map(b => b.id), warnings);
-  const extras = readExtras(root, warnings);
   const animations = readAnimations(field(root, 'animations'), names, warnings);
+  const extras = { ...readExtras(root, warnings), ...readProjectData(metadata, bones, slots, skins, animations) };
   return {
     doc: { bones, slots, skins, animations, fps, extras },
     warnings,
@@ -47,6 +47,45 @@ export function readSpineJson(text: string): SpineReadResult {
     imagesPath: images === undefined || images === '' ? null : images,
     ...(atlasPremultiplied === undefined ? {} : { atlasPremultiplied }),
   };
+}
+
+/**
+ * What Bonework's reader of a Spine project adds under `skeleton.bonework`: the Export switches and the bones meshes
+ * are bound to, by name. Here they turn into ids. A name that is not in the skeleton is skipped; `skin: null` is
+ * the default skin.
+ */
+function readProjectData(
+  metadata: unknown, bones: readonly Bone[], slots: readonly Slot[], skins: readonly Skin[], animations: readonly Animation[],
+): Pick<PreservedData, 'notExported' | 'bindings'> {
+  if (!isObject(metadata)) return {};
+  const first = <T extends { id: Id; name: string }>(list: readonly T[]): Map<string, Id> => {
+    const map = new Map<string, Id>();
+    for (const item of list) if (!map.has(item.name)) map.set(item.name, item.id);
+    return map;
+  };
+  const boneIds = first(bones), slotIds = first(slots), skinIds = first(skins), animationIds = first(animations);
+  const idsOf = (value: unknown, ids: ReadonlyMap<string, Id>): Id[] =>
+    (Array.isArray(value) ? value : []).flatMap(name => typeof name === 'string' && ids.has(name) ? [ids.get(name)!] : []);
+  const refOf = (value: unknown): AttachmentRef | null => {
+    if (!isObject(value) || typeof value.slot !== 'string' || typeof value.key !== 'string') return null;
+    const skinId = skinIds.get(typeof value.skin === 'string' ? value.skin : 'default'), slotId = slotIds.get(value.slot);
+    return skinId === undefined || slotId === undefined ? null : { skinId, slotId, key: value.key };
+  };
+  const out: Pick<PreservedData, 'notExported' | 'bindings'> = {};
+  const hidden = metadata.notExported;
+  if (isObject(hidden)) {
+    out.notExported = {
+      skins: idsOf(hidden.skins, skinIds), animations: idsOf(hidden.animations, animationIds),
+      attachments: (Array.isArray(hidden.attachments) ? hidden.attachments : []).flatMap(item => refOf(item) ?? []),
+    };
+  }
+  if (Array.isArray(metadata.bindings)) {
+    out.bindings = metadata.bindings.flatMap(item => {
+      const ref = refOf(item);
+      return ref && isObject(item) ? [{ ...ref, boneIds: idsOf(item.bones, boneIds), idle: idsOf(item.idle, boneIds) }] : [];
+    });
+  }
+  return out;
 }
 
 function parseRoot(text: string): { root: JsonObject; skeleton: JsonObject; bones: unknown[] } {

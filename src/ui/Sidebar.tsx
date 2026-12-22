@@ -9,7 +9,7 @@ import { ProjectFolder } from './ProjectFolder';
 import { HelpButton } from './HelpWindow';
 import './project-tree.css';
 import { TransformFields } from './TransformFields';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Id } from '../core/ids';
 import { IconButton } from './IconButton';
 import type { RGBA } from '../core/color';
@@ -21,6 +21,7 @@ import type { BoneChannel } from '../core/edit-animation';
 import { SlotPanel, type MeshWeightActions } from './SlotPanel';
 import { CurvePanel } from './CurvePanel';
 import { IkPanel } from './IkPanel';
+import type { BonePicker } from './BonePick';
 import { EventPanel } from './EventPanel';
 import { suggestAnimationCopyName } from '../core/animation-management';
 import { SkinMembershipPanel } from './SkinMembershipPanel';
@@ -28,6 +29,7 @@ import { SkinActions } from './SkinActions';
 import { activeBoneFlags } from '../core/skin-activation';
 import { BoneTree } from './BoneTree';
 import { BoneActions } from './BoneActions';
+import { SlotActions } from './SlotActions';
 import { AnimationIcon, AttachmentIcon, SetupPoseIcon, SlotIcon, UiIcon, type UiIconName } from './icons';
 import { animationDuration } from '../core/animation';
 import { attachmentKind, slotNodes } from '../core/slot-tree';
@@ -70,6 +72,9 @@ interface Props {
   onDeleteSkin(id?: Id): void;
   selectedBoneId: Id | null;
   onSelectBone(id: Id): void;
+  /** Lets a constraint ask for a bone by a click in the viewport or the tree. */
+  bonePicker: BonePicker;
+  onAddIkAt(bones: Id[], world: readonly [number, number]): void;
   onReparentBone(id: Id, parentId: Id): void;
   onReparentSlot(slotId: Id, boneId: Id): void;
   onMoveAttachment(fromSlotId: Id, key: string, toSlotId: Id): void;
@@ -161,11 +166,9 @@ interface Props {
   onDuplicateBone(id: Id): void;
   onDeleteBone(id: Id): void;
   onRenameBone(id: Id, name: string): void;
-  onRenameSlot(name: string): void;
   onRenameSlotById(slotId: Id, name: string): void;
   onDuplicateSlot(): void;
   onDeleteSlot(id?: Id): void;
-  onRenameAttachment(key: string, name: string): void;
   onRenameAttachmentById(slotId: Id, key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
   renameToken: number;
@@ -186,6 +189,11 @@ const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length
 /** Transform values as shown: at most 4 decimals, so a pose sampled between frames does not print 16 digits. */
 const shown = (value: number) => String(Math.round(value * 10000) / 10000);
 type PropertySection = 'slots' | 'skins' | 'constraints' | 'events';
+const NEW_CONSTRAINTS: { kind: ConstraintKind; label: string; title: string }[] = [
+  { kind: 'ik', label: 'IK', title: 'New IK constraint: a bone or a two-bone chain reaches for a target bone' },
+  { kind: 'transform', label: 'Transform', title: 'New transform constraint: a bone copies the transform of a target bone' },
+  { kind: 'path', label: 'Path', title: 'New path constraint: a bone moves along a path' },
+];
 const CHANNEL_ICON: Record<BoneChannel, UiIconName> = { translate: 'translate', rotate: 'rotate', scale: 'scale', shear: 'shear' };
 const channels: { name: BoneChannel; label: string; fields: (keyof LocalTransform)[] }[] = [
   { name: 'rotate', label: 'Rotate', fields: ['rotation'] },
@@ -194,7 +202,7 @@ const channels: { name: BoneChannel; label: string; fields: (keyof LocalTransfor
   { name: 'shear', label: 'Shear', fields: ['shearX', 'shearY'] },
 ];
 
-export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspector, onResetInspectorWidth, onResizeScene, onResetSceneWidth, animations, selected, onSelect, doc, skin, previewSkin, images, pinnedSkinIds, onChangeSkinPins, selectedBoneId, onSelectBone, onChangeBone,
+export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChangeAxes, onResizeInspector, onResetInspectorWidth, onResizeScene, onResetSceneWidth, animations, selected, onSelect, doc, skin, previewSkin, images, pinnedSkinIds, onChangeSkinPins, selectedBoneId, onSelectBone, onChangeBone,
   showTree, showTransform, selectedBoneIds, onToggleBone, onReparentBone, onReparentSlot, onMoveAttachment, autoKey,
   animatedLocal, time, onCreateAnimation, onRenameAnimation, onDuplicateAnimation, onDeleteAnimation,
   onChangeSkinMembership,
@@ -212,13 +220,12 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights, onCreateSkin, onSetSkinImage, onCopySkinAttachment, onRemoveSkinAttachment,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
   onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
-  onDuplicateBone, onDeleteBone, onRenameBone, onRenameSlot, onRenameSlotById, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onRenameAttachmentById, onDeleteAttachment,
+  onDuplicateBone, onDeleteBone, onRenameBone, onRenameSlotById, onDuplicateSlot, onDeleteSlot, onRenameAttachmentById, onDeleteAttachment,
   renameToken, onRequestRename,
   selectedAttachmentKey, onSelectAttachment, onToggleAttachmentVisible }: Props) {
   const [section, setSection] = useState<PropertySection>('slots');
   const [expanded, setExpanded] = useState({ slots: true, skins: false, constraints: false, events: false });
   const [constraint, setConstraint] = useState<{ kind: ConstraintKind; name: string } | null>(null);
-  const [newKind, setNewKind] = useState<ConstraintKind>('ik');
   const [creating, setCreating] = useState<ConstraintKind | null>(null);
   const [eventName, setEventName] = useState<string | null>(null);
   const [renamingAnim, setRenamingAnim] = useState<{ id: Id; original: string } | null>(null);
@@ -341,11 +348,21 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
     add();
   };
   const activeConstraint = constraint && constraints.find(item => item.kind === constraint.kind && item.name === constraint.name);
+  // Two selected bones, one the parent of the other, start a two-bone IK chain; otherwise the chain is the selected bone.
+  const ikChain = useMemo((): Id[] => {
+    if (selectedBoneIds.length === 2) {
+      const [a, b] = selectedBoneIds.map(id => doc.bones.find(bone => bone.id === id));
+      if (a && b && b.parentId === a.id) return [a.id, b.id];
+      if (a && b && a.parentId === b.id) return [b.id, a.id];
+    }
+    return selectedBoneId ? [selectedBoneId] : [];
+  }, [doc.bones, selectedBoneIds, selectedBoneId]);
   const constraintKind = creating ?? activeConstraint?.kind;
   const propertyTitle = section === 'skins' ? `Skin · ${skin.name}` : section === 'events' ? `Event · ${eventName ?? 'Select an event'}`
     : section === 'constraints' ? creating ? `New ${creating === 'ik' ? 'IK' : creating} constraint` : activeConstraint?.name ?? 'Constraints'
     : 'Slot & attachment';
   const bone = doc.bones.find(b => b.id === selectedBoneId);
+  const selectedSlot = doc.slots.find(item => item.id === selectedSlotId);
   const activeBones = useMemo(() => activeBoneFlags(doc, previewSkin), [doc, previewSkin]);
   const animation = animations.find(a => a.id === selected);
   // A malformed animation must not take the whole list down with it, so a failed measurement just drops the badge.
@@ -356,6 +373,10 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
   const frameCount = (a: Animation): number | null => frameCounts.get(a.id) ?? null;
   const slotsByBone = useMemo(() => new Map(doc.bones.map(bone =>
     [bone.id, slotNodes(doc, previewSkin, bone.id)])), [doc, previewSkin]);
+  /** The attachment picked in the Tree on the selected slot, as the Tree lists it (with the skin that owns it). */
+  const pickedAttachment = selectedSlot && selectedAttachmentKey !== null
+    ? slotsByBone.get(selectedSlot.boneId)?.find(node => node.slot.id === selectedSlot.id)?.attachments.find(item => item.key === selectedAttachmentKey)
+    : undefined;
   const skinEntryMap = useMemo(() => {
     const map = new Map<string, Skin['entries'][number]>();
     const def = doc.skins[0];
@@ -394,6 +415,19 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
       </div>;
     });
   }, [expanded.slots, drawOrderSignature, doc.slots, slotIndexById, skinEntryMap, selectedSlotId, images]);
+  // While animating the Tree eyes show what each slot draws at the playhead. Both maps keep their identity until
+  // their content changes, so that playback does not redraw the whole tree on every frame.
+  const shownSignature = animation && slotStates ? slotStates.map(state => state.attachmentKey ?? '\u0001').join('\0') : null;
+  const shownBySlot = useMemo(() => shownSignature === null || !slotStates ? null
+    : new Map(doc.slots.map((slot, index) => [slot.id, slotStates[index]?.attachmentKey ?? null])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shownSignature, doc.slots]);
+  const playheadTime = Math.round(time * doc.fps) / doc.fps;
+  const keyedSignature = useMemo(() => !animation ? null : JSON.stringify(Object.entries(animation.slots ?? {}).flatMap(([slotId, timelines]) => {
+    const key = timelines.attachment?.find(item => Math.abs(item.time - playheadTime) < 1e-8);
+    return key ? [[slotId, key.name]] : [];
+  })), [animation, playheadTime]);
+  const keyedBySlot = useMemo(() => keyedSignature === null ? null : new Map(JSON.parse(keyedSignature) as [Id, string | null][]), [keyedSignature]);
   const treeHandlersRef = useRef({
     onSelectBone, onToggleBone, onReparentBone, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachmentVisible,
     onRenameBone, onRenameSlotById, onRenameAttachmentById,
@@ -428,6 +462,12 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
       : animation.slots?.[selectedColorCurveKey.slotId]?.color)
     : undefined;
   const colorCurveIndex = colorCurveKeys?.findIndex(key => Math.abs(key.time - selectedColorCurveKey!.time) < 1e-8) ?? -1;
+  // The slot section has something to show only for a selected slot, or for the easing of a selected key.
+  const showProperties = section !== 'slots' || !!selectedSlot || (!!curveKeys && curveIndex >= 0) || (!!colorCurveKeys && colorCurveIndex >= 0);
+  // The project tree gets shorter when the properties panel comes back: keep the slot that was just picked in view.
+  useLayoutEffect(() => {
+    projectTreeRef.current?.querySelector('.draw-order-slot.active')?.scrollIntoView({ block: 'nearest' });
+  }, [showProperties, selectedSlotId]);
   const byId = useMemo(() => new Map(doc.bones.map(b => [b.id, b])), [doc.bones]);
   const canParent = (candidate: Bone): boolean => {
     let current: Bone | undefined = candidate;
@@ -448,12 +488,24 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
           startVDrag(e, (dx, base) => onResizeInspector(dx, base), startW);
         }} />}
       {showTree && <section className="floating-tree-panel" aria-label="Tree panel">
+      {/* The actions follow the selection: a slot or an attachment picked in the Tree, else the selected bone. */}
       <div className="tree-heading-row"><h2 className="tree-heading">Tree · Bones</h2><HelpButton topic="bones" />
-        {selected === null && selectedBoneIds.length === 1 && <BoneActions key={selectedBoneIds[0]} doc={doc} boneId={selectedBoneIds[0]}
-          onDuplicate={onDuplicateBone} onDelete={onDeleteBone} />}
+        {selectedSlot ? <SlotActions key={`${selectedSlot.id}:${pickedAttachment?.key ?? ''}`} doc={doc} slot={selectedSlot}
+          attachmentKey={pickedAttachment?.key ?? null}
+          attachmentSkinId={pickedAttachment && (pickedAttachment.skinId === skin.id || pickedAttachment.skinId === doc.skins[0]?.id) ? pickedAttachment.skinId : null}
+          onDuplicateSlot={onDuplicateSlot} onDeleteSlot={() => onDeleteSlot()} onDeleteAttachment={onDeleteAttachment} />
+        : <>
+          {bone && !animation && <div className="bone-actions" role="group" aria-label="Add polygon">
+            <IconButton icon="clipping" label="Add clipping" title={`Add a clipping polygon on ${bone.name}`} onClick={() => onAddPolygon('clipping')} />
+            <IconButton icon="boundingbox" label="Add bounding box" title={`Add a bounding box on ${bone.name}`} onClick={() => onAddPolygon('boundingbox')} />
+          </div>}
+          {selected === null && selectedBoneIds.length === 1 && <BoneActions key={selectedBoneIds[0]} doc={doc} boneId={selectedBoneIds[0]}
+            onDuplicate={onDuplicateBone} onDelete={onDeleteBone} />}
+        </>}
       </div>
       <BoneTree bones={doc.bones} activeBones={activeBones} selectedIds={selectedBoneIds} setup={selected === null}
         slotsByBone={slotsByBone} selectedSlotId={selectedSlotId} selectedAttachmentKey={selectedAttachmentKey}
+        shownBySlot={shownBySlot} keyedBySlot={keyedBySlot}
         renameToken={renameToken}
         onSelect={stableTreeHandlers.onSelect} onToggle={stableTreeHandlers.onToggle} onReparent={stableTreeHandlers.onReparent}
         onReparentSlot={stableTreeHandlers.onReparentSlot} onMoveAttachment={stableTreeHandlers.onMoveAttachment}
@@ -569,8 +621,9 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         aria-orientation="horizontal" title="Drag to resize Animations list · double-click to reset"
         onDoubleClick={() => setAnimListHeight(132)}
         onPointerDown={e => startHDrag(e, animListHeight, false, h => setAnimListHeight(Math.max(54, Math.min(380, Math.round(h)))))} />
-      <div ref={projectTreeRef} className={`project-tree ${projectTreeHeight !== null ? 'resized' : ''}`}
-        style={projectTreeHeight !== null ? { height: projectTreeHeight } : undefined} aria-label="Project tree">
+      {/* Without a properties panel under it, the project tree takes the rest of the sidebar. */}
+      <div ref={projectTreeRef} className={`project-tree ${!showProperties ? 'fill' : projectTreeHeight !== null ? 'resized' : ''}`}
+        style={showProperties && projectTreeHeight !== null ? { height: projectTreeHeight } : undefined} aria-label="Project tree">
         <ProjectFolder label="Draw Order" icon="drawOrder" topic="attachments" count={drawOrder.length} active={section === 'slots'} expanded={expanded.slots}
           onSelect={() => chooseSection('slots')} onToggle={() => setExpanded(value => ({ ...value, slots: !value.slots }))}>
       <div className="draw-order-panel">
@@ -595,9 +648,12 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         </ProjectFolder>
         <ProjectFolder label="Constraints" icon="constraint" topic="constraints" count={constraints.length} active={section === 'constraints'} expanded={expanded.constraints}
           onSelect={() => chooseSection('constraints')} onToggle={() => setExpanded(value => ({ ...value, constraints: !value.constraints }))}>
-          <div className="constraint-create"><select aria-label="New constraint type" value={newKind} onChange={event => setNewKind(event.target.value as ConstraintKind)}>
-            <option value="ik">IK</option><option value="transform">Transform</option><option value="path">Path</option>
-          </select><button aria-label="New constraint" onClick={() => { chooseSection('constraints'); setCreating(newKind); setConstraint(null); }}>New</button></div>
+          <div className="constraint-create" role="group" aria-label="New constraint">
+            {NEW_CONSTRAINTS.map(item => <button key={item.kind} type="button" className={creating === item.kind ? 'active' : ''}
+              aria-label={`New ${item.label} constraint`} aria-pressed={creating === item.kind} title={item.title}
+              onClick={() => { chooseSection('constraints'); setCreating(item.kind); setConstraint(null); }}>
+              <UiIcon name="plus" />{item.label}</button>)}
+          </div>
           <ConstraintManager doc={doc} setup={!animation} onMove={onMoveConstraint}
             onDelete={(kind, name) => ({ ik: onRemoveIk, transform: onRemoveTransform, path: onRemovePath })[kind](name)} selected={creating ? null : constraint}
             onSelect={(kind, name) => { chooseSection('constraints'); setConstraint({ kind, name }); setCreating(null); }} />
@@ -613,7 +669,8 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
           {!events.length && <p className="panel-help">New event → chọn frame → Key event.</p>}
         </ProjectFolder>
       </div>
-      <div className="panel-splitter-h" role="separator" aria-label="Resize Project tree height"
+      {/* With only a bone selected there is nothing to show about a slot, so the panel is not drawn at all. */}
+      {showProperties && <><div className="panel-splitter-h" role="separator" aria-label="Resize Project tree height"
         aria-orientation="horizontal" title="Drag to resize Project tree · double-click to reset"
         onDoubleClick={() => setProjectTreeHeight(null)}
         onPointerDown={e => {
@@ -621,7 +678,7 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
           startHDrag(e, current, false, h => setProjectTreeHeight(Math.max(90, Math.min(540, Math.round(h)))));
         }} />
       <section className="project-properties" aria-label="Selected item properties">
-      {(section !== 'slots' || !selectedSlotId) && <div className="property-heading"><h2>{propertyTitle}</h2><HelpButton topic={section === 'skins' ? 'skins' : section === 'events' ? 'events' : section === 'constraints' ? constraintKind ?? 'constraints' : 'attachments'} /></div>}
+      {section !== 'slots' && <div className="property-heading"><h2>{propertyTitle}</h2><HelpButton topic={section === 'skins' ? 'skins' : section === 'events' ? 'events' : section === 'constraints' ? constraintKind ?? 'constraints' : 'attachments'} /></div>}
       {section === 'skins' && <>
         <SkinArtwork key={skin.id} skin={skin} images={images} onSelect={onSelectAttachment} />
         <SkinActions showList={false} doc={doc} skin={skin} onSelect={onSelectSkin} onCreate={onCreateSkin} onRename={onRenameSkin} onDuplicate={onDuplicateSkin} onDelete={onDeleteSkin} />
@@ -636,11 +693,6 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         nextFrame={colorCurveIndex + 1 < colorCurveKeys.length ? Math.round(colorCurveKeys[colorCurveIndex + 1].time * doc.fps) : null}
         onChange={onChangeColorCurve} />}
       {section === 'slots' && <>
-      {!selectedSlotId && <p className="panel-help side-empty">Select a slot</p>}
-      {bone && !animation && !selectedSlotId && <div className="bone-properties polygon-create"><h2 className="section-title"><UiIcon name="clipping" />Polygons
-        <span className="title-tools"><IconButton icon="clipping" label="Add clipping" title={`Add a clipping polygon on ${bone.name}`} onClick={() => onAddPolygon('clipping')} />
-        <IconButton icon="boundingbox" label="Add bounding box" title={`Add a bounding box on ${bone.name}`} onClick={() => onAddPolygon('boundingbox')} /></span></h2>
-      </div>}
       <SlotPanel doc={doc} skin={skin} previewSkin={previewSkin} images={images} slotId={selectedSlotId} animation={animation ?? null} time={time} focusKey={selectedAttachmentKey}
         activeAttachmentKey={activeAttachmentKey} onChangeSlotSetup={onChangeSlotSetup} onChangeRegion={onChangeRegion}
         onKeyAttachment={onKeySlotAttachment} onDeleteKey={onDeleteSlotKey} onSeekKey={onSeekKey}
@@ -659,14 +711,17 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         onChangeInfluence={onChangeInfluence} onRemoveInfluence={onRemoveInfluence} onMeshWeights={onMeshWeights}
         skinActions={{ select: onSelectSkin, create: onCreateSkin, focus: key => { if (selectedSlotId) onSelectAttachment(selectedSlotId, key); },
           setImage: onSetSkinImage, copyFromDefault: onCopySkinAttachment, remove: onRemoveSkinAttachment }}
-        onRenameSlot={onRenameSlot} onReparentSlot={onReparentSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot} onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
+        onReparentSlot={onReparentSlot} />
       </>}
       {section === 'constraints' && <>
-      {!constraintKind && <div className="property-empty"><strong>Chọn constraint trong cây để chỉnh.</strong><p>Tạo mới: chọn IK, Transform hoặc Path rồi nhấn New. Thứ tự từ trên xuống là thứ tự áp dụng.</p></div>}
-      {constraintKind === 'ik' && <IkPanel key={creating ? `new-ik-${selectedBoneId}` : activeConstraint?.name} selectedName={activeConstraint?.name ?? null} create={creating === 'ik'} doc={doc} animation={animation ?? null} selectedBoneId={selectedBoneId} time={time}
-        onAdd={(bones, target) => addConstraint('ik', () => onAddIk(bones, target))} onChange={onChangeIk} onRemove={onRemoveIk} onKey={onKeyIk}
+      {!constraintKind && <div className="property-empty"><strong>Chọn constraint trong cây để chỉnh.</strong><p>Tạo mới: chọn xương, bấm + IK, + Transform hoặc + Path, rồi click xương đích ngay trong viewport. Thứ tự từ trên xuống là thứ tự áp dụng.</p></div>}
+      {constraintKind === 'ik' && <IkPanel key={creating ? `new-ik-${ikChain.join('-')}` : activeConstraint?.name} selectedName={activeConstraint?.name ?? null} create={creating === 'ik'} doc={doc} animation={animation ?? null}
+        selectedBoneId={ikChain[0] ?? null} initialChildId={ikChain[1] ?? null} time={time} picker={bonePicker} onSelectBone={onSelectBone}
+        onAdd={(bones, target) => addConstraint('ik', () => onAddIk(bones, target))} onAddAt={(bones, world) => addConstraint('ik', () => onAddIkAt(bones, world))}
+        onChange={onChangeIk} onRemove={onRemoveIk} onKey={onKeyIk}
         onDeleteKey={onDeleteIkKey} onSeek={onSeekKey} />}
       {(constraintKind === 'transform' || constraintKind === 'path') && <ConstraintPanel key={creating ? `new-${creating}-${selectedBoneId}` : `${constraintKind}-${activeConstraint?.name}`} kind={constraintKind} selectedName={activeConstraint?.name ?? null} create={!!creating} doc={doc} animation={animation ?? null} time={time} selectedBoneId={selectedBoneId}
+        picker={bonePicker} onSelectBone={onSelectBone}
         onAddTransform={target => addConstraint('transform', () => onAddTransform(target))} onChangeTransform={onChangeTransform} onRemoveTransform={onRemoveTransform}
         onKeyTransform={onKeyTransform} onDeleteTransformKey={onDeleteTransformKey}
         onAddPathSlot={onAddPathSlot} onAddPath={target => addConstraint('path', () => onAddPath(target))} onChangePath={onChangePath}
@@ -677,7 +732,7 @@ export function Sidebar({ onMoveConstraint, axes, onChangeAxes, onResizeInspecto
         onChange={onChangeEvent} onRemove={onRemoveEvent} onKey={onKeyEvent}
         onDeleteKey={onDeleteEventKey} onSeek={onSeekKey} />
       </>}
-      </section>
+      </section></>}
     </aside>
     </>
   );

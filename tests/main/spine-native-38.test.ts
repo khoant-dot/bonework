@@ -5,9 +5,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { parseAtlas } from '../../src/io/atlas';
+import { DEFAULT_EXPORT_SETTINGS, exportSkeleton } from '../../src/io/export';
 import { encodePng } from '../../src/io/png';
 import { readSpineJson } from '../../src/io/spine-json/read';
 import { poseAt } from '../../src/core/animation';
+import { renameAttachment } from '../../src/core/slot-management';
 import {
   importNativeSpine38Project,
   parseSpine38Buffer,
@@ -357,6 +360,36 @@ type RigJson = {
   skins: ConstraintJson[];
   animations: Record<string, Record<string, Record<string, unknown>>>;
 };
+
+// Written by Spine 3.8.75 itself: the mesh "zeros" is bound to the bones A, B, D and C in that order. Its four
+// vertices have weight on one bone each (C, A, B, C) and D weighs on none, so what Spine exports does not tell the
+// order. The corners are at (0, 0), (40, 0), (40, 40) and (0, 40) in the world; A is at (10, 0), B at (20, 0) and
+// turned 90 degrees, C at (30, 5), D at (0, 50). The mesh "plain" is bound to C, A and B.
+const SPINE_AUTHORED_BIND_ORDER_38_B64 =
+  'xVU9b9NQFD3n+cVxazsv7neTNHHTEsFAGJAK6lBoikRHBsYuVM1QqWqqqEiIoQL+Rpf8hA6wU2b+BiuqgD3oOjZxWhdKK8EbzouP7/G5vufJCU7Ck/B+82HzwQdyGoZ0WYMit3f3d+52ujvtb4oWP6uN1a2Dbme7vfXqP66t3f2Dl4faMOexBE12O50fihY0AOQEbIH8ozeAIzAml+MCroAn4MuNgkBQ5fHxcX9W2DmBeYGSQJmscLuz/2UBVdYMcYTY8926ouX8wXE9/HtHt+JdNGtdxayXmLXe38hs4ypmZ4D7uHfzN3tyBbMouNbm9c1sQ9Vk2QvoIF6iT/b0b/8ebShYEUGoAt8WJcZAoIQy6sgXnSId2FBKa3vQokhdgYmUx2VrUmBKqqcFKk+p0azR0PJmvII3oQz1ChUCWklrUTcB7dMz4GPv4iPj8vSbSXlyW+K6pDyRpMuT1QqB096v8qxmWt7FZqyAMvoq+/1+H/Ql6IO9F7tflWNRD+jcYMuTDsaatfEqAfTdwebhCLFEI8cQi1zCdQOs/5v81mioJT2v5M0ME9RpYTxn5zQccutxmp82gSTdWJqedzxz53yS2QdBpyeUSM+n+hvp+YYvc0tOQFbir9vdzveMxFcl8LWswCPFMPC8IRxDjBvCN1T+iv+8YIiiIWYMMWuIOcwbovSMBMoRViJciLAaYS3CMMJF1O0lLhvi1p6cd0JpC9oQOUM0MrjbGdwRlOSgkb/D9Diib5aPwihrhC2OcoFwk5ji4F+3woUGUW0QtdG6UOoWR7m6cEtcbhB0h/RP';
+
+/** The bones a weighted attachment is bound to, in order, and each vertex in the space of every one of them. */
+function bindingOf(project: Buffer, name: string) {
+  const [skeleton] = parseSpine38Buffer(project).skeletons;
+  const weights = skeleton.defaultAttachments.find(attachment => attachment.name === name)!.weights!;
+  return {
+    bones: weights.bones.map(bone => bone.name),
+    coords: weights.vertices.map(vertex => Array.from(vertex.coords, value => Math.round(value * 1000) / 1000 + 0)),
+  };
+}
+
+/** Open a project that Spine wrote and save it in place without edits, the way Ctrl+S does. */
+async function saveUnedited(fixture: string, edit: (doc: ReturnType<typeof readSpineJson>['doc']) => void = () => {}): Promise<Buffer> {
+  const projectPath = join(await makeTempDir(), 'project.spine');
+  await writeFile(projectPath, Buffer.from(fixture, 'base64'));
+  const loaded = await importNativeSpine38Project(projectPath);
+  const [{ name: skeletonName, json }] = loaded.skeletons;
+  const source = { path: projectPath, revision: loaded.nativeRevision! };
+  const { doc } = readSpineJson(json);
+  edit(doc);
+  await saveNativeSpine38Project({ projectPath, source, skeletonName, doc, images: [] });
+  return readFile(projectPath);
+}
 
 /** What Bonework reads from a project, as Spine JSON. */
 function readProject(project: Buffer): RigJson {
@@ -793,6 +826,80 @@ test('writes a weighted mesh and its deform keys with every vertex keeping its b
     vertices: [...WEIGHTS_VERTICES.slice(0, -1), 0],
     deform: WEIGHTS_DEFORM,
   });
+});
+
+test('saving a .spine keeps the order in which the bones of a weighted mesh are bound, also a bone without weight', async () => {
+  const saved = await saveUnedited(SPINE_AUTHORED_BIND_ORDER_38_B64);
+  expect(bindingOf(saved, 'zeros').bones).toEqual(['A', 'B', 'D', 'C']);
+  expect(bindingOf(saved, 'plain').bones).toEqual(['C', 'A', 'B']);
+});
+
+test('saving a .spine keeps where Spine holds a vertex in the space of a bone that has no weight on it', async () => {
+  const saved = await saveUnedited(SPINE_AUTHORED_BIND_ORDER_38_B64);
+  // Spine places a vertex by these numbers when weight is painted onto the bone later. For the first vertex it
+  // holds the corner (0, 0) in the space of all four bones; for the others it holds nothing but the weighing bone.
+  expect(bindingOf(saved, 'zeros').coords).toEqual([
+    [-10, 0, 0, 20, 0, -50, -30, -5],
+    [30, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 40, -20, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, -30, 35],
+  ]);
+  expect(bindingOf(saved, 'zeros')).toEqual(bindingOf(Buffer.from(SPINE_AUTHORED_BIND_ORDER_38_B64, 'base64'), 'zeros'));
+});
+
+test('a vertex moved in Bonework is saved at its new place in the space of every bound bone', async () => {
+  const saved = await saveUnedited(SPINE_AUTHORED_BIND_ORDER_38_B64, doc => {
+    const mesh = doc.skins[0].entries.find(entry => entry.key === 'zeros')!.attachment;
+    if (mesh.type !== 'mesh' || !mesh.vertices.weighted) throw new Error('expected a weighted mesh');
+    // The second corner weighs on A alone, which is at (10, 0): from (40, 0) to (45, 10) in the world.
+    mesh.vertices.influences[1].xs[0] = 35;
+    mesh.vertices.influences[1].ys[0] = 10;
+  });
+  const { bones, coords } = bindingOf(saved, 'zeros');
+  expect(bones).toEqual(['A', 'B', 'D', 'C']);
+  // B is at (20, 0) turned 90 degrees, D at (0, 50), C at (30, 5).
+  expect(coords[1]).toEqual([35, 10, 10, -25, 45, -40, 15, 5]);
+  expect(coords[0]).toEqual([-10, 0, 0, 20, 0, -50, -30, -5]);
+});
+
+test('an export from Bonework leaves out what Spine keeps out of its exports', async () => {
+  const json = JSON.stringify(readProject(Buffer.from(SPINE_AUTHORED_NOT_EXPORTED_38_B64, 'base64')));
+  const { doc } = readSpineJson(json);
+  // Renamed in Bonework: the switch belongs to the skin, the animation and the attachment, not to their names.
+  doc.skins.find(skin => skin.name === 'draft')!.name = 'sketch';
+  doc.animations.find(animation => animation.name === 'test')!.name = 'trial';
+  const out = await exportSkeleton(doc, async () => encodePng({ width: 2, height: 2, data: new Uint8Array(16).fill(255) }),
+    { ...DEFAULT_EXPORT_SETTINGS, name: 'hidden' });
+  const exported = JSON.parse(out.files[0].data as string) as {
+    slots: { name: string; attachment?: string }[]; skins: { name: string; attachments: Record<string, unknown> }[];
+    animations: Record<string, unknown>;
+  };
+  // Spine 3.8.75 exports this project without the attachment "guide", the skin "draft" and the animation "test".
+  expect(exported.slots.map(slot => [slot.name, slot.attachment])).toEqual([['body-slot', 'body'], ['guide-slot', undefined]]);
+  expect(exported.skins.map(skin => [skin.name, Object.keys(skin.attachments)])).toEqual([['default', ['body-slot']], ['final', ['body-slot']]]);
+  expect(Object.keys(exported.animations)).toEqual(['walk']);
+  expect(parseAtlas(out.files[1].data as string).flatMap(page => page.regions).map(region => region.name).sort()).toEqual(['body', 'final/outfit']);
+});
+
+test('saving a .spine keeps the Export switch of a skin and an animation that were renamed in Bonework', async () => {
+  const saved = await saveUnedited(SPINE_AUTHORED_NOT_EXPORTED_38_B64, doc => {
+    doc.skins.find(skin => skin.name === 'draft')!.name = 'sketch';
+    doc.animations.find(animation => animation.name === 'test')!.name = 'trial';
+  });
+  expect(notExported(parseSpine38Buffer(saved).skeletons[0])).toEqual({ attachments: ['guide'], skins: ['sketch'], animations: ['trial'] });
+});
+
+test('saving a .spine keeps the Export switch of an attachment that was renamed in Bonework', async () => {
+  const projectPath = join(await makeTempDir(), 'project.spine');
+  await writeFile(projectPath, Buffer.from(SPINE_AUTHORED_NOT_EXPORTED_38_B64, 'base64'));
+  const loaded = await importNativeSpine38Project(projectPath);
+  const [{ name: skeletonName, json }] = loaded.skeletons;
+  const { doc } = readSpineJson(json);
+  const renamed = renameAttachment(doc, doc.slots.find(slot => slot.name === 'guide-slot')!.id, 'guide', 'helper');
+  await saveNativeSpine38Project({
+    projectPath, source: { path: projectPath, revision: loaded.nativeRevision! }, skeletonName, doc: renamed, images: [],
+  });
+  expect(notExported(parseSpine38Buffer(await readFile(projectPath)).skeletons[0]).attachments).toEqual(['helper']);
 });
 
 test('reads the name and the image path of an attachment as the two things Spine 3.8.75 exports', () => {

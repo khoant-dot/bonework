@@ -110,12 +110,18 @@ export function addTransformConstraint(doc: SkeletonDoc, boneIds: Id[], targetId
   return { ...doc, extras: { ...doc.extras, transform: [...(doc.extras.transform ?? []), raw] } };
 }
 
-export function changeTransformConstraint(doc: SkeletonDoc, name: string, patch: Partial<Record<TransformMix | 'rotation' | 'x' | 'y' | 'scaleX' | 'scaleY' | 'shearY', number>> & { local?: boolean; relative?: boolean }): SkeletonDoc {
+/** Change the setup values of a transform constraint, or with `targetId` the bone it follows. */
+export function changeTransformConstraint(doc: SkeletonDoc, name: string, patch: Partial<Record<TransformMix | 'rotation' | 'x' | 'y' | 'scaleX' | 'scaleY' | 'shearY', number>> & { local?: boolean; relative?: boolean; targetId?: Id }): SkeletonDoc {
   const index = (doc.extras.transform ?? []).findIndex(v => record(v) && v.name === name);
   if (index < 0) throw new Error('Transform constraint no longer exists.');
-  for (const [key, value] of Object.entries(patch)) if (typeof value === 'number' && (!Number.isFinite(value)
+  const { targetId, ...values } = patch;
+  for (const [key, value] of Object.entries(values)) if (typeof value === 'number' && (!Number.isFinite(value)
     || (MIX.includes(key as TransformMix) && (value < 0 || value > 1)))) throw new Error(`Invalid ${key}.`);
-  const list = doc.extras.transform!.slice(); list[index] = { ...(list[index] as Raw), ...patch };
+  const list = doc.extras.transform!.slice(), raw = list[index] as Raw;
+  const target = targetId === undefined ? undefined : doc.bones.find(b => b.id === targetId);
+  if (targetId !== undefined && !target) throw new Error('Transform target no longer exists.');
+  if (target && Array.isArray(raw.bones) && raw.bones.includes(target.name)) throw new Error('Choose different target and constrained bones.');
+  list[index] = { ...raw, ...values, ...(target ? { target: target.name } : {}) };
   return { ...doc, extras: { ...doc.extras, transform: list } };
 }
 

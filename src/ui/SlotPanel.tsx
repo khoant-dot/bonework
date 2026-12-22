@@ -10,7 +10,6 @@ import { resolveDeformTarget } from '../core/deform-attachment';
 import { pathEditorData, pathInfluences, type PathPaintOptions } from '../core/edit-path';
 import { polygonEditorData, polygonInfluences } from '../core/polygon-attachment';
 import { poseAt } from '../core/animation';
-import { SlotActions } from './SlotActions';
 import { IconButton } from './IconButton';
 import { AttachmentIcon, SlotIcon, UiIcon } from './icons';
 import { meshBoneUsage } from '../core/mesh-weights';
@@ -87,12 +86,7 @@ interface Props {
   onChangeInfluence(skinId: Id, key: string, vertex: number, boneId: Id, patch: { weight?: number; x?: number; y?: number }): void;
   onRemoveInfluence(skinId: Id, key: string, vertex: number, boneId: Id): void;
   onMeshWeights: MeshWeightActions;
-  onRenameSlot(name: string): void;
   onReparentSlot?(slotId: Id, boneId: Id): void;
-  onDuplicateSlot(): void;
-  onDeleteSlot(): void;
-  onRenameAttachment(key: string, name: string): void;
-  onDeleteAttachment(skinId: Id, key: string): void;
 }
 
 const regionFields = ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height'] as const;
@@ -108,7 +102,7 @@ export function SlotPanel({ doc, skin, previewSkin, images, slotId, focusKey, an
   onSelectMeshVertex, onToggleMeshEdit, onConvertMesh, onMoveMeshVertex, onMovePathVertex, onChangePolygonEnd, onInsertMeshVertex, onDeleteMeshVertex,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey, onCreateLinkedMesh,
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights,
-  onRenameSlot, onReparentSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
+  onReparentSlot }: Props) {
   const [deformVertex, setDeformVertex] = useState(0);
   const [linkedKey, setLinkedKey] = useState('');
   const [linkedImage, setLinkedImage] = useState('');
@@ -281,13 +275,7 @@ export function SlotPanel({ doc, skin, previewSkin, images, slotId, focusKey, an
         <button aria-label={`Delete attachment key at frame ${Math.round(key.time * doc.fps)}`}
           onClick={() => onDeleteKey(key.time)}>×</button>
       </span>)}</div>
-      <SlotActions doc={doc} slot={slot} attachmentKey={pinnedOwner ? null : active}
-        attachmentSkinId={region?.skinId ?? null} onRenameSlot={onRenameSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot}
-        onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
     </> : <>
-      <SlotActions doc={doc} slot={slot} attachmentKey={pinnedOwner ? null : active}
-        attachmentSkinId={region?.skinId ?? null} onRenameSlot={onRenameSlot} onDuplicateSlot={onDuplicateSlot} onDeleteSlot={onDeleteSlot}
-        onRenameAttachment={onRenameAttachment} onDeleteAttachment={onDeleteAttachment} />
       {regionAttachment && region && <div className="region-properties" key={`${region.skinId}-${active}`}>
         <h2 className="section-title" aria-label={`Region: ${active}`}><AttachmentIcon kind="region" />Region</h2>
         <div className="field-grid">{regionFields.map(field => <label key={field} title={field}><span>{REGION_SHORT[field]}</span>

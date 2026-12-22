@@ -3,11 +3,11 @@ import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { decodePng } from '../io/png';
 import { readSpineJson } from '../io/spine-json/read';
-import type { SkeletonDoc } from '../core/model';
+import type { AttachmentRef, SkeletonDoc } from '../core/model';
 import type { SaveNativeSpinePayload } from '../shared/api';
 import {
-  parseSpine38Buffer, resolveImagesFolder, skeletonToSpine38Json, skinFullName, spine38ConstraintSkins,
-  spine38NotExported, spineRevision,
+  parseSpine38Buffer, resolveImagesFolder, skeletonToSpine38Json, skinFullName, spine38Bindings, spine38ConstraintSkins,
+  spine38NotExported, spineRevision, type Spine38Binding, type Spine38NotExported,
 } from './spine-native-38';
 import { writeSpine38Buffer, type Spine38SkeletonInput } from './spine-native-38-write';
 
@@ -86,6 +86,33 @@ function structure(doc: SkeletonDoc) {
   });
 }
 
+/** The skin, slot and key of an attachment by the names they have now; `skin` is null for the default skin. */
+function attachmentNames(doc: SkeletonDoc, ref: AttachmentRef): { skin: string | null; slot: string; key: string } | null {
+  const skin = doc.skins.find(item => item.id === ref.skinId), slot = doc.slots.find(item => item.id === ref.slotId);
+  return skin && slot ? { skin: skin.name === 'default' ? null : skin.name, slot: slot.name, key: ref.key } : null;
+}
+
+/** What the document keeps out of exports, by name. Undefined when it does not say. */
+function docNotExported(doc: SkeletonDoc): Spine38NotExported | undefined {
+  const hidden = doc.extras.notExported;
+  if (!hidden) return undefined;
+  return {
+    attachments: hidden.attachments.flatMap(ref => attachmentNames(doc, ref) ?? []),
+    skins: hidden.skins.flatMap(id => doc.skins.find(skin => skin.id === id)?.name ?? []),
+    animations: hidden.animations.flatMap(id => doc.animations.find(animation => animation.id === id)?.name ?? []),
+  };
+}
+
+/** The bones the document's weighted attachments were bound to in their project, by name. Undefined when it does not say. */
+function docBindings(doc: SkeletonDoc): Spine38Binding[] | undefined {
+  const names = new Map(doc.bones.map(bone => [bone.id, bone.name]));
+  const named = (ids: readonly string[]): string[] => ids.flatMap(id => names.get(id) ?? []);
+  return doc.extras.bindings?.flatMap(binding => {
+    const at = attachmentNames(doc, binding);
+    return at ? [{ ...at, bones: named(binding.boneIds), idle: named(binding.idle) }] : [];
+  });
+}
+
 /** Rebuild the native project, check it with the independent reader, then replace atomically. */
 export async function saveNativeSpine38Project(payload: SaveNativeSpinePayload): Promise<string> {
   const { projectPath, source, skeletonName, doc, images } = payload;
@@ -115,20 +142,24 @@ export async function saveNativeSpine38Project(payload: SaveNativeSpinePayload):
     inputs = await Promise.all(skeletons.map(async sk => {
       const dir = await resolveImagesFolder(source.path, sk.imagesPath);
       const selectedSkin = sk.selectedSkin ? skinFullName(sk.selectedSkin) : null;
-      const metadata = {
-        audioPath: sk.audioPath, bounds: sk.bounds, selectedSkin,
-        notExported: spine38NotExported(sk), constraintSkins: spine38ConstraintSkins(sk),
-      };
+      const storedWeights = spine38Bindings(sk, true);
+      // The document carries the Export switches and the bound bones by id, so they follow what was renamed in
+      // Bonework. One that does not carry them gets them from the file, by name.
+      const metadata = (edited: SkeletonDoc) => ({
+        audioPath: sk.audioPath, bounds: sk.bounds, selectedSkin, constraintSkins: spine38ConstraintSkins(sk),
+        notExported: docNotExported(edited) ?? spine38NotExported(sk),
+        bindings: docBindings(edited) ?? storedWeights, storedWeights,
+      });
       const recorded = inPlace && sk.imagesPath?.trim() ? sk.imagesPath : undefined;
       if (sk.name === skeletonName) {
-        if (!recorded) return { ...current, ...metadata };
+        if (!recorded) return { ...current, ...metadata(doc) };
         imagesDir = dir;
-        return { ...current, imagesRelPath: recorded, ...metadata };
+        return { ...current, imagesRelPath: recorded, ...metadata(doc) };
       }
       const json = skeletonToSpine38Json(sk, version, fps, dir);
       const sibling = readSpineJson(JSON.stringify(json)).doc;
       const imagesRelPath = recorded ?? (relative(base, dir) || '.').replaceAll('\\', '/') + '/';
-      return { name: sk.name, doc: sibling, imagesRelPath, ...metadata };
+      return { name: sk.name, doc: sibling, imagesRelPath, ...metadata(sibling) };
     }));
   }
   const bytes = writeSpine38Buffer(inputs, doc.fps);

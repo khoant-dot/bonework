@@ -12,6 +12,7 @@ const api: BoneworkApi = {
   saveSpineProject: payload => ipcRenderer.invoke(CHANNELS.saveSpineProject, payload),
   saveDialog: defaultPath => ipcRenderer.invoke(CHANNELS.saveDialog, defaultPath),
   imageDialog: () => ipcRenderer.invoke(CHANNELS.imageDialog),
+  imageFolderDialog: () => ipcRenderer.invoke(CHANNELS.imageFolderDialog),
   exportDialog: defaultPath => ipcRenderer.invoke(CHANNELS.exportDialog, defaultPath),
   framesDialog: defaultPath => ipcRenderer.invoke(CHANNELS.framesDialog, defaultPath),
   mediaDialog: (format, defaultPath) => ipcRenderer.invoke(CHANNELS.mediaDialog, format, defaultPath),

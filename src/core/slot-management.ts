@@ -3,6 +3,7 @@ import { record, type Raw } from './constraint-values';
 import { reparentRegionTransform, reparentUnweightedMesh } from './edit-attachments';
 import type { Animation, DrawOrderKey, SkeletonDoc, Slot } from './model';
 import { createSetupPose, updateWorldTransforms } from './pose';
+import { renameAttachmentRefs } from './spine-project-data';
 
 /** Deep-copy plain data. Own keys such as "__proto__" stay own properties. */
 export function copyData<T>(value: T): T {
@@ -233,7 +234,7 @@ export function renameAttachment(doc: SkeletonDoc, slotId: Id, key: string, name
     const attachment = timeline.attachment.map(item => item.name === key ? { ...item, name: next } : item);
     return { ...anim, slots: { ...anim.slots, [slotId]: { ...timeline, attachment } } };
   });
-  return { ...doc, skins,
+  return { ...doc, skins, extras: renameAttachmentRefs(doc.extras, slotId, key, next),
     slots: doc.slots.map(item => item.id === slotId && item.attachmentName === key ? { ...item, attachmentName: next } : item),
     animations: mapDeformData(animations, (_, map) => {
       const inner = map[slot.name];

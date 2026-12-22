@@ -54,6 +54,5 @@ export async function sidebarTab(page: Page, name: 'Slots' | 'Skins' | 'Rig'): P
 
 export async function newConstraint(page: Page, kind: 'IK' | 'Transform' | 'Path'): Promise<void> {
   await sidebarTab(page, 'Rig');
-  await page.getByRole('combobox', { name: 'New constraint type', exact: true }).selectOption({ label: kind });
-  await page.getByRole('button', { name: 'New constraint', exact: true }).click();
+  await page.getByRole('button', { name: `New ${kind} constraint`, exact: true }).click();
 }

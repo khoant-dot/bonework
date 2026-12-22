@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isTextEntry, watchPixelRatio, wheelZoomFactor } from '../../src/ui/input';
+import { isTextEntry, usesArrowKeys, watchPixelRatio, wheelZoomFactor } from '../../src/ui/input';
 
 test('wheel zoom is smooth, follows the delta and ignores horizontal-only scrolls', () => {
   expect(wheelZoomFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false })).toBe(1);
@@ -20,6 +20,18 @@ test('only text-entry elements keep the Space key', () => {
   expect(isTextEntry({ tagName: 'TEXTAREA' })).toBe(true);
   expect(isTextEntry({ tagName: 'DIV', isContentEditable: true })).toBe(true);
   expect(isTextEntry(null)).toBe(false);
+});
+
+test('fields, sliders, radios and lists keep the arrow keys; buttons and checkboxes do not', () => {
+  expect(usesArrowKeys({ tagName: 'INPUT', type: 'number' })).toBe(true);
+  expect(usesArrowKeys({ tagName: 'INPUT', type: 'range' })).toBe(true);
+  expect(usesArrowKeys({ tagName: 'INPUT', type: 'radio' })).toBe(true);
+  expect(usesArrowKeys({ tagName: 'SELECT' })).toBe(true);
+  expect(usesArrowKeys({ tagName: 'TEXTAREA' })).toBe(true);
+  expect(usesArrowKeys({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+  expect(usesArrowKeys({ tagName: 'BUTTON' })).toBe(false);
+  expect(usesArrowKeys({ tagName: 'SECTION' })).toBe(false);
+  expect(usesArrowKeys(null)).toBe(false);
 });
 
 test('watchPixelRatio reports a change of devicePixelRatio and re-arms for the new value', () => {

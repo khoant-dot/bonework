@@ -1,7 +1,6 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { IconButton } from './IconButton';
-import { AttachmentIcon, SlotIcon } from './icons';
-import { attachmentKind } from '../core/slot-tree';
 import type { Id } from '../core/ids';
 import type { SkeletonDoc, Slot } from '../core/model';
 import { attachmentRemovalDependencies, slotRemovalDependencies } from '../core/slot-management';
@@ -9,74 +8,64 @@ import { attachmentRemovalDependencies, slotRemovalDependencies } from '../core/
 interface Props {
   doc: SkeletonDoc;
   slot: Slot;
-  /** The attachment shown for the slot, and the skin that owns it (the default skin unless the active skin overrides it). */
+  /** The attachment picked in the Tree; null when the slot itself is the selection. */
   attachmentKey: string | null;
+  /** The skin that owns the picked attachment; null when it belongs to a skin that is not being edited. */
   attachmentSkinId: Id | null;
-  onRenameSlot(name: string): void;
   onDuplicateSlot(): void;
   onDeleteSlot(): void;
-  onRenameAttachment(key: string, name: string): void;
   onDeleteAttachment(skinId: Id, key: string): void;
 }
 
-/** Inline name fields for a slot and its edited attachment, with rename and delete icons. Drafts reset when the names change. */
-export function SlotActions(props: Props) {
-  return <div className="slot-manager">
-    <SlotActionForm key={`${props.slot.id}:${props.slot.name}:${props.attachmentKey ?? ''}`} {...props} />
-  </div>;
-}
-
-function SlotActionForm({ doc, slot, attachmentKey, attachmentSkinId, onRenameSlot, onDuplicateSlot, onDeleteSlot, onRenameAttachment, onDeleteAttachment }: Props) {
-  const [slotName, setSlotName] = useState(slot.name);
-  const [attachmentName, setAttachmentName] = useState(attachmentKey ?? '');
-  const [confirm, setConfirm] = useState<'slot' | 'attachment' | null>(null);
+/**
+ * Icon buttons for the slot or the attachment selected in the Tree. Like BoneActions they sit in the Tree heading
+ * row: duplicate and delete for a slot, delete for an attachment. A name is changed in the Tree itself (F2 or a
+ * double click). Confirmation and errors use a modal dialog. Mount with a key of the slot and the attachment.
+ */
+export function SlotActions({ doc, slot, attachmentKey, attachmentSkinId, onDuplicateSlot, onDeleteSlot, onDeleteAttachment }: Props) {
+  const [dialog, setDialog] = useState<'slot' | 'attachment' | 'error' | null>(null);
   const [error, setError] = useState('');
+  const close = () => { setDialog(null); setError(''); };
   const owner = doc.skins.find(skin => skin.id === attachmentSkinId);
-  const entry = owner?.entries.find(item => item.slotId === slot.id && item.key === attachmentKey);
-  const kind = entry ? attachmentKind(entry.attachment) : null;
-  const perform = (operation: () => void) => {
-    try { operation(); setError(''); setConfirm(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-  };
-  const slotDependencies = confirm === 'slot' ? slotRemovalDependencies(doc, [slot.id]) : [];
-  const attachmentDependencies = confirm === 'attachment' && attachmentKey !== null && attachmentSkinId
+  const slotDependencies = dialog === 'slot' ? slotRemovalDependencies(doc, [slot.id]) : [];
+  const attachmentDependencies = dialog === 'attachment' && attachmentKey !== null && attachmentSkinId
     ? attachmentRemovalDependencies(doc, attachmentSkinId, slot.id, attachmentKey) : [];
+  const dependencies = dialog === 'slot' ? slotDependencies : attachmentDependencies;
   const attachmentCount = doc.skins.reduce((n, skin) => n + skin.entries.filter(entry => entry.slotId === slot.id).length, 0);
-  return <>
-    <form onSubmit={e => { e.preventDefault(); perform(() => onRenameSlot(slotName)); }}>
-      <div className="name-row"><SlotIcon /><input aria-label="Slot name" title="Slot name" value={slotName} onChange={e => { setSlotName(e.target.value); setError(''); }} />
-        <IconButton type="submit" icon="rename" label="Rename slot" disabled={slotName === slot.name} />
-        <IconButton icon="duplicate" label="Duplicate slot" onClick={() => perform(onDuplicateSlot)} />
-        <IconButton icon="trash" label="Delete slot" onClick={() => { setConfirm('slot'); setError(''); }} />
+  const confirm = () => {
+    try {
+      if (dialog === 'slot') onDeleteSlot();
+      else if (attachmentKey !== null && attachmentSkinId) onDeleteAttachment(attachmentSkinId, attachmentKey);
+      close();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+  return <div className="bone-actions" role="group" aria-label={attachmentKey === null ? 'Slot actions' : 'Attachment actions'}>
+    {attachmentKey === null ? <>
+      <IconButton icon="duplicate" label="Duplicate slot" title={`Duplicate slot ${slot.name} with its attachments and keys`}
+        onClick={() => { try { onDuplicateSlot(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); setDialog('error'); } }} />
+      <IconButton icon="trash" label="Delete slot" title={`Delete slot ${slot.name} with its attachments and keys`}
+        onClick={() => { setError(''); setDialog('slot'); }} />
+    </> : <IconButton icon="trash" label="Delete attachment" disabled={!attachmentSkinId}
+      title={attachmentSkinId ? `Delete ${attachmentKey} from skin ${owner?.name ?? '?'}` : `${attachmentKey} belongs to a skin that is not being edited.`}
+      onClick={() => { setError(''); setDialog('attachment'); }} />}
+    {/* On the body, above every panel: a dialog inside the sidebar would sit under the animation editors. */}
+    {dialog && createPortal(<div className="modal-backdrop" onClick={close}>
+      <div className="modal-dialog" role="dialog" aria-modal="true"
+        aria-label={dialog === 'slot' ? 'Confirm slot deletion' : dialog === 'attachment' ? 'Confirm attachment deletion' : 'Slot action failed'}
+        onClick={e => e.stopPropagation()} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close(); }}>
+        {dialog === 'error' ? <p role="alert">{error}</p>
+          : dependencies.length ? <><p>This {dialog} is still used:</p>
+            <ul>{dependencies.map((item, i) => <li key={i}>{item}</li>)}</ul><p>Change these links before deleting.</p></>
+            : dialog === 'slot' ? <p>Delete slot “{slot.name}” with {attachmentCount} attachment{attachmentCount === 1 ? '' : 's'} and its animation keys?</p>
+              : <p>Delete “{attachmentKey}” from skin “{owner?.name ?? '?'}”, with its deform keys? The image file stays in the project.</p>}
+        {dialog !== 'error' && error && <p role="alert">{error}</p>}
+        <div className="skin-action-buttons">
+          {dialog !== 'error' && <button type="button" autoFocus={dependencies.length === 0} disabled={dependencies.length > 0}
+            aria-label={dialog === 'slot' ? 'Confirm delete slot' : 'Confirm delete attachment'} onClick={confirm}>
+            {dialog === 'slot' ? 'Delete slot' : 'Delete attachment'}</button>}
+          <button type="button" autoFocus={dependencies.length > 0 || dialog === 'error'} onClick={close}>{dialog === 'error' ? 'OK' : 'Cancel'}</button>
+        </div>
       </div>
-    </form>
-    {attachmentKey !== null && <form onSubmit={e => { e.preventDefault(); perform(() => onRenameAttachment(attachmentKey, attachmentName)); }}>
-      <div className="name-row">{kind && <AttachmentIcon kind={kind} />}<input aria-label="Attachment name" title="Attachment name (renames it in every skin)" value={attachmentName}
-        onChange={e => { setAttachmentName(e.target.value); setError(''); }} />
-        <IconButton type="submit" icon="rename" label="Rename attachment" disabled={attachmentName === attachmentKey} />
-        <IconButton icon="trash" label="Delete attachment" disabled={!attachmentSkinId}
-          onClick={() => { setConfirm('attachment'); setError(''); }} />
-      </div>
-    </form>}
-    {confirm === 'slot' && <div className="skin-action-detail" role="group" aria-label="Confirm slot deletion">
-      {slotDependencies.length ? <><p>This slot is still used:</p><ul>{slotDependencies.map((item, i) => <li key={i}>{item}</li>)}</ul>
-        <p>Change these links before deleting.</p></>
-        : <p>Delete slot “{slot.name}” with {attachmentCount} attachment{attachmentCount === 1 ? '' : 's'} and its animation keys?</p>}
-      <div className="skin-action-buttons">
-        <button type="button" aria-label="Confirm delete slot" disabled={slotDependencies.length > 0} onClick={() => perform(onDeleteSlot)}>Delete slot</button>
-        <button type="button" onClick={() => { setConfirm(null); setError(''); }}>Cancel</button>
-      </div>
-    </div>}
-    {confirm === 'attachment' && attachmentKey !== null && attachmentSkinId && <div className="skin-action-detail" role="group" aria-label="Confirm attachment deletion">
-      {attachmentDependencies.length ? <><p>This attachment is still used:</p><ul>{attachmentDependencies.map((item, i) => <li key={i}>{item}</li>)}</ul>
-        <p>Change these links before deleting.</p></>
-        : <p>Delete “{attachmentKey}” from skin “{owner?.name ?? '?'}”, with its deform keys? The image file stays in the project.</p>}
-      <div className="skin-action-buttons">
-        <button type="button" aria-label="Confirm delete attachment" disabled={attachmentDependencies.length > 0}
-          onClick={() => perform(() => onDeleteAttachment(attachmentSkinId, attachmentKey))}>Delete attachment</button>
-        <button type="button" onClick={() => { setConfirm(null); setError(''); }}>Cancel</button>
-      </div>
-    </div>}
-    {error && <p role="alert">{error}</p>}
-  </>;
+    </div>, document.body)}
+  </div>;
 }

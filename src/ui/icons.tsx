@@ -132,10 +132,14 @@ const UI_ICONS = {
   image: <><rect x="3" y="4" width="14" height="12" rx="1.5" /><circle cx="7.5" cy="8.5" r="1.4" /><path d="M3.5 14.5 8 10.5l3 2.5 2.5-2 3 3.5" /></>,
   replace: <><path d="M4 7h10l-3-3M16 13H6l3 3" /></>,
   skin: <path d="m2 6 8-4 8 4-8 4Zm0 4 8 4 8-4M2 14l8 4 8-4" />,
+  skinFolder: <><path d="M2.5 15.5v-11h5l1.5 2h8.5v9Z" /><path d="m6.5 10.5 3.5-1.75 3.5 1.75-3.5 1.75ZM6.5 12.75l3.5 1.75 3.5-1.75" /></>,
   clipping: <><path d="M4 6l7-2 5 5-2 7H5Z" strokeDasharray="2 1.8" /><path d="M3 17 17 3" /></>,
   boundingbox: <><rect x="3.5" y="5" width="13" height="10" strokeDasharray="2.5 2" /><circle cx="3.5" cy="5" r=".9" /><circle cx="16.5" cy="15" r=".9" /></>,
   path: <><path d="M3.5 15C7 3 12 17 16.5 5" /><circle cx="3.5" cy="15" r="1.4" /><circle cx="16.5" cy="5" r="1.4" /></>,
   pathClosed: <><path d="M10 3c5 0 7 3 7 7s-3 7-7 7-7-2-7-7 2-7 7-7Z" /><circle cx="10" cy="3" r="1.4" /><circle cx="10" cy="17" r="1.4" /></>,
+  ik: <><circle cx="4" cy="16" r="1.5" /><path d="M5 15 9 9.5" /><circle cx="10" cy="8.5" r="1.4" /><path d="M11.3 8 14 6.5" /><circle cx="16" cy="5" r="2.2" /></>,
+  transform: <path d="M3 7h12l-3-3M17 13H5l3 3" />,
+  pick: <><circle cx="10" cy="10" r="4.6" /><path d="M10 2v4M10 14v4M2 10h4M14 10h4" /><circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none" /></>,
   more: <><circle cx="5" cy="10" r="1" fill="currentColor" /><circle cx="10" cy="10" r="1" fill="currentColor" /><circle cx="15" cy="10" r="1" fill="currentColor" /></>,
 } as const;
 export type UiIconName = keyof typeof UI_ICONS;

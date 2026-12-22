@@ -12,6 +12,10 @@ interface Props {
   selectedSlotId: Id | null;
   /** The attachment picked for editing on the selected slot, when one is. */
   selectedAttachmentKey: string | null;
+  /** While animating: the attachment each slot draws at the playhead. The eyes show this instead of the setup pose. */
+  shownBySlot?: ReadonlyMap<Id, string | null> | null;
+  /** While animating: the slots with an attachment key at the playhead, and what that key shows (null hides). */
+  keyedBySlot?: ReadonlyMap<Id, string | null> | null;
   /** Incrementing token to start inline rename on the current selection (e.g. F2 or Rename button). */
   renameToken?: number;
   onSelect(id: Id): void; onToggle(id: Id): void; onReparent(id: Id, parentId: Id): void;
@@ -34,6 +38,7 @@ type RenameTarget =
   | { kind: 'attachment'; slotId: Id; key: string; original: string };
 
 export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, selectedSlotId, selectedAttachmentKey,
+  shownBySlot = null, keyedBySlot = null,
   renameToken = 0, onSelect, onToggle, onReparent, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachment,
   onRenameBone, onRenameSlot, onRenameAttachment }: Props) {
   const [collapsed, setCollapsed] = useState<Id[]>([]);
@@ -263,6 +268,11 @@ export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds
           const isSelected = selectedSlotId === slot.id && selectedAttachmentKey === attachment.key;
           const isEditing = editing?.kind === 'attachment' && editing.slotId === slot.id && editing.key === attachment.key;
           const describe = `${ATTACHMENT_LABEL[attachment.kind]} ${attachment.key}${attachment.ownedBySkin ? ' (this skin)' : ''}`;
+          // In Setup the eye is the setup pose. While animating it is what the slot draws at the playhead, and a
+          // click keys the slot at that frame, as the visibility dot does in Spine.
+          const shown = !setup && shownBySlot ? shownBySlot.get(slot.id) === attachment.key : attachment.visible;
+          const keyedHere = !setup && !!keyedBySlot?.has(slot.id), keyedName = keyedBySlot?.get(slot.id);
+          const eyeState = !keyedHere ? '' : keyedName === attachment.key ? ' keyed' : keyedName === null ? ' keyed-hidden' : '';
           return <div key={`att:${slot.id}:${attachment.key}`} className="bone-tree-row attachment-tree-row" style={{ paddingLeft: 4 + depth * 14 }}>
             <span className="bone-disclosure-spacer" />
             {isEditing ? <div className="tree-item-row active tree-rename-row"><AttachmentIcon kind={attachment.kind} />{renderRenameInput(`Rename attachment ${attachment.key}`)}</div>
@@ -280,11 +290,12 @@ export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds
                 <AttachmentIcon kind={attachment.kind} /><span className="bone-tree-name">{attachment.key}</span>
                 {attachment.ownedBySkin && <small className="skin-badge">skin</small>}
               </button>}
-            {setup ? <button className={`attachment-eye ${attachment.visible ? 'on' : ''}`} aria-pressed={attachment.visible}
-              aria-label={`${attachment.visible ? 'Hide' : 'Show'} ${attachment.key} on ${slot.name}`}
-              title={attachment.visible ? 'Drawn in the setup pose (click to hide)' : 'Click to draw this in the setup pose'}
-              onClick={() => onToggleAttachment(slot.id, attachment.key)}><EyeIcon open={attachment.visible} /></button>
-              : attachment.visible && <span className="attachment-eye on static" title="Drawn in the setup pose"><EyeIcon open /></span>}
+            <button className={`attachment-eye ${shown ? 'on' : ''}${eyeState}`} aria-pressed={shown}
+              aria-label={`${shown ? 'Hide' : 'Show'} ${attachment.key} on ${slot.name}`}
+              title={setup ? (shown ? 'Drawn in the setup pose (click to hide)' : 'Click to draw this in the setup pose')
+                : `${shown ? 'Drawn at this frame: click to key the slot hidden here' : 'Click to key this image at this frame'}${
+                  eyeState === ' keyed' ? ' · keyed at this frame' : eyeState === ' keyed-hidden' ? ' · the slot is keyed hidden at this frame' : ''}`}
+              onClick={() => onToggleAttachment(slot.id, attachment.key)}><EyeIcon open={shown} /></button>
           </div>;
         }
         const { bone, depth } = row;

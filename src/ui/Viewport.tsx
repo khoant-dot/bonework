@@ -54,6 +54,10 @@ interface Props {
   selectedBoneIds: readonly Id[];
   tool: 'select' | 'create' | 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear';
   onSelectBone(id: Id | null): void;
+  /** A bone is being chosen for something else: a click picks it, and nothing is selected or dragged. */
+  pick?: { prompt: string; exclude?: readonly Id[]; empty: boolean } | null;
+  onPickBone?(id: Id): void;
+  onPickEmpty?(world: readonly [number, number]): void;
   onSelectSlot(id: Id): void;
   onToggleBone(id: Id): void;
   onCreateBone(start: readonly [number, number], end: readonly [number, number]): void;
@@ -85,8 +89,11 @@ interface Props {
 }
 
 export function Viewport({ doc, images, skin, animation, time, pose: precomputedPose, showBones, showGrid, showImages, ghosting, axes, fitToken, selectedBoneId, selectedBoneIds, tool, onSelectBone, onToggleBone, onCreateBone, onDragBone, onPreviewBone, onCancelBonePreview, onRotateBone, onScaleBone, onShearBone,
-  selectedSlotId, selectedAttachmentKey = null, onSelectSlot, onDragAttachment, onRotateAttachment, onScaleAttachment, meshEdit, meshMode, meshView, meshOutline, onOutlinePoint, onCloseOutline, onDeleteVertex, onConnectVertices, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onAddMeshVertex, onStats, onError }: Props) {
+  selectedSlotId, selectedAttachmentKey = null, onSelectSlot, onDragAttachment, onRotateAttachment, onScaleAttachment, meshEdit, meshMode, meshView, meshOutline, onOutlinePoint, onCloseOutline, onDeleteVertex, onConnectVertices, selectedMeshVertex, onSelectMeshVertex, onDragMeshVertex, onDragPathVertex, pathPaint, onPaintPath, onAddMeshVertex, onStats, onError, pick = null, onPickBone, onPickEmpty }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  /** While a bone is being picked: the bone under the pointer, where its origin is on screen, and the pointer. */
+  const [pickHover, setPickHover] = useState<{ id: Id; name: string; ox: number; oy: number; x: number; y: number } | null>(null);
+  useEffect(() => { if (!pick) setPickHover(null); }, [pick]);
   const glRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<GlRenderer | null>(null);
@@ -270,7 +277,10 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
   }
 
   // One renderer per canvas.
-  useEffect(() => {
+  // The renderer and its textures are set up in layout effects declared before the one that draws, so they are
+  // ready when it runs. With passive effects an edit that brought new images (Add PNGs, a skin's folder) was
+  // drawn before its textures were uploaded, as "missing image" boxes that stayed until something else redrew.
+  useLayoutEffect(() => {
     try {
       rendererRef.current = new GlRenderer(glRef.current!);
     } catch (e) {
@@ -280,7 +290,7 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
   }, []);
 
   // Textures follow the open document.
-  useEffect(() => { rendererRef.current?.setTextures(images); }, [images]);
+  useLayoutEffect(() => { rendererRef.current?.setTextures(images); }, [images]);
 
   // Track the element size and the screen's pixel ratio (which changes when the window moves to another screen).
   useEffect(() => {
@@ -464,10 +474,28 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
       stroke.points.set(i, Math.max(stroke.points.get(i) ?? 0, amount));
     }
   };
+  /** The bone under a pointer position, also when bones are drawn small or under images. */
+  const pickAt = (clientX: number, clientY: number) => {
+    const r = hostRef.current!.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+    try {
+      const pose = poseAt(doc, animation, time, skin), index = boneAt(doc, pose, camera, size, x, y);
+      if (index === null) return { x, y, hit: null };
+      const [ox, oy] = worldToScreen(camera, size, pose.world[index].worldX, pose.world[index].worldY);
+      return { x, y, hit: { id: doc.bones[index].id, name: doc.bones[index].name, ox, oy } };
+    } catch { return { x, y, hit: null }; }
+  };
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
       e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
       panRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY }; setPanning(true); return;
+    }
+    if (pick) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const { x, y, hit } = pickAt(e.clientX, e.clientY);
+      if (hit) { if (!pick.exclude?.includes(hit.id)) onPickBone?.(hit.id); }
+      else if (pick.empty) onPickEmpty?.(screenToWorld(camera, size, x, y));
+      return;
     }
     if (e.button === 0 && !e.altKey) {
       const r = hostRef.current!.getBoundingClientRect();
@@ -828,6 +856,11 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
       setCamera(current => panBy(current, e.clientX - pan.x, e.clientY - pan.y));
       panRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY }; return;
     }
+    if (pick) {
+      const { x, y, hit } = pickAt(e.clientX, e.clientY);
+      setPickHover(current => hit ? { ...hit, x, y } : current === null ? current : null);
+      return;
+    }
     const gizmoDrag = gizmoDragRef.current;
     if (gizmoDrag?.pointerId === e.pointerId) {
       const point = dragGizmo(gizmoDrag.gizmo, gizmoDrag.axis, e.clientX - gizmoDrag.x, e.clientY - gizmoDrag.y, camera.zoom);
@@ -898,8 +931,8 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
   };
 
   return (
-    <div className={`viewport ${panning ? 'panning' : ''}`} ref={hostRef} onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp} onPointerLeave={() => { if (!paintRef.current) setPaintCursor(null); }}
+    <div className={`viewport ${panning ? 'panning' : ''}${pick ? ' picking' : ''}`} ref={hostRef} onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp} onPointerLeave={() => { if (!paintRef.current) setPaintCursor(null); setPickHover(null); }}
       onAuxClick={e => e.preventDefault()}
       onDoubleClick={e => { if (!meshEdit || pathPaint || animation || !meshInfo || meshMode!=='modify') return;
         const r = hostRef.current!.getBoundingClientRect();
@@ -908,6 +941,12 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
         setMeshPreview(null); setBonePreview(null); setPaintCursor(null); }} onContextMenu={e => e.preventDefault()}>
       <canvas ref={glRef} className="layer" />
       <canvas ref={overlayRef} className="layer" />
+      {pick && <div className="pick-banner" role="status"><span className="pick-banner-dot" /><span>{pick.prompt}</span><span className="pick-banner-esc"><kbd>Esc</kbd> to cancel</span></div>}
+      {pick && pickHover && <>
+        <span className={`pick-ring${pick.exclude?.includes(pickHover.id) ? ' blocked' : ''}`} style={{ left: pickHover.ox, top: pickHover.oy }} />
+        <span className={`pick-label${pick.exclude?.includes(pickHover.id) ? ' blocked' : ''}`} style={{ left: pickHover.x + 16, top: pickHover.y + 14 }}>
+          {pickHover.name}{pick.exclude?.includes(pickHover.id) ? ' · cannot be used here' : ''}</span>
+      </>}
       {transformGizmo && <svg className="translate-gizmo transform-gizmo" width={size.width} height={size.height}
         aria-label={transformGizmo.kind === 'attachment' ? (tool === 'rotate' ? 'Image rotation gizmo' : 'Image scale gizmo') : (tool === 'rotate' ? 'Bone rotation gizmo' : 'Bone scale gizmo')}>
         {(tool==='rotate' ? ['rotate'] as const : ['x','y','uniform'] as const).map(axis=> {

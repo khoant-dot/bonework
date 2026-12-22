@@ -358,12 +358,7 @@ button:disabled { opacity: 0.5; }
 .skin-action-detail ul { padding-left: 18px; overflow-wrap: anywhere; }
 .skin-actions .panel-help { margin: 7px 0; }
 .skin-actions [role="alert"] { color: #ffb4b4; font-size: 12px; }
-.slot-manager { border-top: 1px solid var(--border); padding: 8px 0; }
-.slot-manager > summary { cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-.slot-manager label { display: flex; align-items: center; gap: 8px; margin: 7px 0; font-size: 12px; }
-.slot-manager input { flex: 1; width: 0; min-width: 0; padding: 5px 6px; color: var(--text); background: #373737; border: 1px solid var(--border); border-radius: 4px; }
-.slot-manager .panel-help { margin: 7px 0; }
-.slot-manager [role="alert"], .bone-actions [role="alert"] { color: #ffb4b4; font-size: 12px; }
+.bone-actions [role="alert"] { color: #ffb4b4; font-size: 12px; }
 .floating-tree-panel .tree-heading-row { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; padding-right: 8px; }
 .tree-heading-row .tree-heading { flex: 1; min-width: 0; }
 .bone-actions { display: flex; gap: 3px; }
@@ -508,7 +503,6 @@ button:disabled { opacity: 0.5; }
 .name-row { display: flex; align-items: center; gap: 4px; margin: 4px 0; }
 .name-row > .tree-icon { color: #a0a0a0; }
 .name-row input { flex: 1; width: 0; min-width: 0; }
-.slot-manager { border-top: 0; padding: 2px 0; }
 .animation-actions, .skin-actions { padding-top: 0; }
 
 /* Slot panel. */
@@ -599,6 +593,64 @@ button:disabled { opacity: 0.5; }
 .check-chip.disabled { opacity: .4; cursor: default; }
 .path-key-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .path-key-row .key-list { flex-basis: 100%; }
-.polygon-create .section-title { margin-bottom: 0; }
 .mode-grid > *, .field-grid > * { min-width: 0; }
 .bone-properties .mode-grid select { width: 0; }
+
+/* Choosing a bone by a click, for a constraint */
+.viewport.picking { cursor: crosshair; }
+.pick-banner { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px;
+  max-width: calc(100% - 140px); padding: 7px 12px; border-radius: 4px; background: rgba(22, 30, 40, .94); border: 1px solid #f0b54a;
+  color: #fff3d6; font-size: 12.5px; font-weight: 600; pointer-events: none; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }
+.pick-banner-esc { flex: none; margin-left: 6px; color: #b9c2cc; font-weight: 400; font-size: 11.5px; white-space: nowrap; }
+.pick-banner kbd { padding: 1px 6px; border: 1px solid #76808c; border-radius: 3px; color: #e6ecf2; font-family: inherit; font-size: 10.5px; font-weight: 600; background: #2c3742; }
+.pick-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: #f0b54a; flex: none; animation: pick-pulse 1.1s ease-in-out infinite; }
+@keyframes pick-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pick-banner-dot, .pick-btn.active .ui-icon { animation: none; } }
+.pick-ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 2px solid #f0b54a; border-radius: 50%; pointer-events: none; z-index: 5;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .45); }
+.pick-label { position: absolute; z-index: 6; padding: 2px 7px; border-radius: 3px; background: #f0b54a; color: #1c1a14; font-size: 12px; font-weight: 700;
+  white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); }
+.pick-ring.blocked { border-color: #d0605a; }
+.pick-label.blocked { background: #d0605a; color: #fff; font-weight: 600; }
+
+.pick-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
+.pick-btn .ui-icon { width: 14px; height: 14px; flex: none; }
+.pick-btn.compact { padding: 4px; flex: none; }
+.pick-btn.active { background: #5a4516; border-color: #f0b54a; color: #ffe9b8; }
+.pick-btn.active .ui-icon { animation: pick-pulse 1.1s ease-in-out infinite; }
+.bone-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; flex: 1; }
+.bone-chip-item { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.bone-chip-separator { color: #8d949c; font-size: 11px; }
+.bone-chip { max-width: 100%; padding: 2px 8px; border: 1px solid #5c7797; border-radius: 10px; background: #29394d; color: #e2ebf5; font-size: 11.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bone-chip:hover { background: #35506e; border-color: #86a8cf; }
+.constraint-new { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+.constraint-new > .panel-help { margin: 0 0 3px; }
+.pick-step { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.pick-step > .row-label { min-width: 46px; color: #c8ced5; font-size: 11.5px; }
+.pick-step.sub { padding-left: 24px; }
+.pick-step.sub > .row-label { min-width: 46px; color: #8d949c; font-size: 11px; }
+.pick-step select { flex: 1; min-width: 0; }
+.pick-step-body { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.pick-step-body > .pick-btn:not(.compact) { flex: 1; justify-content: center; }
+.step-dot { width: 18px; height: 18px; border-radius: 50%; background: #4a5561; color: #fff; font-size: 10.5px; font-weight: 700; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; }
+.pick-empty { color: #8d949c; font-size: 11.5px; flex: 1; }
+.prop-row > .bone-chips { flex: 1; }
+.prop-value { color: #e2ebf5; font-size: 12px; }
+.kind-label { display: inline-flex; align-items: center; gap: 5px; color: #e9d6aa; font-weight: 600; }
+.kind-label .ui-icon { width: 14px; height: 14px; }
+.text-icon-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
+.text-icon-btn .ui-icon { width: 14px; height: 14px; flex: none; }
+/* One constraint is open and the panel title names it: the fold line would only repeat the name. */
+.project-properties .constraint-item > summary { display: none; }
+.project-properties .constraint-item > .item-title { margin: 0 0 6px; }
+/* One constraint is open: its name is the title above, so the list heading stays for assistive technology only. */
+.icon-heading.quiet-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The Tree eye while animating: a dot when the slot is keyed at the playhead, red when that key hides the image. */
+.attachment-eye.keyed, .attachment-eye.keyed-hidden { position: relative; }
+.attachment-eye.keyed::after, .attachment-eye.keyed-hidden::after { content: ''; position: absolute; right: 2px; bottom: 3px; width: 5px; height: 5px;
+  border-radius: 50%; background: #8fe2a5; }
+.attachment-eye.keyed-hidden { color: #e5676b; }
+.attachment-eye.keyed-hidden::after { background: #e5484d; }

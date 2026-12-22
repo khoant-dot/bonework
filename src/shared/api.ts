@@ -16,6 +16,7 @@ export const CHANNELS = {
   saveSpineProject: 'spine:save-project',
   saveDialog: 'dialog:save',
   imageDialog: 'dialog:images',
+  imageFolderDialog: 'dialog:image-folder',
   exportDialog: 'dialog:export',
   framesDialog: 'dialog:frames',
   mediaDialog: 'dialog:media',
@@ -50,6 +51,8 @@ export interface BoneworkApi {
   saveDialog(defaultPath?: string): Promise<string | null>;
   /** Pick PNG files to add to the current project. */
   imageDialog(): Promise<string[]>;
+  /** Pick a folder of PNG files that hold the images of one skin; null when the user cancels. */
+  imageFolderDialog(): Promise<string | null>;
   /** Pick the output Spine JSON path; atlas and pages will be written beside it. */
   exportDialog(defaultPath?: string): Promise<string | null>;
   /** Pick a PNG name used as the prefix for an animation sequence. */

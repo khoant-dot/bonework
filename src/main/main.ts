@@ -119,6 +119,12 @@ async function chooseImages(): Promise<string[]> {
   return result.canceled ? [] : result.filePaths.map(toPosix);
 }
 
+async function chooseImageFolder(): Promise<string | null> {
+  const options = { title: 'Folder with the PNG images of a skin', properties: ['openDirectory' as const] };
+  const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  return result.canceled || !result.filePaths[0] ? null : toPosix(result.filePaths[0]);
+}
+
 async function chooseExportPath(defaultPath?: string): Promise<string | null> {
   const options = { defaultPath, filters: [{ name: 'Spine skeleton JSON', extensions: ['json'] }] };
   const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
@@ -211,6 +217,10 @@ void app.whenReady().then(() => {
   ipcMain.handle(CHANNELS.imageDialog, event => {
     if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked image dialog from an untrusted page.');
     return chooseImages();
+  });
+  ipcMain.handle(CHANNELS.imageFolderDialog, event => {
+    if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked folder dialog from an untrusted page.');
+    return chooseImageFolder();
   });
   ipcMain.handle(CHANNELS.exportDialog, (event, defaultPath?: string) => {
     if (!isAppUrl(event.senderFrame?.url ?? '', appBase)) throw new Error('Blocked export dialog from an untrusted page.');

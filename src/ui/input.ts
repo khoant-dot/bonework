@@ -24,6 +24,13 @@ export function isTextEntry(el: { tagName: string; type?: string; isContentEdita
   return el.tagName === 'INPUT' && !NON_TEXT_INPUTS.has((el.type ?? 'text').toLowerCase());
 }
 
+/** True for controls that use the Left and Right arrows themselves (a field, a slider, a radio, a list). */
+export function usesArrowKeys(el: { tagName: string; type?: string; isContentEditable?: boolean } | null): boolean {
+  if (!el) return false;
+  if (isTextEntry(el) || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && ['range', 'radio'].includes((el.type ?? '').toLowerCase());
+}
+
 interface MediaQueryLike {
   addEventListener(type: 'change', fn: () => void): void;
   removeEventListener(type: 'change', fn: () => void): void;

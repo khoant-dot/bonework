@@ -2,7 +2,8 @@ import { moveConstraint } from '../core/constraint-order';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { animationDuration, poseAt } from '../core/animation';
 import { duplicateAnimation, removeAnimation, renameAnimation } from '../core/animation-management';
-import { duplicateSkin, removeSkin, renameSkin } from '../core/skin-management';
+import { duplicateSkin, isDefaultSkin, removeSkin, renameSkin } from '../core/skin-management';
+import { addSkinNamedAfter, applySkinFolder, imagesNoLongerDrawn, matchSkinFolder } from '../core/skin-folder';
 import { composeSkinPreview, normalizeSkinPins, skinAttachmentSource } from '../core/skin-preview';
 import { duplicateBoneSubtree, removeBoneSubtree } from '../core/hierarchy-management';
 import { duplicateSlot, moveAttachmentToSlot, removeAttachment, removeSlot, renameAttachment, renameSlot, reparentSlot } from '../core/slot-management';
@@ -15,7 +16,8 @@ import { addMeshVertex, addVertexInfluence, bindMeshToBone, changeVertexInfluenc
 import { autoWeightMesh, paintMeshWeights, pruneMeshWeights, removeMeshBone, smoothMeshWeights, unbindMesh } from '../core/mesh-weights';
 import type { MeshWeightActions } from './SlotPanel';
 import { copyAttachmentToSkin } from '../core/skin-placeholders';
-import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
+import { addIkConstraint, addIkConstraintAt, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey } from '../core/edit-ik';
+import type { BonePick, BonePicker } from './BonePick';
 import type { IkPoseValues } from '../core/ik';
 import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
 import { deformAttachment, deformTimelineMesh } from '../core/deform-attachment';
@@ -59,7 +61,8 @@ import { GraphPanel } from './GraphPanel';
 import { IconButton } from './IconButton';
 import { UiIcon } from './icons';
 import { ErrorBoundary } from './ErrorBoundary';
-import { isTextEntry } from './input';
+import { isTextEntry, usesArrowKeys } from './input';
+import { neighbourKeyTime } from './key-step';
 import { loadDocument, loadImportedSpine, type LoadedDocument } from './load-document';
 import { PlaybackBar } from './PlaybackBar';
 import { initialPlayback, tick, type Playback } from './playback';
@@ -116,6 +119,8 @@ export function App() {
   const [graphVertex, setGraphVertex] = useState(0);
   const [graphClipboard, setGraphClipboard] = useState<GraphKeyClipboard | null>(null);
   const [timelineSelection, setTimelineSelection] = useState<GraphKeySelection[]>([]);
+  /** The animation and the time that Animate was left at, for the way back from Setup. */
+  const lastAnimate = useRef<{ id: Id; time: number } | null>(null);
   const [timelineGraphContext, setTimelineGraphContext] = useState<GraphKeySelection[]>([]);
   const [graphPasteMode, setGraphPasteMode] = useState<GraphPasteMode>('merge');
   const [axes, setAxes] = useState<'local' | 'parent' | 'world'>('local');
@@ -142,6 +147,15 @@ export function App() {
   const [fitToken, setFitToken] = useState(0);
   const [selectedBoneId, setSelectedBoneId] = useState<Id | null>(null);
   const [selectedBoneIds, setSelectedBoneIds] = useState<Id[]>([]);
+  // A bone being chosen by a click, for a constraint. The ref answers at once, before the next render.
+  const [bonePick, setBonePickState] = useState<BonePick | null>(null);
+  const bonePickRef = useRef<BonePick | null>(null);
+  const setBonePick = (pick: BonePick | null) => { bonePickRef.current = pick; setBonePickState(pick); };
+  const bonePicker: BonePicker = {
+    activeKey: bonePick?.key ?? null,
+    start: setBonePick,
+    cancel: key => { if (key === undefined || bonePickRef.current?.key === key) setBonePick(null); },
+  };
   const [selectedSlotId, setSelectedSlotId] = useState<Id | null>(null);
   // An attachment picked in the Tree to edit; it applies only while its slot stays selected.
   const [selectedAttachment, setSelectedAttachment] = useState<{ slotId: Id; key: string } | null>(null);
@@ -734,10 +748,6 @@ export function App() {
     const next = renameSlot(doc, slotId, name);
     if (next !== doc) { commitDoc(next); setGraphClipboard(null); }
   };
-  const renameSelectedSlot = (name: string) => {
-    if (!selectedSlotId) return;
-    renameSlotById(selectedSlotId, name);
-  };
   const duplicateSelectedSlot = () => {
     if (!doc || !selectedSlotId) return;
     const result = duplicateSlot(doc, selectedSlotId);
@@ -756,10 +766,6 @@ export function App() {
       commitDoc(next); setGraphClipboard(null);
       setSelectedAttachment(pick => pick && pick.slotId === slotId && pick.key === key ? { slotId: pick.slotId, key: name.trim() } : pick);
     }
-  };
-  const renameSlotAttachment = (key: string, name: string) => {
-    if (!selectedSlotId) return;
-    renameAttachmentById(selectedSlotId, key, name);
   };
   const deleteSlotAttachment = (skinId: Id, key: string) => {
     if (!doc || !selectedSlotId) return;
@@ -921,6 +927,22 @@ export function App() {
 
   const selectBone = (id: Id | null) => { setTimelineGraphContext([]); setSelectedBoneId(id); setSelectedBoneIds(id ? [id] : []); setSelectedSlotId(null); setSelectedCurveKey(null);
     setSelectedColorCurveKey(null); setMeshEdit(false); setPathPaint(null); setSelectedMeshVertex(null); };
+  /** A click on a bone in the viewport or the tree: it answers a waiting pick, and selects the bone otherwise. */
+  const pickBone = (id: Id): boolean => {
+    const pick = bonePickRef.current;
+    if (!pick) return false;
+    if (pick.exclude?.includes(id)) return true;
+    setBonePick(null);
+    pick.onPick(id);
+    return true;
+  };
+  const pickEmpty = (world: readonly [number, number]) => {
+    const pick = bonePickRef.current;
+    if (!pick?.onEmpty) return;
+    setBonePick(null);
+    pick.onEmpty(world);
+  };
+  const chooseBone = (id: Id | null) => { if (id === null || !pickBone(id)) selectBone(id); };
   const toggleBoneSelection = (id: Id) => {
     const next = selectedBoneIds.includes(id) ? selectedBoneIds.filter(item => item !== id) : [...selectedBoneIds, id];
     setSelectedBoneIds(next); setSelectedBoneId(next.at(-1) ?? null); setSelectedSlotId(null);
@@ -944,11 +966,23 @@ export function App() {
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const selectAttachment = (slotId: Id, key: string) => { selectSlot(slotId); setSelectedAttachment({ slotId, key }); };
-  /** The Tree eye: draw this attachment in the setup pose, or hide the slot again when it is already the drawn one. */
+  /**
+   * The Tree eye. In Setup: draw this attachment in the setup pose, or hide the slot again when it is already the
+   * drawn one. While animating: the same choice, keyed at the playhead, and the selection stays as it is.
+   */
   const toggleAttachmentVisible = (slotId: Id, key: string) => {
-    if (!doc || animation) return;
-    const slot = doc.slots.find(item => item.id === slotId);
+    if (!doc) return;
+    const index = doc.slots.findIndex(item => item.id === slotId), slot = doc.slots[index];
     if (!slot) return;
+    if (animation) {
+      const time = Math.round(playback.time * doc.fps) / doc.fps;
+      const drawn = pose?.slots[index]?.attachmentKey ?? null;
+      try {
+        commitDoc(setSlotAttachmentKey(doc, animation.id, slotId, time, drawn === key ? null : key));
+        setPlayback(p => ({ ...p, time, playing: false }));
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      return;
+    }
     const show = slot.attachmentName !== key;
     try {
       commitDoc(changeSlotSetup(doc, slotId, { attachmentName: show ? key : null }));
@@ -1038,6 +1072,12 @@ export function App() {
   const addIk = (bones: Id[], target: Id) => {
     if (!doc) return;
     try { commitDoc(addIkConstraint(doc, bones, target)); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  /** IK onto empty space: the target is a new bone at that point, in the same undo step. */
+  const addIkAt = (bones: Id[], world: readonly [number, number]) => {
+    if (!doc) return;
+    try { commitDoc(addIkConstraintAt(doc, bones, world).doc); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const changeIk = (name: string, patch: Parameters<typeof changeIkConstraint>[2]) => {
@@ -1393,6 +1433,44 @@ export function App() {
       commitDoc(next, images);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  /**
+   * Top bar: every PNG of a chosen folder that is named like an image of the skeleton becomes that image in the
+   * skin being viewed. The default skin holds what all skins share, so while it is viewed the folder becomes a
+   * new skin called like the folder. One undo step.
+   */
+  const importSkinFolder = async () => {
+    if (!doc || !loaded || !skin) return;
+    try {
+      const folder = await window.bonework.imageFolderDialog();
+      if (!folder) return;
+      const fs = rendererFs(), folderName = basenamePath(folder);
+      const files = (await fs.listFiles(folder)).filter(item => /\.png$/i.test(item));
+      const made = isDefaultSkin(doc, skin) ? addSkinNamedAfter(doc, folderName) : null;
+      const base = made?.doc ?? doc, target = made?.skin ?? skin;
+      const plan = matchSkinFolder(base, target.id, files);
+      if (!plan.matches.length) {
+        setError(files.length ? `No PNG in "${folderName}" has the name of an image of this skeleton, so nothing was changed.`
+          : `"${folderName}" holds no PNG files.`);
+        return;
+      }
+      const decoded = new Map<string, RgbaImage>();
+      for (const match of plan.matches) {
+        if (!decoded.has(match.file)) decoded.set(match.file, decodePng(await fs.readBytes(joinPath(folder, match.file))));
+      }
+      const next = applySkinFolder(base, target.id, plan.matches, decoded);
+      const images = new Map(loaded.images);
+      for (const name of imagesNoLongerDrawn(base, next)) images.delete(name);
+      for (const match of plan.matches) images.set(match.image, decoded.get(match.file)!);
+      commitDoc(next, images);
+      selectSkin(target.id);
+      const count = plan.matches.length, left = plan.unmatched;
+      setNotice(<>Skin "{target.name}": {count} image{count === 1 ? '' : 's'} set from "{folderName}".
+        {left.length > 0 && <details className="export-warnings">
+          <summary>{left.length} PNG{left.length === 1 ? '' : 's'} matched no image name</summary>
+          <ul>{left.map(item => <li key={item}>{item}</li>)}</ul>
+        </details>}</>);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
   const replaceSkinImage = async (forKey?: string) => {
     if (!doc || !loaded || !skin || skin.id === doc.skins[0]?.id || !selectedSlotId) return;
     const key = forKey ?? doc.slots.find(slot => slot.id === selectedSlotId)?.attachmentName;
@@ -1468,11 +1546,31 @@ export function App() {
     if (e.target instanceof Element && e.target.closest('.mix-preview-window, .ghosting-window')) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(e.shiftKey); return; }
     if (meshTrace && e.key === 'Escape') { e.preventDefault(); setMeshTrace(null); return; }
+    if (bonePickRef.current && e.key === 'Escape') { e.preventDefault(); setBonePick(null); return; }
     if (isTextEntry(e.target as HTMLInputElement | null)) return;
     if (e.key === 'F2' && doc && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       setShowTree(true);
       setRenameToken(t => t + 1);
+      return;
+    }
+    const noModifier = !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    const inDialog = e.target instanceof Element && !!e.target.closest('[role="dialog"], dialog');
+    // Tab switches Setup / Animate. A text field (returned above) and a dialog keep Tab for moving the focus.
+    if (e.key === 'Tab' && noModifier && !e.altKey && doc && !inDialog) { e.preventDefault(); toggleMode(); return; }
+    // Left / Right: the playhead goes to the nearest key on that side. With Alt the selected Dopesheet keys move one frame.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && noModifier && doc && animation && !inDialog
+      && !usesArrowKeys(e.target as HTMLInputElement | null)) {
+      e.preventDefault();
+      const direction = e.key === 'ArrowRight' ? 1 : -1;
+      if (e.altKey) {
+        const moved = timelineSelection.length ? moveSelectedTimelineKeys(timelineSelection, direction) : null;
+        if (moved) selectDopesheetKeys(moved);
+      } else {
+        const times = dopesheetTracks(doc, animation).flatMap(track => track.keys.map(item => item.time));
+        const time = neighbourKeyTime(times, playback.time, direction);
+        if (time !== null) setPlayback(p => ({ ...p, time, playing: false }));
+      }
       return;
     }
     if ((e.code === 'Space' || e.code === 'Enter') && e.target instanceof Element
@@ -1519,6 +1617,7 @@ export function App() {
 
   // A draw error belongs to what was shown; choosing something else clears it (and redraws, which may report again).
   const selectAnimation = (id: Id | null) => {
+    if (animation && id !== animation.id) lastAnimate.current = { id: animation.id, time: playback.time };
     setTimelineSelection([]);
     setTimelineGraphContext([]);
     setError(null);
@@ -1531,6 +1630,20 @@ export function App() {
     setFrameExportOpen(false);
     if (id === null) { setMixPreviewOpen(false); setGhostingPanelOpen(false); }
     if (id !== null) setTool(t => t === 'create' ? 'select' : t);
+  };
+
+  /** The mode switch and the Tab key. Going back to Animate returns to the animation and the frame that were left. */
+  const toggleMode = () => {
+    if (!doc || (meshEdit && !animation)) return;
+    if (animation) { selectAnimation(null); return; }
+    if (!doc.animations.length) { createAnimation(); return; }
+    const last = lastAnimate.current, target = doc.animations.find(item => item.id === last?.id) ?? doc.animations[0];
+    selectAnimation(target.id);
+    if (last && last.id === target.id) {
+      let end = 0;
+      try { end = animationDuration(target); } catch { /* A broken timeline is reported when it is drawn. */ }
+      setPlayback(p => ({ ...p, time: Math.min(Math.max(last.time, 0), end) }));
+    }
   };
 
   return (
@@ -1572,6 +1685,9 @@ export function App() {
             {doc.skins.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
           </select>
           <IconButton icon="plus" label="+ Skin" title="New skin" onClick={createSkinVariant} />
+          <IconButton icon="skinFolder" label="Skin images from folder…" onClick={() => void importSkinFolder()}
+            title={skin && !isDefaultSkin(doc, skin) ? `Replace the images of skin "${skin.name}" with the PNGs of a folder, matched by file name`
+              : 'Make a skin from a folder of PNGs, matched by file name'} />
           <details className="toolbar-dropdown"><summary className="icon-btn" title="View"><UiIcon name="view" /><span className="sr-only">View</span></summary><div className="dropdown-menu">
             <label><input type="checkbox" checked={showBones} onChange={e => setShowBones(e.target.checked)} /> Bones</label>
             <label><input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> Grid</label>
@@ -1605,6 +1721,7 @@ export function App() {
                 doc={tracePreview?.doc ?? renderDoc!} images={loaded!.images} skin={viewportSkin!} animation={renderAnimation} time={playback.time} pose={!tracePreview ? pose : null}
                 showBones={showBones} showGrid={showGrid} showImages={showImages} ghosting={ghosting} axes={axes} fitToken={fitToken}
                 selectedBoneId={selectedBoneId} selectedBoneIds={selectedBoneIds} tool={tool} onSelectBone={selectBone} onToggleBone={toggleBoneSelection} onCreateBone={createBone}
+                pick={bonePick ? { prompt: bonePick.prompt, exclude: bonePick.exclude, empty: !!bonePick.onEmpty } : null} onPickBone={pickBone} onPickEmpty={pickEmpty}
                 onDragBone={dragBone} onPreviewBone={(id, x, y) => dragBone(id, x, y, true)} onCancelBonePreview={() => setGestureDoc(null)}
                 onRotateBone={rotateBone}
                 onScaleBone={scaleBone}
@@ -1643,11 +1760,7 @@ export function App() {
               className={pivotMode === 'active' ? 'active' : ''} onClick={() => setPivotMode('active')}>⊙</button>
           </div>}
           {doc && (!meshEdit || animation) && <div className="stage-hud"><button className={`mode-switch ${animation ? 'animate' : ''}`}
-            aria-label="Switch Setup / Animate mode" title="Switch Setup / Animate mode" onClick={() => {
-              if (animation) selectAnimation(null);
-              else if (doc.animations.length) selectAnimation(doc.animations[0].id);
-              else createAnimation();
-            }}>{animation ? 'Animate' : 'Setup'}</button>
+            aria-label="Switch Setup / Animate mode" title="Switch Setup / Animate mode (Tab)" onClick={toggleMode}>{animation ? 'Animate' : 'Setup'}</button>
           </div>}
           {doc && !animation && <MeshToolbar name={meshKey ?? undefined} kind={meshTarget?.type==='region'||meshTarget?.type==='mesh'?meshTarget.type:undefined}
             editing={meshEdit && meshTarget?.type==='mesh'} mode={meshMode} view={meshView} onView={setMeshView}
@@ -1696,13 +1809,13 @@ export function App() {
           onMoveConstraint={(kind,name,delta)=>{if(doc&&!animation)commitDoc(moveConstraint(doc,kind,name,delta));}} doc={renderDoc!} skin={renderDoc!.skins.find(candidate => candidate.id === skin.id) ?? skin} previewSkin={renderSkin!} images={loaded!.images} pinnedSkinIds={pins} onChangeSkinPins={changeSkinPins} animations={doc.animations} selected={animId} onSelect={selectAnimation}
           onSelectSkin={selectSkin} onRenameSkin={renameSelectedSkin} onDuplicateSkin={duplicateSelectedSkin} onDeleteSkin={deleteSelectedSkin}
           onDuplicateBone={duplicateBranch} onDeleteBone={deleteBranch} onRenameBone={renameBoneById}
-          onRenameSlot={renameSelectedSlot} onRenameSlotById={renameSlotById} onDuplicateSlot={duplicateSelectedSlot} onDeleteSlot={deleteSelectedSlot}
-          onRenameAttachment={renameSlotAttachment} onRenameAttachmentById={renameAttachmentById} onDeleteAttachment={deleteSlotAttachment}
+          onRenameSlotById={renameSlotById} onDuplicateSlot={duplicateSelectedSlot} onDeleteSlot={deleteSelectedSlot}
+          onRenameAttachmentById={renameAttachmentById} onDeleteAttachment={deleteSlotAttachment}
           renameToken={renameToken} onRequestRename={() => { setShowTree(true); setRenameToken(t => t + 1); }}
           selectedAttachmentKey={selectedAttachment && selectedAttachment.slotId === selectedSlotId ? selectedAttachment.key : null}
           onSelectAttachment={selectAttachment} onToggleAttachmentVisible={toggleAttachmentVisible}
           showTree={showTree} showTransform={showTransform} selectedBoneIds={selectedBoneIds} onToggleBone={toggleBoneSelection} autoKey={autoKey}
-          selectedBoneId={selectedBoneId} onSelectBone={selectBone} onChangeBone={editBone} onReparentBone={changeBoneParent}
+          selectedBoneId={selectedBoneId} onSelectBone={chooseBone} bonePicker={bonePicker} onAddIkAt={addIkAt} onChangeBone={editBone} onReparentBone={changeBoneParent}
           onReparentSlot={changeSlotBone} onMoveAttachment={moveAttachment}
           selectedSlotId={selectedSlotId} onSelectSlot={selectSlot} onChangeSlotSetup={editSlotSetup} onChangeRegion={editRegion}
           activeAttachmentKey={activeAttachmentKey} onKeySlotAttachment={keySlotAttachment} onDeleteSlotKey={deleteSlotKey}

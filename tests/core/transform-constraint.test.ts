@@ -28,3 +28,17 @@ test('world and local transform constraints copy target pose and animate mix', (
   expect(transformConstraints(reopened)).toHaveLength(1);
   expect(poseAt(reopened, reopened.animations[0], 1).world[2].worldX).toBeCloseTo(10);
 });
+
+test('a transform constraint takes another bone as its target, never one of the bones it moves', () => {
+  let doc = createDoc();
+  const follower = createBone('follower', doc.bones[0].id), first = createBone('first', doc.bones[0].id), second = createBone('second', doc.bones[0].id);
+  doc.bones.push(follower, first, second);
+  doc = addTransformConstraint(doc, [follower.id], first.id);
+  const name = transformConstraints(doc)[0].name;
+  const retargeted = changeTransformConstraint(doc, name, { targetId: second.id });
+  expect(transformConstraints(retargeted)[0].targetId).toBe(second.id);
+  expect(retargeted.extras.transform).toEqual([expect.objectContaining({ target: 'second' })]);
+  expect((retargeted.extras.transform as Record<string, unknown>[])[0]).not.toHaveProperty('targetId');
+  expect(() => changeTransformConstraint(doc, name, { targetId: follower.id })).toThrow('Choose different target and constrained bones.');
+  expect(() => changeTransformConstraint(doc, name, { targetId: 'gone' })).toThrow('Transform target no longer exists.');
+});

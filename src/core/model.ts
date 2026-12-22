@@ -49,7 +49,23 @@ export interface Animation {
   drawOrder?: DrawOrderKey[]; preserved: Record<string, unknown>;
 }
 
-export interface PreservedData { ik?: unknown[]; transform?: unknown[]; path?: unknown[]; events?: Record<string, unknown> }
+/** One attachment: the skin it is in, its slot and its key there. */
+export interface AttachmentRef { skinId: Id; slotId: Id; key: string }
+/**
+ * What the Export switch of a Spine project keeps out of exports: skins, animations and single attachments.
+ * Held by id, so a rename in Bonework keeps the switch.
+ */
+export interface NotExported { skins: Id[]; animations: Id[]; attachments: AttachmentRef[] }
+/**
+ * The bones a weighted attachment is bound to in its Spine project, in the order they were bound. Vertices name
+ * only the bones that weigh on them, so the order, and a bone in `idle` that weighs on no vertex, are kept here.
+ */
+export interface Binding extends AttachmentRef { boneIds: Id[]; idle: Id[] }
+/** What Bonework does not edit and keeps for the next save or export. */
+export interface PreservedData {
+  ik?: unknown[]; transform?: unknown[]; path?: unknown[]; events?: Record<string, unknown>;
+  notExported?: NotExported; bindings?: Binding[];
+}
 export interface SkeletonDoc {
   bones: Bone[]; slots: Slot[]; skins: Skin[]; animations: Animation[]; fps: number; extras: PreservedData;
 }

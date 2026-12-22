@@ -2,6 +2,7 @@ import type { Id } from './ids';
 import type { SkeletonDoc } from './model';
 import { withoutSkinConstraint } from './constraint-values';
 import { nextConstraintOrder } from './constraint-order';
+import { addBoneFromDrag } from './edit-bones';
 
 type Raw = Record<string, unknown>;
 const record = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -26,6 +27,21 @@ export function addIkConstraint(doc: SkeletonDoc, boneIds: Id[], targetId: Id): 
   const raw = { name, order: nextConstraintOrder(doc), bones: bones.map(b => b!.name), target: target.name,
     mix: 1, bendPositive: true };
   return { ...doc, extras: { ...doc.extras, ik: [...(doc.extras.ik ?? []), raw] } };
+}
+
+/**
+ * IK onto empty space, as in Spine: a new bone at the world point `at`, under the root, becomes the target.
+ * It gets the name of the last bone of the chain with "-target".
+ */
+export function addIkConstraintAt(doc: SkeletonDoc, boneIds: Id[], at: readonly [number, number]): { doc: SkeletonDoc; targetId: Id } {
+  const tip = doc.bones.find(b => b.id === boneIds.at(-1)), root = doc.bones[0];
+  if (!tip || !root) throw new Error('Choose existing bones and target.');
+  const made = addBoneFromDrag(doc, root.id, at, at);
+  const taken = new Set(doc.bones.map(b => b.name));
+  let name = `${tip.name}-target`, n = 2;
+  while (taken.has(name)) name = `${tip.name}-target${n++}`;
+  const named = { ...made.doc, bones: made.doc.bones.map(b => b.id === made.bone.id ? { ...b, name } : b) };
+  return { doc: addIkConstraint(named, boneIds, made.bone.id), targetId: made.bone.id };
 }
 
 export function changeIkConstraint(doc: SkeletonDoc, name: string, patch: {

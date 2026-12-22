@@ -13,22 +13,22 @@ const GUIDES: Record<HelpTopic, Guide> = {
       { title: 'Ghim và sắp thứ tự', body: 'Nhấn biểu tượng ghim cạnh những skin muốn phối. Trong Pinned skins, kéo hàng hoặc dùng mũi tên. Khi hai skin dùng chung placeholder, hình ở hàng trên sẽ hiện.' },
       { title: 'Sửa đúng skin', body: 'Nhấn tên skin để làm việc với nó. Skin chưa ghim được ưu tiên trên danh sách ghim. Skin đã ghim giữ vị trí. Nếu hình thuộc một skin ghim khác, nhấn Edit skin trong thuộc tính slot.' },
       { title: 'Lưu và xuất bản phối', body: 'Save lưu skin đang chọn và thứ tự ghim vào .bonework. Chọn Current skin mix khi xuất PNG, GIF hoặc video. Spine JSON lưu các skin riêng để dùng trong runtime.' },
-    ], tip: 'Skin membership trong Setup cho phép chọn bone và constraint sẽ hoạt động cùng skin.',
+    ], tip: 'Thay hàng loạt: nút thư mục cạnh ô chọn skin trên thanh trên cùng lấy mọi PNG trong một thư mục có tên trùng với hình của skeleton và gán cho skin đang xem; vị trí và mesh giữ theo hình gốc. Đang xem default thì thư mục thành một skin mới mang tên thư mục. Skin membership trong Setup cho phép chọn bone và constraint sẽ hoạt động cùng skin.',
   },
   constraints: {
     title: 'Constraints', overview: 'Constraint tạo quan hệ điều khiển giữa các bone hoặc giữa bone và đường dẫn. Các mục được tính theo thứ tự trong danh sách.',
     steps: [
-      { title: 'Chọn loại quan hệ', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints, chọn IK, Transform hoặc Path ở New constraint type rồi nhấn New.' },
-      { title: 'Chọn đích', body: 'Chọn Target trong form của loại đó, rồi nhấn nút thêm. Với Path, Target là slot chứa đường dẫn.' },
-      { title: 'Chỉnh từng constraint', body: 'Chọn tên constraint trong cây để xem thuộc tính. Mix bằng 0 là không tác động; bằng 1 là tác động đầy đủ.' },
+      { title: 'Chọn loại quan hệ', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints rồi nhấn + IK, + Transform hoặc + Path.' },
+      { title: 'Chọn đích', body: 'Viewport hiện dòng nhắc: click thẳng lên bone đích (hoặc click tên bone trong Tree) là constraint được tạo. Esc để huỷ. Vẫn có thể chọn theo tên ở ô "or by name". Với Path, đích là slot chứa đường dẫn.' },
+      { title: 'Chỉnh từng constraint', body: 'Chọn tên constraint trong cây để xem thuộc tính. Click tên bone ở hàng Bones để thấy bone đó; nút hình tâm ngắm ở hàng Target cho đổi đích bằng một click trong viewport. Mix bằng 0 là không tác động; bằng 1 là tác động đầy đủ.' },
       { title: 'Sắp thứ tự và tạo key', body: 'Dùng các nút lên/xuống trong Setup để đổi thứ tự tính. Sang Animate, chọn frame và nhấn nút hình thoi để ghi giá trị thành key.' },
     ], tip: 'Nếu kết quả khó hiểu, kiểm tra bone theo sau, Target, Mix và thứ tự constraint trước.',
   },
   ik: {
     title: 'IK', overview: 'IK xoay một bone hoặc chuỗi hai bone để hướng tới một bone đích. Hữu ích cho tay, chân và các khớp nối.',
     steps: [
-      { title: 'Chọn đầu chuỗi', body: 'Trong Setup, chọn bone đầu tiên ở Tree. Mở Constraints, chọn loại IK rồi nhấn New.' },
-      { title: 'Chọn chuỗi và Target', body: 'Giữ 1 bone hoặc chọn một bone con làm bone thứ hai. Chọn Target ở ngoài chuỗi rồi nhấn + IK.' },
+      { title: 'Chọn đầu chuỗi', body: 'Trong Setup, chọn bone đầu tiên (hoặc chọn cả bone cha và bone con cho chuỗi hai bone). Mở Constraints rồi nhấn + IK.' },
+      { title: 'Chọn chuỗi và Target', body: 'Ở hàng Chain, giữ 1 bone hoặc chọn một bone con làm bone thứ hai. Rồi click bone đích trong viewport; click vào chỗ trống sẽ tạo luôn một bone đích mới ở đó. Target phải nằm ngoài chuỗi.' },
       { title: 'Kiểm tra tư thế', body: 'Di chuyển bone Target để xem chuỗi đi theo. Chỉnh Mix; với hai bone, Bend + đổi phía gập và Soft làm dịu khi gần duỗi thẳng.' },
       { title: 'Tạo hoạt ảnh', body: 'Sang Animate để tạo key cho bone Target. Nút Key IK ghi các giá trị IK ở frame hiện tại.' },
     ], tip: 'IK không cần bạn kéo riêng từng khớp: thử di chuyển Target sau khi tạo xong.',
@@ -36,8 +36,8 @@ const GUIDES: Record<HelpTopic, Guide> = {
   transform: {
     title: 'Transform', overview: 'Transform constraint cho một bone đi theo vị trí, góc xoay, tỉ lệ hoặc độ nghiêng của bone đích.',
     steps: [
-      { title: 'Chọn bone đi theo', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints, chọn loại Transform rồi nhấn New.' },
-      { title: 'Gán bone đích', body: 'Chọn Transform target rồi nhấn + Transform. Chọn constraint vừa tạo để mở thuộc tính.' },
+      { title: 'Chọn bone đi theo', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints rồi nhấn + Transform.' },
+      { title: 'Gán bone đích', body: 'Click bone đích trong viewport hoặc trong Tree; constraint được tạo và mở thuộc tính ngay. Cũng có thể chọn theo tên ở Transform target rồi nhấn nút thêm.' },
       { title: 'Chọn mức ảnh hưởng', body: 'Rot, Move, Scale và Shear có Mix riêng từ 0 đến 1. Chỉ tăng những thành phần muốn đi theo.' },
       { title: 'Tinh chỉnh và tạo key', body: 'Trong Setup, dùng Offset, Local và Relative để chỉnh cách theo đích. Trong Animate, nhấn Key transform để ghi các giá trị Mix.' },
     ], tip: 'Bắt đầu bằng một thành phần Mix để dễ thấy tác động, rồi thêm các thành phần còn lại.',
@@ -46,7 +46,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
     title: 'Path', overview: 'Path constraint điều khiển bone dọc theo một đường dẫn. Đường dẫn là attachment trong một slot; constraint là quan hệ đi theo nó.',
     steps: [
       { title: 'Tạo hoặc chọn đường', body: 'Trong Setup, chọn một bone rồi dùng New path slot hoặc New closed path slot. Chọn attachment đường dẫn để chỉnh các điểm trên canvas.' },
-      { title: 'Gắn bone vào đường', body: 'Chọn bone cần di chuyển. Trong Constraints, chọn loại Path rồi nhấn New. Chọn Path target rồi nhấn + Path constraint.' },
+      { title: 'Gắn bone vào đường', body: 'Chọn bone cần di chuyển. Trong Constraints nhấn + Path. Chọn đường ở Path target rồi nhấn + Path constraint, hoặc vẽ đường mới bằng hai nút ở hàng "or draw one".' },
       { title: 'Chỉnh cách đi theo', body: 'Pos đặt vị trí trên đường; Space đặt khoảng cách. Các chế độ Position, Spacing và Rotate quyết định cách các giá trị được hiểu.' },
       { title: 'Cho bone chạy dọc đường', body: 'Sang Animate, đổi Pos ở các frame khác nhau. Dùng Key position, Key spacing hoặc Key mix để ghi kênh tương ứng.' },
     ], tip: 'Đổi đường cong ở attachment; đổi mức đi theo hoặc vị trí chạy ở constraint.',
@@ -67,7 +67,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
       { title: 'Chọn hình hiển thị', body: 'Slot image chọn attachment đang hiện. Opacity thay đổi độ trong suốt; Blend chọn cách hòa màu trong Setup.' },
       { title: 'Sắp trước và sau', body: 'Mở Draw Order. Dùng các nút lên/xuống cạnh slot để đổi vị trí vẽ từ phía sau ra phía trước.' },
       { title: 'Đổi hình trong hoạt ảnh', body: 'Trong Animate, chọn frame và tạo key attachment. Các đoạn màu xanh lá trong Dopesheet giúp thấy hình nào đang được giữ giữa các key.' },
-    ], tip: 'Chọn một attachment để chỉnh không nhất thiết đổi hình đang hiển thị. Dùng Slot image hoặc nút hiển thị để đổi hình.',
+    ], tip: 'Chọn một attachment để chỉnh không nhất thiết đổi hình đang hiển thị. Dùng Slot image hoặc nút hiển thị để đổi hình. Trong Animate, bấm con mắt ở Tree sẽ tạo key hiện/ẩn hình ngay tại frame đang đứng. Đổi tên slot hoặc attachment bằng F2 hay nhấp đúp ngay trong Tree; các nút nhân bản và xoá của mục đang chọn nằm ở đầu Tree.',
   },
   mesh: {
     title: 'Mesh', overview: 'Mesh chia hình thành các tam giác để tạo biến dạng. Chỉnh cấu trúc trong Setup; tạo key biến dạng trong Animate.',
@@ -94,7 +94,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
       { title: 'Co giãn hoặc đảo chiều', body: 'Kéo một key để dời cả nhóm. Muốn đổi tốc độ, kéo một đầu của vùng chọn trên thước thời gian. Kéo qua đầu kia để đảo chiều. Giữ Shift để đặt đầu vùng giữa hai frame.' },
       { title: 'Sao chép tại playhead', body: 'Ctrl+C sao chép nhóm; đặt playhead ở frame đích rồi Ctrl+V. Empty frames tránh đè key, Replace keys thay key trùng, Insert time đẩy phần sau ra.' },
       { title: 'Nhập frame chính xác', body: 'Mở Retime, nhập Start frame và End frame rồi bấm Apply range. Reverse keys đảo thứ tự trong khoảng đang chọn. Ctrl+Z hoàn tác cả nhóm. Mở Graph để xem đường cong sau khi đổi nhịp.' },
-    ], tip: 'Bấm dấu trên hàng tổng hợp để chọn tất cả key cùng thời điểm. Dùng Mix preview ở thanh phát để xem thử chuyển tiếp hoặc chồng hai animation mà không sửa key.' },
+    ], tip: 'Zoom thời gian: giữ Ctrl rồi lăn chuột, hoặc lăn chuột trên thước Frame; ba nút kính lúp để thu nhỏ, phóng to và vừa khít toàn bộ key. Dopesheet tự cuộn tới hàng của bone hoặc slot vừa chọn hay vừa chỉnh; key ẩn hình (Hidden) có màu đỏ. Mũi tên trái/phải đưa playhead tới key gần nhất ở bên đó; Alt + mũi tên dời các key đang chọn một frame. Bấm dấu trên hàng tổng hợp để chọn tất cả key cùng thời điểm. Dùng Mix preview ở thanh phát để xem thử chuyển tiếp hoặc chồng hai animation mà không sửa key.' },
   graph: {
     title: 'Graph', overview: 'Graph hiển thị giá trị theo thời gian. Hình dạng đường cong quyết định tốc độ thay đổi giữa các key.',
     steps: [
@@ -120,7 +120,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
       { title: 'Chỉnh tư thế gốc', body: 'Dùng Move, Rotate hoặc Scale và gizmo trên canvas. Transform cho phép nhập số; biểu tượng liên kết ở Scale giữ tỉ lệ hai trục.' },
       { title: 'Tạo key chuyển động', body: 'Chọn một animation, đặt frame rồi chỉnh bone. Bật Auto Key để ghi thay đổi hoặc nhấn hình thoi cạnh kênh cần lưu.' },
       { title: 'Xem lại chuyển động', body: 'Phát animation và xem key ở Dopesheet. Dùng Graph để điều chỉnh tốc độ giữa các key; Ctrl+Z hoàn tác thao tác chỉnh sửa.' },
-    ], tip: 'Slot và attachment nằm dưới bone trong Tree. Trong Animate, bật Ghosting (onion skin) để xem bóng mờ các frame trước/sau khi chỉnh nhịp chuyển động.' },
+    ], tip: 'Nhấn Tab để chuyển qua lại giữa Setup và Animate; khi quay lại Animate, animation và frame đang làm được giữ nguyên. Slot và attachment nằm dưới bone trong Tree. Trong Animate, bật Ghosting (onion skin) để xem bóng mờ các frame trước/sau khi chỉnh nhịp chuyển động.' },
 };
 
 const HELP_EVENT = 'bonework-help';

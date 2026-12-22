@@ -103,33 +103,67 @@ test('slot and attachment rename/delete follow references, are blocked by animat
   const { app, page } = await launchApp([file]);
   try {
     const slotButton = (name: string) => page.locator('.draw-order-panel').getByRole('button', { name, exact: true });
+    const tree = page.locator('.bone-list'), treePanel = page.getByRole('region', { name: 'Tree panel', exact: true });
+    const properties = page.getByRole('region', { name: 'Selected item properties', exact: true });
+
+    // A selected bone has nothing to show there: the properties panel is gone, not an empty "Select a slot" box.
+    await tree.getByRole('button', { name: 'hand', exact: true }).click();
+    await expect(properties).toHaveCount(0);
+    await expect(page.getByText('Select a slot', { exact: true })).toHaveCount(0);
+    // The project tree (Draw Order and the other folders) takes the freed space, down to the bottom of the sidebar.
+    const gapUnderProjectTree = () => page.evaluate(() => Math.round(
+      document.querySelector('.scene-sidebar')!.getBoundingClientRect().bottom - document.querySelector('.project-tree')!.getBoundingClientRect().bottom));
+    await expect.poll(gapUnderProjectTree).toBeLessThanOrEqual(1);
+    // The polygon buttons of the bone sit in the Tree heading, with the other bone actions.
+    await expect(treePanel.getByRole('button', { name: 'Add clipping', exact: true })).toBeVisible();
+    await expect(treePanel.getByRole('button', { name: 'Add bounding box', exact: true })).toBeVisible();
+
     await slotButton('c').click();
     await expect(page.getByRole('heading', { name: 'Slot setup: c' })).toBeVisible();
+    await expect.poll(gapUnderProjectTree).toBeGreaterThan(90); // The properties panel is back under the project tree.
+    await expect(slotButton('c')).toBeInViewport();
+    // The panel has no name rows: names change in the Tree, and the actions of the slot sit in the Tree heading.
+    await expect(page.getByRole('textbox', { name: 'Slot name', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Attachment name', exact: true })).toHaveCount(0);
+    await expect(properties.getByRole('button', { name: /^(Rename|Duplicate|Delete) (slot|attachment)$/ })).toHaveCount(0);
+    const slotActions = treePanel.getByRole('group', { name: 'Slot actions', exact: true });
+    await expect(slotActions.getByRole('button', { name: 'Duplicate slot', exact: true })).toBeVisible();
+    await expect(slotActions.getByRole('button', { name: 'Delete slot', exact: true })).toBeVisible();
+    await expect(treePanel.getByRole('group', { name: 'Bone actions' })).toHaveCount(0);
+    await expect(treePanel.getByRole('button', { name: 'Add clipping', exact: true })).toHaveCount(0);
 
     // Rename the slot, then the attachment (which every skin, the setup image and the animation key follow).
-    await page.getByRole('textbox', { name: 'Slot name', exact: true }).fill('palm');
-    await page.getByRole('button', { name: 'Rename slot', exact: true }).click();
+    await page.keyboard.press('F2');
+    const slotInput = tree.getByRole('textbox', { name: 'Rename slot c', exact: true });
+    await slotInput.fill('palm'); await slotInput.press('Enter');
     await expect(page.getByRole('heading', { name: 'Slot setup: palm' })).toBeVisible();
     await expect(slotButton('palm')).toHaveCount(1);
-    await page.getByRole('textbox', { name: 'Attachment name', exact: true }).fill('skin');
-    await page.getByRole('button', { name: 'Rename attachment', exact: true }).click();
+    await tree.getByRole('button', { name: 'Image c', exact: true }).dblclick();
+    const imageInput = tree.getByRole('textbox', { name: 'Rename attachment c', exact: true });
+    await imageInput.fill('skin'); await imageInput.press('Enter');
     await expect(page.getByRole('combobox', { name: 'Slot image', exact: true })).toHaveValue('skin');
 
     // A clashing name is rejected in place.
-    await page.getByRole('textbox', { name: 'Slot name', exact: true }).fill('a');
-    await page.getByRole('button', { name: 'Rename slot', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('A slot named "a" already exists.');
+    await tree.getByRole('button', { name: 'Slot palm', exact: true }).dblclick();
+    const clash = tree.getByRole('textbox', { name: 'Rename slot palm', exact: true });
+    await clash.fill('a'); await clash.press('Enter');
+    await expect(page.locator('.tree-rename-error')).toContainText('A slot named "a" already exists.');
+    await clash.press('Escape');
 
-    // The attachment is keyed by animation 'move', so deleting it is blocked until that key is gone.
+    // With the attachment picked in the Tree, the heading offers to delete it, not the slot. Animation 'move' keys
+    // it, so deleting is blocked until that key is gone.
+    await tree.getByRole('button', { name: 'Image skin', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Delete slot', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Delete attachment', exact: true }).click();
-    const blocked = page.getByRole('group', { name: 'Confirm attachment deletion' });
+    const blocked = page.getByRole('dialog', { name: 'Confirm attachment deletion' });
     await expect(blocked).toContainText('Animation "move" keys attachment "skin"');
     await expect(blocked.getByRole('button', { name: 'Confirm delete attachment' })).toBeDisabled();
     await blocked.getByRole('button', { name: 'Cancel' }).click();
 
     // Deleting the slot is allowed (nothing links to it): its animation keys go with it.
+    await tree.getByRole('button', { name: 'Slot palm', exact: true }).click();
     await page.getByRole('button', { name: 'Delete slot', exact: true }).click();
-    await expect(page.getByRole('group', { name: 'Confirm slot deletion' })).toContainText('Delete slot “palm” with 1 attachment');
+    await expect(page.getByRole('dialog', { name: 'Confirm slot deletion' })).toContainText('Delete slot “palm” with 1 attachment');
     await page.getByRole('button', { name: 'Confirm delete slot', exact: true }).click();
     await expect(slotButton('palm')).toHaveCount(0);
     await page.getByRole('button', { name: 'Undo', exact: true }).click();

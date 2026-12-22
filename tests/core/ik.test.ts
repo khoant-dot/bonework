@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { poseAt } from '../../src/core/animation';
 import { ikConstraints, ikMixAt, ikStateAt } from '../../src/core/ik';
-import { addIkConstraint, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey, setIkMixKey } from '../../src/core/edit-ik';
+import { addIkConstraint, addIkConstraintAt, changeIkConstraint, removeIkConstraint, removeIkMixKey, setIkKey, setIkMixKey } from '../../src/core/edit-ik';
 import { createAnimation, createBone, createDoc } from '../../src/core/model';
 import { transformPoint } from '../../src/core/pose';
 import { readSpineJson } from '../../src/io/spine-json/read';
@@ -171,4 +171,16 @@ test('two bone IK matches Spine 3.8 with sheared parent, sheared child, and tran
   const targetWorld = p3.world[3];
   const [x3, y3] = transformPoint(p3.world[2], 10, 0);
   expect(Math.hypot(x3 - targetWorld.worldX, y3 - targetWorld.worldY)).toBeLessThan(1e-4);
+});
+
+test('IK onto empty space makes a target bone there, named after the end of the chain', () => {
+  const doc = createDoc();
+  const upper = createBone('upper', doc.bones[0].id, { x: 10, y: 20, length: 30 });
+  const lower = createBone('lower', upper.id, { x: 30, length: 25 });
+  const taken = createBone('lower-target', doc.bones[0].id);
+  doc.bones.push(upper, lower, taken);
+  const { doc: next, targetId } = addIkConstraintAt(doc, [upper.id, lower.id], [70, -15]);
+  const target = next.bones.find(bone => bone.id === targetId)!;
+  expect(target).toMatchObject({ name: 'lower-target2', parentId: doc.bones[0].id, x: 70, y: -15, length: 0 });
+  expect(ikConstraints(next)).toEqual([expect.objectContaining({ boneIds: [upper.id, lower.id], targetId })]);
 });

@@ -5,16 +5,18 @@ import type { Animation, SkeletonDoc } from './model';
 export interface DopesheetTrack {
   id: string; label: string; target: TimelineTarget; keys: (Raw & { time: number })[];
   group?: { kind: 'bone' | 'slot'; id: string; name: string };
+  /** The timeline in the animation that the keys were read from. Another object than before: the row was edited. */
+  source: unknown;
 }
 /** Each row addresses a complete timeline, not one numeric Graph coordinate. */
 export function dopesheetTracks(doc: SkeletonDoc, animation: Animation): DopesheetTrack[] {
   const result: DopesheetTrack[] = [];
-  const add = (target: TimelineTarget, label: string, value: unknown, group?: DopesheetTrack['group']) => {
+  const add = (target: TimelineTarget, label: string, value: unknown, group?: DopesheetTrack['group'], source = value) => {
     const keys = Array.isArray(value) ? value.filter(record).flatMap(key => {
       const time = key.time ?? 0;
       return typeof time === 'number' && Number.isFinite(time) && time >= 0 ? [{ ...key, time }] : [];
     }).sort((a, b) => a.time - b.time) : [];
-    if (keys.length) result.push({ id: timelineIdentity(target), target, label, keys, group });
+    if (keys.length) result.push({ id: timelineIdentity(target), target, label, keys, group, source });
   };
   for (const slot of doc.slots) {
     const group = { kind: 'slot' as const, id: slot.id, name: slot.name };
@@ -30,7 +32,7 @@ export function dopesheetTracks(doc: SkeletonDoc, animation: Animation): Dopeshe
   add({ kind: 'drawOrder' }, 'draw order', animation.drawOrder);
   const events = Array.isArray(animation.preserved.events) ? animation.preserved.events.filter(record) : [];
   for (const name of new Set(events.flatMap(key => typeof key.name === 'string' ? [key.name] : [])))
-    add({ kind: 'event', name }, `Event / ${name}`, events.filter(key => key.name === name));
+    add({ kind: 'event', name }, `Event / ${name}`, events.filter(key => key.name === name), undefined, animation.preserved.events);
   for (const kind of ['ik', 'transform'] as const) {
     const root = animation.preserved[kind];
     if (record(root)) for (const [name, value] of Object.entries(root)) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { Id } from '../core/ids';
 import { HelpButton } from './HelpWindow';
 import type { Animation, SkeletonDoc } from '../core/model';
@@ -8,9 +8,16 @@ import { GraphIcon } from './icons';
 import { RangeHandles, RetimeMenu, type FrameRange } from './DopesheetRetime';
 import { isTextEntry } from './input';
 import { displayKeyFrame, frameOf } from './playback';
+import { blockSpan, changedTracks, rowsToFollow, scrollToShow, type RowRef } from './dopesheet-follow';
+import { DEFAULT_PX_PER_FRAME, LABEL_WIDTH, MAX_PX_PER_FRAME, MIN_PX_PER_FRAME, TRACK_INSET, clampZoom, fitZoom, scrollAfterZoom,
+  tickStep as tickStepFor, wheelZoom } from './dopesheet-zoom';
 import './dopesheet.css';
 
-const PX_PER_FRAME = 14, TRACK_INSET = 8, ROW_HEIGHT = 24, VIRTUALIZE_THRESHOLD = 60, ROW_OVERSCAN = 10;
+const ROW_HEIGHT = 24, VIRTUALIZE_THRESHOLD = 60, ROW_OVERSCAN = 10;
+/** The zoom last used, so that opening another animation keeps it. */
+let rememberedZoom = DEFAULT_PX_PER_FRAME;
+/** Rows above the first bone or slot: the frame ruler, which stays in place, and All keys. */
+const HEAD_ROWS = 2;
 const keyId = (key: GraphKeySelection) => `${timelineIdentity(key.target)}:${key.time}`;
 type FlatRow =
   | { kind: 'group'; key: string; groupKind: 'slot' | 'bone'; id: Id; name: string; selected: boolean }
@@ -31,6 +38,28 @@ const bounds = (box: Box) => ({ left: Math.min(box.x, box.endX), top: Math.min(b
 export function Dopesheet(p: Props) {
   const { doc, animation, time, onSeek } = p, fps = doc.fps;
   const root = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null);
+  // Time zoom: how wide a frame is drawn. The frame under the pointer (or the playhead, or the middle) stays put.
+  const [ppf, setPpf] = useState(rememberedZoom), [viewWidth, setViewWidth] = useState(0);
+  const zoomAnchor = useRef<number | null>(null);
+  const zoomTo = (wanted: number, viewX?: number) => {
+    const el = scroller.current, next = clampZoom(wanted);
+    if (!el || next === ppf) return;
+    const playhead = LABEL_WIDTH + TRACK_INSET + time * fps * ppf - el.scrollLeft;
+    const x = viewX ?? (playhead >= LABEL_WIDTH && playhead <= el.clientWidth ? playhead : (LABEL_WIDTH + el.clientWidth) / 2);
+    zoomAnchor.current = scrollAfterZoom({ scrollLeft: el.scrollLeft, pxPerFrame: ppf }, x, next);
+    rememberedZoom = next; setPpf(next);
+  };
+  useLayoutEffect(() => {
+    if (scroller.current && zoomAnchor.current !== null) scroller.current.scrollLeft = zoomAnchor.current;
+    zoomAnchor.current = null;
+  }, [ppf]);
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  useEffect(() => {
+    const el = scroller.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const tracks = useMemo(() => dopesheetTracks(doc, animation), [doc, animation]);
   const { allKeys, rowsByGroup, ungroupedTracks, maxKeyTime } = useMemo(() => {
     const keys: GraphKeySelection[] = [];
@@ -82,9 +111,19 @@ export function Dopesheet(p: Props) {
   const marquee = useRef<{ box: Box; base: GraphKeySelection[]; seek: number; moved: boolean } | null>(null);
   const stopGesture = () => { drag.current = null; marquee.current = null; setDelta(0); setBox(null); };
   const focused = () => root.current?.focus({ preventScroll: true });
+  // True while an action of the dopesheet itself is being applied: its rows are in view already, so the view
+  // must not move under the pointer. Any next key or pointer press clears it, so it never outlives its action.
+  const ownAction = useRef(false);
+  const own = () => { ownAction.current = true; };
+  useEffect(() => {
+    const clear = () => { ownAction.current = false; };
+    window.addEventListener('pointerdown', clear, true); window.addEventListener('keydown', clear, true);
+    return () => { window.removeEventListener('pointerdown', clear, true); window.removeEventListener('keydown', clear, true); };
+  }, []);
   const changedSelection = (keys: GraphKeySelection[]) => { setRetimeError(''); p.onSelection(keys); focused(); };
   const retime = (operation: TimelineRetime) => {
     try {
+      own();
       const keys = p.onRetimeKeys(selection, operation);
       changedSelection(keys);
       onSeek(keys.reduce((earliest, key) => Math.min(earliest, key.time), Infinity));
@@ -112,13 +151,14 @@ export function Dopesheet(p: Props) {
     const scroll = scroller.current!, area = scroll.getBoundingClientRect();
     if (e.clientX > area.right - 24) scroll.scrollLeft += 14;
     else if (e.clientX < area.left + 174) scroll.scrollLeft -= 14;
-    active.deltaFrames = Math.round((e.clientX - active.x + scroll.scrollLeft - active.scroll) / PX_PER_FRAME);
+    active.deltaFrames = Math.round((e.clientX - active.x + scroll.scrollLeft - active.scroll) / ppf);
     setDelta(Math.max(-Math.min(...active.keys.map(key => key.time)), active.deltaFrames / fps));
   };
   const endKey = (e: PointerEvent<HTMLButtonElement>) => {
     const active = drag.current; if (!active) return;
     e.stopPropagation(); stopGesture();
     if (!active.deltaFrames) return;
+    own();
     const moved = p.onMoveKeys(active.keys, active.deltaFrames);
     if (moved) { changedSelection(moved); onSeek(Math.min(...moved.map(key => key.time))); }
   };
@@ -136,7 +176,7 @@ export function Dopesheet(p: Props) {
     e.preventDefault(); focused(); e.currentTarget.setPointerCapture(e.pointerId);
     const start = { x: e.clientX, y: e.clientY, endX: e.clientX, endY: e.clientY };
     marquee.current = { box: start, base: e.shiftKey || e.ctrlKey || e.metaKey ? selection : [], moved: false,
-      seek: Math.max(0, Math.round((e.clientX - e.currentTarget.getBoundingClientRect().left - TRACK_INSET) / PX_PER_FRAME)) / fps };
+      seek: Math.max(0, Math.round((e.clientX - e.currentTarget.getBoundingClientRect().left - TRACK_INSET) / ppf)) / fps };
   };
   const updateBox = (e: PointerEvent<HTMLDivElement>) => {
     const active = marquee.current; if (!active || !(e.buttons & 1)) return;
@@ -152,19 +192,35 @@ export function Dopesheet(p: Props) {
     stopGesture();
   };
   const copy = () => drag.current || marquee.current ? 0 : p.onCopyKeys(selection);
-  const remove = () => { if (!drag.current && !marquee.current && p.onDeleteKeys(selection)) changedSelection([]); };
+  const remove = () => { if (drag.current || marquee.current) return; own(); if (p.onDeleteKeys(selection)) changedSelection([]); };
   const paste = () => {
     if (drag.current || marquee.current) return;
+    own();
     const keys = p.onPasteKeys(time, p.pasteMode); if (keys) changedSelection(keys.map(key => ({ ...key, whole: true })));
+  };
+  // The wheel scrolls the rows. With Ctrl or Alt, and over the frame ruler, it zooms the time as in the Graph.
+  wheel.current = e => {
+    const el = scroller.current; if (!el) return;
+    const box = el.getBoundingClientRect();
+    if (!(e.ctrlKey || e.metaKey || e.altKey || e.clientY - box.top < ROW_HEIGHT)) return;
+    e.preventDefault();
+    if (!drag.current && !marquee.current) zoomTo(wheelZoom(ppf, e.deltaY), Math.max(LABEL_WIDTH, e.clientX - box.left));
+  };
+  const fit = () => {
+    const el = scroller.current; if (!el) return;
+    const next = fitZoom(el.clientWidth, frameOf(maxKeyTime, fps));
+    if (next !== ppf) { zoomAnchor.current = 0; rememberedZoom = next; setPpf(next); }
+    el.scrollLeft = 0;
   };
   const maxFrame = Math.max(
     60,
+    Math.ceil((viewWidth - LABEL_WIDTH) / ppf),
     frameOf(maxKeyTime + Math.max(0, delta), fps) + 15,
     frameOf(time, fps) + 15,
     Math.ceil(Math.max(rangePreview?.start ?? 0, rangePreview?.end ?? 0)) + 15,
   );
-  const width = TRACK_INSET + (maxFrame + 1) * PX_PER_FRAME;
-  const tickStep = Math.max(5, Math.ceil(maxFrame / 200 / 5) * 5);
+  const width = TRACK_INSET + (maxFrame + 1) * ppf;
+  const tickStep = tickStepFor(ppf, maxFrame);
   const ticks = useMemo(
     () => Array.from({ length: Math.floor(maxFrame / tickStep) + 1 }, (_, i) => i * tickStep),
     [maxFrame, tickStep],
@@ -185,6 +241,29 @@ export function Dopesheet(p: Props) {
     for (const track of ungroupedTracks) out.push({ kind: 'track', key: track.id, track });
     return out;
   }, [groups, rowsByGroup, ungroupedTracks, p.selectedBoneId, p.selectedSlotId]);
+  // Follow the work: a bone or slot that was just selected, and a timeline edited outside the dopesheet (viewport,
+  // properties, a constraint panel), scroll into view. Rows that already show leave the view where it is.
+  const followed = useRef<{ sources: Map<string, unknown>; bone: Id | null; slot: Id | null } | null>(null);
+  useEffect(() => {
+    const el = scroller.current, before = followed.current, wasOwn = ownAction.current;
+    followed.current = { sources: new Map(tracks.map(track => [track.id, track.source])), bone: p.selectedBoneId, slot: p.selectedSlotId };
+    ownAction.current = false;
+    if (!el || wasOwn) return;
+    const rows: RowRef[] = flatRows.map(row => row.kind === 'group' ? { block: row.key } : {
+      block: row.track.group ? `${row.track.group.kind}:${row.track.group.id}` : row.track.target.kind === 'event' ? 'events' : row.track.id,
+      track: row.track.id,
+    });
+    const bone = p.selectedBoneId ? `bone:${p.selectedBoneId}` : null, slot = p.selectedSlotId ? `slot:${p.selectedSlotId}` : null;
+    const selected = [slot, bone].filter((block): block is string => block !== null);
+    const span = !before ? selected.map(block => blockSpan(rows, block)).find(found => found !== null) ?? null
+      : slot && before.slot !== p.selectedSlotId ? blockSpan(rows, slot)
+      : bone && before.bone !== p.selectedBoneId ? blockSpan(rows, bone)
+      : rowsToFollow(rows, changedTracks(before.sources, tracks), selected);
+    if (!span) return;
+    const next = scrollToShow({ scrollTop: el.scrollTop, height: el.clientHeight, fixedTop: ROW_HEIGHT },
+      (HEAD_ROWS + span.first) * ROW_HEIGHT, (HEAD_ROWS + span.last + 1) * ROW_HEIGHT);
+    if (next !== el.scrollTop) el.scrollTop = next;
+  }, [tracks, flatRows, p.selectedBoneId, p.selectedSlotId]);
   const [viewport, setViewport] = useState({ top: 0, height: 320 });
   const virtualized = flatRows.length > VIRTUALIZE_THRESHOLD;
   useEffect(() => {
@@ -193,6 +272,7 @@ export function Dopesheet(p: Props) {
     const sync = () => {
       const top = Math.max(0, el.scrollTop - ROW_HEIGHT * 2);
       const height = Math.max(160, el.clientHeight);
+      setViewWidth(el.clientWidth);
       setViewport(prev => (Math.abs(prev.top - top) < ROW_HEIGHT * 2 && Math.abs(prev.height - height) < ROW_HEIGHT ? prev : { top, height }));
     };
     sync();
@@ -203,8 +283,9 @@ export function Dopesheet(p: Props) {
   }, []);
   const startIndex = virtualized ? Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - ROW_OVERSCAN) : 0;
   const endIndex = virtualized ? Math.min(flatRows.length, Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + ROW_OVERSCAN) : flatRows.length;
-  const handlersRef = useRef({ startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone: p.onSelectBone, onSelectSlot: p.onSelectSlot });
-  handlersRef.current = { startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone: p.onSelectBone, onSelectSlot: p.onSelectSlot };
+  const onSelectBone = (id: Id) => { own(); p.onSelectBone(id); }, onSelectSlot = (id: Id) => { own(); p.onSelectSlot(id); };
+  const handlersRef = useRef({ startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone, onSelectSlot });
+  handlersRef.current = { startKey, dragKey, endKey, beginBox, updateBox, endBox, stopGesture, changedSelection, choose, onSeek, onSelectBone, onSelectSlot };
 
   const selectedForPreview = useMemo(
     () => box ? new Set([...(marquee.current?.base ?? []), ...hitKeys(box)].map(keyId)) : null,
@@ -229,11 +310,11 @@ export function Dopesheet(p: Props) {
       onPointerDown={e => handlersRef.current.beginBox(e)} onPointerMove={e => handlersRef.current.updateBox(e)}
       onPointerUp={() => handlersRef.current.endBox()} onPointerCancel={() => handlersRef.current.stopGesture()}
       onLostPointerCapture={() => handlersRef.current.stopGesture()}>{content}</div>;
-    const keyButton = (track: DopesheetTrack, keyTime: number) => {
+    const keyButton = (track: DopesheetTrack, keyTime: number, hides = false) => {
       const key = { target: track.target, time: keyTime, whole: true }, id = keyId(key), selected = displaySelectedIds.has(id);
-      return <button key={id} data-key-id={id} className={`dopesheet-key ${selected ? 'selected' : ''}`} aria-pressed={selected}
-        style={{ left: TRACK_INSET + shownTime(key) * fps * PX_PER_FRAME }} aria-label={`${track.label} key at frame ${displayKeyFrame(keyTime, fps)}`}
-        title={`${track.label} · frame ${displayKeyFrame(keyTime, fps)}`}
+      return <button key={id} data-key-id={id} className={`dopesheet-key ${selected ? 'selected' : ''}${hides ? ' hides' : ''}`} aria-pressed={selected}
+        style={{ left: TRACK_INSET + shownTime(key) * fps * ppf }} aria-label={`${track.label} key at frame ${displayKeyFrame(keyTime, fps)}`}
+        title={`${track.label} · frame ${displayKeyFrame(keyTime, fps)}${hides ? ' · hides the image' : ''}`}
         onPointerDown={e => handlersRef.current.startKey(e, key)} onPointerMove={e => handlersRef.current.dragKey(e)}
         onPointerUp={e => handlersRef.current.endKey(e)} onPointerCancel={() => handlersRef.current.stopGesture()}
         onLostPointerCapture={() => handlersRef.current.stopGesture()}
@@ -246,15 +327,15 @@ export function Dopesheet(p: Props) {
       .sort((a, b) => a.at - b.at).map(({ key, at: start }, i, keys) => {
         const end = keys[i + 1]?.at ?? maxFrame / fps;
         return <span className={`attachment-span ${key.name === null ? 'attachment-hidden' : ''}`} key={`span-${key.time}`}
-          style={{ left: TRACK_INSET + start * fps * PX_PER_FRAME, width: Math.max(0, (end - start) * fps * PX_PER_FRAME) }}
+          style={{ left: TRACK_INSET + start * fps * ppf, width: Math.max(0, (end - start) * fps * ppf) }}
           title={`${key.name ?? 'Hidden'} · frame ${displayKeyFrame(key.time, fps)}`}><span>{String(key.name ?? 'Hidden')}</span></span>;
-      })}{track.keys.map(key => keyButton(track, key.time))}</>)}
+      })}{track.keys.map(key => keyButton(track, key.time, track.target.kind === 'attachment' && key.name === null))}</>)}
     </div>;
     const topSpacer = startIndex * ROW_HEIGHT;
     const bottomSpacer = (flatRows.length - endIndex) * ROW_HEIGHT;
     return <>
       <div className="dopesheet-row overview-row"><span className="dopesheet-label">All keys</span>{trackArea(overviewKeys.map(({ keyTime, shown }) =>
-        <button className="dopesheet-overview-key" key={`${keyTime}:${shown}`} style={{ left: TRACK_INSET + shown * fps * PX_PER_FRAME }} aria-label={`All keys at frame ${displayKeyFrame(keyTime, fps)}`}
+        <button className="dopesheet-overview-key" key={`${keyTime}:${shown}`} style={{ left: TRACK_INSET + shown * fps * ppf }} aria-label={`All keys at frame ${displayKeyFrame(keyTime, fps)}`}
           title="Select all keys at this time" onClick={e => { const keys = allKeys.filter(key => Math.abs(key.time - keyTime) < 1e-8);
             handlersRef.current.changedSelection(e.ctrlKey || e.metaKey || e.shiftKey ? [...selection, ...keys.filter(key => !selectedIds.has(keyId(key)))] : keys); handlersRef.current.onSeek(keyTime); }} />))}</div>
       {topSpacer > 0 && <div className="dopesheet-spacer" style={{ height: topSpacer }} aria-hidden="true" />}
@@ -265,17 +346,17 @@ export function Dopesheet(p: Props) {
         : trackRow(row.track))}
       {bottomSpacer > 0 && <div className="dopesheet-spacer" style={{ height: bottomSpacer }} aria-hidden="true" />}
     </>;
-  }, [allKeys, flatRows, startIndex, endIndex, selection, selectedIds, displaySelectedIds, fps, width, maxFrame, delta, rangePreview, range]);
+  }, [allKeys, flatRows, startIndex, endIndex, selection, selectedIds, displaySelectedIds, fps, width, maxFrame, delta, rangePreview, range, ppf]);
   const rulerTicksEl = useMemo(
-    () => ticks.map(frame => <span className="dopesheet-tick" key={frame} style={{ left: TRACK_INSET + frame * PX_PER_FRAME }}>{frame}</span>),
-    [ticks],
+    () => ticks.map(frame => <span className="dopesheet-tick" key={frame} style={{ left: TRACK_INSET + frame * ppf }}>{frame}</span>),
+    [ticks, ppf],
   );
 
   const scrub = (e: PointerEvent<HTMLDivElement>) => {
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
-    onSeek(Math.max(0, Math.round((x - TRACK_INSET) / PX_PER_FRAME)) / fps);
+    onSeek(Math.max(0, Math.round((x - TRACK_INSET) / ppf)) / fps);
   };
-  const scrollStyle = { '--playhead-x': `${TRACK_INSET + time * fps * PX_PER_FRAME}px` } as CSSProperties;
+  const scrollStyle = { '--playhead-x': `${TRACK_INSET + time * fps * ppf}px`, '--dope-grid': `${tickStep * ppf}px` } as CSSProperties;
 
   return <section className="dopesheet" aria-label="Dopesheet" ref={root} tabIndex={0} onKeyDown={e => {
     if (rangePreview) { e.preventDefault(); e.stopPropagation(); return; }
@@ -292,6 +373,13 @@ export function Dopesheet(p: Props) {
     <div className="dopesheet-heading"><strong>Dopesheet</strong><HelpButton topic="dopesheet" /><span className="dopesheet-animation" title={`${animation.name} · ${fps} fps`}>{animation.name} · {fps} fps</span>
       <span className="dopesheet-selection-count" role="status" title="Click a key or drag empty space to select. Ctrl/Shift adds keys. Drag selected keys to retime the group.">{selectedForPreview?.size ?? selection.length} keys selected</span>
       <div className="dopesheet-actions" role="toolbar" aria-label="Dopesheet key actions">
+        <span className="dopesheet-zoom" role="group" aria-label="Dopesheet zoom">
+          <button aria-label="Zoom dopesheet out" title="Zoom out (Ctrl + wheel, or the wheel over the frame ruler)" disabled={ppf <= MIN_PX_PER_FRAME}
+            onClick={() => zoomTo(ppf / 1.4)}><GraphIcon name="zoomOut" /></button>
+          <button aria-label="Zoom dopesheet in" title="Zoom in (Ctrl + wheel, or the wheel over the frame ruler)" disabled={ppf >= MAX_PX_PER_FRAME}
+            onClick={() => zoomTo(ppf * 1.4)}><GraphIcon name="zoomIn" /></button>
+          <button aria-label="Fit dopesheet to keys" title="Show all keys of the animation" onClick={fit}><GraphIcon name="frameAll" /></button>
+        </span>
         <RetimeMenu key={JSON.stringify(selection.map(keyId))} range={range} onApply={retime} />
         <button aria-label="Copy keys" title="Copy keys (Ctrl+C)" disabled={!selection.length} onClick={copy}><GraphIcon name="copy" /></button>
         <button aria-label="Cut keys" title="Cut keys (Ctrl+X)" disabled={!selection.length} onClick={() => { if (copy()) remove(); }}><span aria-hidden="true">✂</span></button>
@@ -310,7 +398,7 @@ export function Dopesheet(p: Props) {
           onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId) && e.buttons & 1) scrub(e); }}>
           {rulerTicksEl}
           <span className="dopesheet-playhead" data-frame={displayKeyFrame(time, fps)} aria-hidden="true" />
-          {range && <RangeHandles range={range} preview={rangePreview} inset={TRACK_INSET} pixelsPerFrame={PX_PER_FRAME}
+          {range && <RangeHandles range={range} preview={rangePreview} inset={TRACK_INSET} pixelsPerFrame={ppf}
             onPreview={setRangePreview} onApply={retime} />}</div></div>
         {rowsBody}
         <span className="dopesheet-playhead dopesheet-playhead-line" aria-hidden="true" />
