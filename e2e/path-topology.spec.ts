@@ -27,6 +27,6 @@ test('path knots can be inserted and deleted in setup, undone and saved', async 
     await expect.poll(() => {
       const att = JSON.parse(readFileSync(file, 'utf8')).doc.skins[0].entries[0].attachment.raw;
       return [att.vertexCount, att.vertices.length, att.lengths.length];
-    }).toEqual([9, 18, 2]);
+    }).toEqual([9, 18, 3]);
   } finally { await app.close(); }
 });

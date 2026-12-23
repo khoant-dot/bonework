@@ -23,7 +23,7 @@ interface Props {
   onAdd(bones: Id[], target: Id): void;
   /** IK onto a new target bone at a world point. */
   onAddAt(bones: Id[], world: readonly [number, number]): void;
-  onChange(name: string, patch: { mix?: number; bendPositive?: boolean; targetId?: Id;
+  onChange(name: string, patch: { mix?: number; bendPositive?: boolean; targetId?: Id; boneIds?: Id[];
     compress?: boolean; stretch?: boolean; uniform?: boolean; softness?: number }): void;
   onRemove(name: string): void;
   onKey(name: string, values: IkPoseValues): void;
@@ -119,10 +119,18 @@ export function IkPanel({ doc, animation, selectedBoneId, initialChildId = null,
           {!ik.supported ? 'This imported chain cannot be previewed.' : 'Only in skins that include it.'}</p>}
         <div className="prop-row"><span className="row-label">Bones</span>
           <BoneChips doc={doc} boneIds={ik.boneIds} separator="→" onSelect={onSelectBone} /></div>
+        {!animation && <div className="prop-row"><span className="row-label">Chain</span>
+          <select aria-label={`${ik.name} second bone`} title="Add a child bone for a two-bone chain, such as thigh and shin" value={ik.boneIds[1] ?? ''}
+            onChange={e => onChange(ik.name, { boneIds: e.target.value ? [ik.boneIds[0], e.target.value] : [ik.boneIds[0]] })}>
+            <option value="">1 bone</option>
+            {doc.bones.filter(b => b.parentId === ik.boneIds[0] && !withDescendants(doc, [b.id]).includes(ik.targetId))
+              .map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select></div>}
         <div className="prop-row"><span className="row-label">Target</span>
           <select aria-label={`${ik.name} target`} value={ik.targetId} disabled={!!animation}
             onChange={e => onChange(ik.name, { targetId: e.target.value })}>
-            {doc.bones.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {doc.bones.filter(b => b.id === ik.targetId || !withDescendants(doc, ik.boneIds).includes(b.id))
+              .map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
           <PickButton compact picker={picker} disabled={!!animation} label={`Pick ${ik.name} target in the viewport`} pick={{
             key: `ik-target-${ik.name}`, prompt: `Click the new target bone for ${ik.name}`, exclude: withDescendants(doc, ik.boneIds),
@@ -131,6 +139,8 @@ export function IkPanel({ doc, animation, selectedBoneId, initialChildId = null,
         <div className="field-grid">
           <NumField label="Mix" name={`${ik.name} mix`} value={mix} min={0} max={1} step="0.05" onCommit={value => { if (value !== mix) set({ mix: value }); }} />
           <NumField label="Soft" name={`${ik.name} softness`} value={values.softness} min={0} disabled={ik.boneIds.length !== 2}
+            title={animation ? 'Slows the chain down before it is stretched out. Spine 3.8.75 leaves softness keys out when it exports a project itself; the exports of Bonework keep them.'
+              : 'Slows the chain down before it is stretched out'}
             onCommit={value => set({ softness: value })} />
         </div>
         <div className="chip-row">

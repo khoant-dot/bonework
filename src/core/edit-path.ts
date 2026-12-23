@@ -4,6 +4,7 @@ import type { Attachment, MeshAttachment, MeshVertices, SkeletonDoc, Skin, Weigh
 import { createSetupPose, inverseTransformPoint, transformPoint, updateWorldTransforms, type Pose } from './pose';
 import { meshWorldVertices } from './vertices';
 import { decodeMeshVertices, encodeMeshVertices } from '../io/spine-json/mesh';
+import { addPathSlot } from './path-constraint';
 
 /** Editable setup paths are unweighted and have complete cubic vertex data. */
 export function editablePath(attachment: Attachment | null | undefined): { xy: number[]; closed: boolean } | null {
@@ -110,7 +111,10 @@ export function pathEditorData(doc: SkeletonDoc, slotId: Id, attachment: Attachm
   } catch { return null; }
 }
 
-/** Recompute cumulative setup lengths for export after moving a path point. */
+/**
+ * The running length of a path after each curve, as Spine keeps it: one entry per knot, so an open path has its whole
+ * length twice at the end. Spine replaces a list of another size with zeros, and then nothing stays on the path in a game.
+ */
 function setupLengths(world: ArrayLike<number>, closed: boolean): number[] {
   const count = world.length / 2;
   const points = Array.from({ length: closed ? count + 1 : count - 2 }, (_, i) => {
@@ -120,20 +124,96 @@ function setupLengths(world: ArrayLike<number>, closed: boolean): number[] {
   const lengths: number[] = [];
   let total = 0;
   for (let i = 0; i + 3 < points.length; i += 3) {
-    const [a, b, c, d] = points.slice(i, i + 4);
-    let previous = a;
+    let previous = points[i];
     for (let step = 1; step <= 64; step++) {
-      const t = step / 64, u = 1 - t;
-      const next: [number, number] = [0, 1].map(axis => u ** 3 * a[axis] + 3 * u * u * t * b[axis]
-        + 3 * u * t * t * c[axis] + t ** 3 * d[axis]) as [number, number];
+      const next = cubicPoint(points, i, step / 64);
       total += Math.hypot(next[0] - previous[0], next[1] - previous[1]); previous = next;
     }
     lengths.push(total);
   }
+  if (!closed) lengths.push(total);
   return lengths;
 }
 
 type Point = [number, number];
+const distance = (a: Point, b: Point): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+function distanceToPiece(point: Point, a: Point, b: Point): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1], square = dx * dx + dy * dy;
+  const t = square > 0 ? Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / square)) : 0;
+  return distance(point, [a[0] + dx * t, a[1] + dy * t]);
+}
+
+/** Point `t` (0 to 1) of the cubic curve that begins at `points[start]`. */
+function cubicPoint(points: readonly Point[], start: number, t: number): Point {
+  const u = 1 - t, [a, b, c, d] = points.slice(start, start + 4);
+  return [0, 1].map(axis => u ** 3 * a[axis] + 3 * u * u * t * b[axis] + 3 * u * t * t * c[axis] + t ** 3 * d[axis]) as Point;
+}
+
+/** The directions in which a smooth curve goes through the points of a line. At its ends it goes on turning as it did before. */
+function curveDirections(line: Point[]): number[] {
+  const way = line.slice(1).map((point, i) => Math.atan2(point[1] - line[i][1], point[0] - line[i][0]));
+  const halfTurns = way.slice(1).map((angle, i) => Math.atan2(Math.sin(angle - way[i]), Math.cos(angle - way[i])) / 2);
+  return [way[0] - (halfTurns[0] ?? 0), ...halfTurns.map((turn, i) => way[i] + turn), way.at(-1)! + (halfTurns.at(-1) ?? 0)];
+}
+
+/**
+ * A smooth open path along `line` (two or more points) with as few knots as it takes to stay within 2% of its length:
+ * for each knot the handle before it, the knot and the handle after it.
+ */
+function smoothPath(line: Point[]): Point[] {
+  const directions = curveDirections(line);
+  const tolerance = line.reduce((sum, point, i) => sum + (i ? distance(line[i - 1], point) : 0), 0) * 0.02;
+  for (let curves = 1; ; curves++) {
+    const knots = Array.from({ length: curves + 1 }, (_, i) => Math.round(i * (line.length - 1) / curves));
+    // The handles of a curve are as long as those of the circle that turns as much over the same distance.
+    const handles = knots.slice(1).map((at, i) => {
+      const turn = Math.acos(Math.min(1, Math.cos(directions[at] - directions[knots[i]]))), across = distance(line[knots[i]], line[at]);
+      return turn < 1e-6 ? across / 3 : across * 2 / 3 * Math.tan(turn / 4) / Math.sin(turn / 2);
+    });
+    const points = knots.flatMap((at, i): Point[] => {
+      const [kx, ky] = line[at], x = Math.cos(directions[at]), y = Math.sin(directions[at]), into = handles[i - 1] ?? handles[0], out = handles[i] ?? into;
+      return [[kx - x * into, ky - y * into], [kx, ky], [kx + x * out, ky + y * out]];
+    });
+    if (curves === line.length - 1) return points;
+    // In short straight pieces, eight a curve.
+    const pieces = Array.from({ length: curves * 8 }, (_, i): [Point, Point] =>
+      [cubicPoint(points, 1 + 3 * Math.floor(i / 8), i % 8 / 8), cubicPoint(points, 1 + 3 * Math.floor(i / 8), (i % 8 + 1) / 8)]);
+    if (line.every(point => pieces.some(([a, b]) => distanceToPiece(point, a, b) < tolerance))) return points;
+  }
+}
+
+/** A circle of four curves, with the handles of each point before and after it. */
+function circlePath([x, y]: Point, radius: number): Point[] {
+  const handle = radius * 4 / 3 * Math.tan(Math.PI / 8);
+  return [[1, 0], [0, 1], [-1, 0], [0, -1]].flatMap(([c, s]): Point[] => [-handle, 0, handle]
+    .map(along => [x + radius * c - along * s, y + radius * s + along * c]));
+}
+
+/**
+ * Add a path for the chosen bones, on the bone above them. An open one runs from the first bone to the tip of the last, so
+ * that a path constraint leaves the bones about where they are. A closed one goes around them.
+ */
+export function addPathThroughBones(doc: SkeletonDoc, boneIds: readonly Id[], closed = false, skin?: Skin): SkeletonDoc {
+  const bones = doc.bones.filter(bone => boneIds.includes(bone.id));
+  if (!bones.length) throw new Error('Choose a bone for the path.');
+  const holder = doc.bones.findIndex(bone => bone.id === bones[0].parentId);
+  if (holder < 0) throw new Error('The root bone cannot follow a path: the path has to hang on a bone above it. Choose another bone.');
+  const pose = poseAt(doc, null, 0, skin), worldOf = (bone: typeof bones[number]) => pose.world[doc.bones.indexOf(bone)];
+  const last = bones.at(-1)!, line = [...bones.map((bone): Point => [worldOf(bone).worldX, worldOf(bone).worldY]),
+    transformPoint(worldOf(last), last.length, 0)].filter((point, i, all) => !i || distance(all[i - 1], point) > 1e-3);
+  let points: Point[];
+  if (closed) {
+    const middle: Point = [0, 1].map(axis => line.reduce((sum, point) => sum + point[axis], 0) / line.length) as Point;
+    points = circlePath(middle, Math.max(40, ...line.map(point => distance(middle, point))));
+  } else {
+    if (line.length < 2) { const { a, c } = worldOf(last), size = Math.hypot(a, c) || 1; line.push([line[0][0] + 60 * (a || size) / size, line[0][1] + 60 * c / size]); }
+    points = smoothPath(line);
+  }
+  return addPathSlot(doc, doc.bones[holder].id, closed, {
+    vertices: points.flatMap(([x, y]) => inverseTransformPoint(pose.world[holder], x, y)), lengths: setupLengths(points.flat(), closed) });
+}
+
 const middle = (a: Point, b: Point): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const extend = (origin: Point, handle: Point): Point => [2 * handle[0] - origin[0], 2 * handle[1] - origin[1]];
 

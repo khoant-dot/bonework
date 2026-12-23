@@ -952,3 +952,11 @@ test('Save As .spine into another folder gives the copy its own images folder', 
   expect(await imagesPaths(projectPath)).toEqual([['alpha', '../alpha-images/'], ['beta', './images/']]);
   expect(await readFile(join(root, 'copy', 'images', 'new-art.png'))).toEqual(Buffer.from(art));
 });
+
+test('an open path with the short list of lengths that older versions of Bonework kept gets one per knot', () => {
+  // Spine replaces a list of another size with zeros, and a path constraint with a fixed position then divides by zero.
+  const json = JSON.parse(PATH_JSON) as RigJson, rail = (json.skins[0].attachments as Record<string, Record<string, { lengths: number[] }>>).rail.rail;
+  rail.lengths = [100];
+  const back = writeAndRead(JSON.stringify(json)).skins.find(skin => skin.name === 'default')!.attachments as Record<string, Record<string, { lengths: number[] }>>;
+  expect(back.rail.rail.lengths).toEqual([100, 100]);
+});

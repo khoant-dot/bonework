@@ -3,7 +3,8 @@ import { finite, own, record, type Raw } from './constraint-values';
 import { curvePercent } from './curve';
 import type { Id } from './ids';
 import type { Animation, SkeletonDoc, SlotTimelines } from './model';
-import { parseCurveJson } from '../io/spine-json/curves';
+import { curveToJson, parseCurveJson } from '../io/spine-json/curves';
+import { LINEAR } from './model';
 
 export const BLACK: RGBA = Object.freeze({ r: 0, g: 0, b: 0, a: 1 });
 const EPS = 1e-8;
@@ -32,6 +33,27 @@ function safeColor(value: unknown, fallback: RGBA): RGBA {
 function rawTwoColorKeys(tl: SlotTimelines | undefined): Raw[] {
   const list = own(tl?.preserved, 'twoColor');
   return Array.isArray(list) ? list.filter(record).slice().sort((a, b) => finite(a.time, 0) - finite(b.time, 0)) : [];
+}
+
+/** Whether the slot has two-color keys. A runtime applies them after the color keys, so the color keys then never show. */
+export function hasTwoColorKeys(tl: SlotTimelines | undefined): boolean {
+  return rawTwoColorKeys(tl).length > 0;
+}
+
+/** The animation with the two-color keys of a slot turned into color keys: the light color and the curve stay. */
+export function withoutTwoColorKeys(animation: Animation, slotId: Id): Animation {
+  const timelines = animation.slots[slotId];
+  if (!timelines || !record(timelines.preserved) || !Object.hasOwn(timelines.preserved, 'twoColor')) return animation;
+  const keys = twoColorKeys(animation, slotId), { twoColor: _twoColor, ...preserved } = timelines.preserved;
+  const next: SlotTimelines = { ...timelines };
+  if (keys.length) next.color = keys.map(key => {
+    let curve = LINEAR;
+    try { curve = parseCurveJson(key.raw, 'twoColor'); } catch { /* A curve that cannot be read is a straight line. */ }
+    return { time: key.time, color: key.light, curve };
+  });
+  if (Object.keys(preserved).length) next.preserved = preserved;
+  else delete next.preserved;
+  return { ...animation, slots: { ...animation.slots, [slotId]: next } };
 }
 
 /** Parsed Spine 3.8 `twoColor` keys for a slot timeline, sorted by time. */
@@ -106,9 +128,14 @@ export function setSlotTwoColorKey(
     light: formatColor(light, true),
     dark: formatColor(dark, false),
   };
-  const nextKeys = [...before.filter(k => Math.abs(finite(k.time, 0) - time) >= EPS), entry]
+  // A runtime shows the two-color keys alone, so the color keys of the slot go on as two-color keys.
+  const setupDark = formatColor(doc.slots[slotIndex].darkColor ?? BLACK, false);
+  const fromColor: Raw[] = (timelines.color ?? []).filter(key => !before.some(k => Math.abs(finite(k.time, 0) - key.time) < EPS))
+    .map(key => ({ time: key.time, light: formatColor(key.color, true), dark: setupDark, ...curveToJson(key.curve) }));
+  const nextKeys = [...[...before, ...fromColor].filter(k => Math.abs(finite(k.time, 0) - time) >= EPS), entry]
     .sort((a, b) => finite(a.time, 0) - finite(b.time, 0));
   preserved.twoColor = nextKeys;
+  const { color: _color, ...withoutColor } = timelines;
 
   const nextSlots = doc.slots[slotIndex].darkColor === null
     ? doc.slots.map((s, i) => (i === slotIndex ? { ...s, darkColor: { ...BLACK } } : s))
@@ -116,7 +143,7 @@ export function setSlotTwoColorKey(
   const nextAnims = doc.animations.slice();
   nextAnims[animIndex] = {
     ...animation,
-    slots: { ...animation.slots, [slotId]: { ...timelines, preserved } },
+    slots: { ...animation.slots, [slotId]: { ...withoutColor, preserved } },
   };
   return { ...doc, slots: nextSlots, animations: nextAnims };
 }

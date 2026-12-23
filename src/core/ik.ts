@@ -1,8 +1,7 @@
 import { curvePercent } from './curve';
-import { wrapDeg } from './math';
-import type { Animation, SkeletonDoc, Skin } from './model';
-import { skinAllowsConstraint } from './constraint-values';
-import { inverseTransformPoint, updateWorldBranch, type BoneWorld, type Pose } from './pose';
+import { wrapOnce, type ConstraintPass } from './constraint-pass';
+import type { Id } from './ids';
+import type { Animation, Bone, SkeletonDoc } from './model';
 import { parseCurveJson } from '../io/spine-json/curves';
 
 const DEG = 180 / Math.PI;
@@ -37,6 +36,11 @@ function descendant(doc: SkeletonDoc, candidate: string, ancestor: string): bool
 }
 
 /** Constraints with unsupported advanced settings remain in the file but are not guessed at during preview. */
+/** A bone of a two-bone IK that does not inherit everything. Spine cannot solve such a chain, and sets the bone back to normal. */
+export function twoBoneIkMisfit(doc: SkeletonDoc, boneIds: readonly Id[]): Bone | undefined {
+  return boneIds.length < 2 ? undefined : doc.bones.find(bone => boneIds.includes(bone.id) && bone.transformMode !== 'normal');
+}
+
 export function ikConstraints(doc: SkeletonDoc): IkInfo[] {
   const byName = new Map(doc.bones.map(b => [b.name, b]));
   return (doc.extras.ik ?? []).flatMap(raw => {
@@ -93,38 +97,49 @@ export function ikBendAt(doc: SkeletonDoc, anim: Animation | null, time: number,
   return ik ? ikStateAt(ik, anim, time).bendPositive : null;
 }
 
-const IDENTITY_WORLD: BoneWorld = Object.freeze({ a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0 });
-
-function applyOne(doc: SkeletonDoc, pose: Pose, boneIndex: number, targetIndex: number, mix: number,
-  ik: IkInfo, state: IkPoseValues): void {
-  const bone = doc.bones[boneIndex], local = pose.locals[boneIndex], target = pose.world[targetIndex];
-  const parentIndex = bone.parentId ? doc.bones.findIndex(b => b.id === bone.parentId) : -1;
-  let tx = target.worldX, ty = target.worldY;
-  if (parentIndex >= 0) {
-    try { [tx, ty] = inverseTransformPoint(pose.world[parentIndex], tx, ty); } catch { return; }
+/** Turn one bone at the target, and when asked to scale it to reach the target. */
+function aimBone(pass: ConstraintPass, index: number, targetX: number, targetY: number,
+  { mix, compress, stretch }: Pick<IkPoseValues, 'mix' | 'compress' | 'stretch'>, uniform: boolean): void {
+  const bone = pass.doc.bones[index], local = pass.local(index), world = pass.pose.world[index], parent = pass.parentWorld(index);
+  let turn = -local.shearX - local.rotation, dx = targetX - world.worldX, dy = targetY - world.worldY;
+  if (bone.transformMode !== 'onlyTranslation') {
+    const { a, c } = parent;
+    let { b, d } = parent;
+    if (bone.transformMode === 'noRotationOrReflection') {
+      // Such a bone has its own directions: aim in the parent's frame without its rotation and reflection.
+      const ratio = Math.abs(a * d - b * c) / (a * a + c * c);
+      b = -c * ratio; d = a * ratio;
+      turn += Math.atan2(c, a) * DEG;
+    }
+    const det = a * d - b * c, x = targetX - parent.worldX, y = targetY - parent.worldY;
+    if (!(Math.abs(det) > 1e-12)) return;
+    dx = (x * d - y * b) / det - local.x;
+    dy = (y * a - x * c) / det - local.y;
   }
-  if (Math.hypot(tx - local.x, ty - local.y) < EPS || Math.abs(local.scaleX) < EPS) return;
-  const desired = Math.atan2(ty - local.y, tx - local.x) * DEG - local.shearX - (local.scaleX < 0 ? 180 : 0);
-  local.rotation += wrapDeg(desired - local.rotation) * mix;
-  const distance = Math.hypot(tx - local.x, ty - local.y);
-  const reach = Math.abs(bone.length * local.scaleX);
-  if (reach > EPS && ((state.compress && distance < reach) || (state.stretch && distance > reach))) {
-    const factor = 1 + (distance / reach - 1) * mix;
-    local.scaleX *= factor;
-    if (ik.uniform) local.scaleY *= factor;
+  turn = wrapOnce(turn + Math.atan2(dy, dx) * DEG + (local.scaleX < 0 ? 180 : 0));
+  let { scaleX, scaleY } = local;
+  if (compress || stretch) {
+    if (bone.transformMode === 'noScale' || bone.transformMode === 'noScaleOrReflection') { dx = targetX - world.worldX; dy = targetY - world.worldY; }
+    const reach = bone.length * scaleX, distance = Math.hypot(dx, dy);
+    if ((compress && distance < reach) || (stretch && distance > reach && reach > 1e-4)) {
+      const factor = (distance / reach - 1) * mix + 1;
+      scaleX *= factor;
+      if (uniform) scaleY *= factor;
+    }
   }
-  updateWorldBranch(doc, pose, boneIndex, true);
+  pass.place(index, { ...local, rotation: local.rotation + turn * mix, scaleX, scaleY });
 }
 
 /**
  * Closed-form Spine 3.8 two-bone IK solver supporting uniform/nonuniform scales, reflected axes,
  * child Y offsets, stretch, softness, and sheared parent/child transforms.
  */
-function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, targetIndex: number,
-  mix: number, positive: boolean, ik: IkInfo, state: IkPoseValues): void {
-  const pLocal = pose.locals[first], cLocal = pose.locals[second];
-  const pWorld = pose.world[first], target = pose.world[targetIndex];
-  const bendDir = positive ? 1 : -1;
+function aimChain(pass: ConstraintPass, first: number, second: number, targetX: number, targetY: number, state: IkPoseValues): void {
+  const { mix } = state;
+  if (mix === 0) { pass.reset(second); return; }
+  const pLocal = { ...pass.local(first) }, cLocal = { ...pass.local(second) };
+  const pWorld = pass.pose.world[first];
+  const bendDir = state.bendPositive ? 1 : -1;
 
   const px = pLocal.x, py = pLocal.y;
   let psx = pLocal.scaleX, sx = psx, psy = pLocal.scaleY, csx = cLocal.scaleX;
@@ -139,8 +154,7 @@ function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, t
   const cwx = pWorld.a * cx + pWorld.b * cy + pWorld.worldX;
   const cwy = pWorld.c * cx + pWorld.d * cy + pWorld.worldY;
 
-  const grandIndex = doc.bones[first].parentId ? doc.bones.findIndex(b => b.id === doc.bones[first].parentId) : -1;
-  const pp = grandIndex >= 0 ? pose.world[grandIndex] : IDENTITY_WORLD;
+  const pp = pass.parentWorld(first);
   const det = pp.a * pp.d - pp.b * pp.c;
   if (Math.abs(det) < 1e-10) return;
   const invDet = 1 / det;
@@ -149,16 +163,14 @@ function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, t
   const dx = (rx * pp.d - ry * pp.b) * invDet - px;
   const dy = (ry * pp.a - rx * pp.c) * invDet - py;
   const l1 = Math.hypot(dx, dy);
-  let l2 = doc.bones[second].length * csx;
+  let l2 = pass.doc.bones[second].length * csx;
   if (l1 < 1e-4) {
-    applyOne(doc, pose, first, targetIndex, mix, ik, { ...state, compress: false });
-    cLocal.y = cy;
-    cLocal.rotation = 0;
-    updateWorldBranch(doc, pose, second, true);
+    aimBone(pass, first, targetX, targetY, { ...state, compress: false }, false);
+    pass.place(second, { ...cLocal, y: cy, rotation: 0 });
     return;
   }
 
-  const wx = target.worldX - pp.worldX, wy = target.worldY - pp.worldY;
+  const wx = targetX - pp.worldX, wy = targetY - pp.worldY;
   let tx = (wx * pp.d - wy * pp.b) * invDet - px;
   let ty = (wy * pp.a - wx * pp.c) * invDet - py;
   let dd = tx * tx + ty * ty;
@@ -180,7 +192,8 @@ function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, t
   let solved = false;
   if (uniformScale) {
     l2 *= psx;
-    let cos = l1 * l2 > EPS ? (dd - l1 * l1 - l2 * l2) / (2 * l1 * l2) : 1;
+    let cos = (dd - l1 * l1 - l2 * l2) / (2 * l1 * l2);   // ±Infinity for a second bone without length
+    if (Number.isNaN(cos)) cos = 1;
     if (cos < -1) cos = -1;
     else if (cos > 1) {
       cos = 1;
@@ -232,34 +245,23 @@ function applyTwo(doc: SkeletonDoc, pose: Pose, first: number, second: number, t
     }
   }
 
+  if (!Number.isFinite(a1) || !Number.isFinite(a2)) { a1 = Math.atan2(ty, tx); a2 = 0; }
+
   const os = Math.atan2(cy, cx) * s2;
-  const a1Delta = wrapDeg((a1 - os) * DEG + os1 - pLocal.rotation);
-  pLocal.rotation += a1Delta * mix;
-  pLocal.scaleX = sx;
-  pLocal.shearX = 0;
-  pLocal.shearY = 0;
-
-  const a2Delta = wrapDeg(((a2 + os) * DEG - cLocal.shearX) * s2 + os2 - cLocal.rotation);
-  cLocal.y = cy;
-  cLocal.rotation += a2Delta * mix;
-  updateWorldBranch(doc, pose, first, true);
+  const turnFirst = wrapOnce((a1 - os) * DEG + os1 - pLocal.rotation);
+  pass.place(first, { ...pLocal, rotation: pLocal.rotation + turnFirst * mix, scaleX: sx, shearX: 0, shearY: 0 });
+  const turnSecond = wrapOnce(((a2 + os) * DEG - cLocal.shearX) * s2 + os2 - cLocal.rotation);
+  pass.place(second, { ...cLocal, y: cy, rotation: cLocal.rotation + turnSecond * mix });
 }
 
-/** Apply supported one/two bone IK after FK, in exported constraint order. */
-export function applyIkConstraint(doc: SkeletonDoc, pose: Pose, anim: Animation | null, time: number,
-  ik: IkInfo, skin: Skin | null = null, stateOverride?: IkPoseValues): void {
-    if (!ik.supported) return;
-    if (!skinAllowsConstraint(skin, 'ik', ik.name, ik.skinRequired)) return;
-    const state = stateOverride ?? ikStateAt(ik, anim, time);
-    const { mix, bendPositive } = state;
-    if (!Number.isFinite(mix) || mix === 0) return;
-    const [a, b] = ik.boneIds.map(id => doc.bones.findIndex(bone => bone.id === id));
-    const target = doc.bones.findIndex(bone => bone.id === ik.targetId);
-    if (a < 0 || target < 0 || !pose.activeBones[target]) return;
-    if (b === undefined) applyOne(doc, pose, a, target, mix, ik, state);
-    else applyTwo(doc, pose, a, b, target, mix, bendPositive, ik, state);
-}
-
-export function applyIk(doc: SkeletonDoc, pose: Pose, anim: Animation | null, time: number): void {
-  ikConstraints(doc).forEach(ik => applyIkConstraint(doc, pose, anim, time, ik, doc.skins[0] ?? null));
+/** Apply one or two bone IK. The target bone has to exist. */
+export function solveIk(pass: ConstraintPass, ik: IkInfo, state: IkPoseValues): void {
+  const [first, second] = ik.boneIds.map(id => pass.indexOf(id)), target = pass.indexOf(ik.targetId);
+  if (first < 0 || target < 0 || !Number.isFinite(state.mix)) return;
+  pass.update(target);
+  pass.update(first);
+  const { worldX, worldY } = pass.pose.world[target];
+  if (second === undefined) aimBone(pass, first, worldX, worldY, state, ik.uniform);
+  else aimChain(pass, first, second, worldX, worldY, state);
+  pass.release([first], [second ?? first]);
 }

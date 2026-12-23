@@ -58,3 +58,5 @@
 .dopesheet .attachment-track-row .dopesheet-key.hides:not(.selected) { background: #e5484d; border-color: #ff9a9a; }
 .dopesheet .attachment-span.attachment-hidden { border-top-color: #e5484d; background: #e5484d1f; }
 .dopesheet .attachment-span.attachment-hidden > span { color: #ffaaaa; }
+.dopesheet-heading .dopesheet-particles { padding: 1px 8px; font-size: 11px; border-radius: 10px; white-space: nowrap; color: #c7d8e8; }
+.dopesheet-heading .dopesheet-particles[aria-pressed=true] { background: #2e4461; border-color: #8aabd4; color: #e0e9f4; }

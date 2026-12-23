@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { poseAt } from '../../src/core/animation';
 import { activeBoneFlags } from '../../src/core/skin-activation';
-import { createAnimation, createBone, createSkin, LINEAR } from '../../src/core/model';
+import { createAnimation, createBone, createDoc, createSkin, LINEAR } from '../../src/core/model';
 import { buildDrawList } from '../../src/render/draw-list';
 import { boneAt } from '../../src/render/overlay';
 import { setupBounds } from '../../src/core/bounds';
@@ -107,4 +107,17 @@ test('path constraints stop when the path slot bone is inactive and resume on th
   expect(poseAt(doc, null, 0, doc.skins[2]).world[4].worldX).toBe(-50);
   const imported = readSpineJson(writeSpineJson(doc)).doc;
   expect(poseAt(imported, null, 0, imported.skins[1]).world[4].worldX).toBeCloseTo(120);
+});
+
+test('bones below a bone that the skin leaves out are off too, as in Spine', () => {
+  const doc = createDoc(), root = doc.bones[0].id;
+  const arm = createBone('arm', root, { length: 20 }), hand = createBone('hand', arm.id, { x: 20 }), finger = createBone('finger', hand.id, { x: 5 });
+  doc.bones.push(arm, hand, finger, createBone('leg', root));
+  arm.skinRequired = true;
+  const red = createSkin('red'); red.preserved.bones = ['arm']; doc.skins.push(red);
+  expect(activeBoneFlags(doc, doc.skins[0])).toEqual([true, false, false, false, true]);
+  expect(activeBoneFlags(doc, red)).toEqual([true, true, true, true, true]);
+  // A deeper bone that a skin names brings its parents along.
+  finger.skinRequired = true; doc.skins[0].preserved.bones = ['finger'];
+  expect(activeBoneFlags(doc, doc.skins[0])).toEqual([true, true, true, true, true]);
 });

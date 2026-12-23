@@ -120,6 +120,12 @@ function withImage(doc: SkeletonDoc, target: Skin, source: Skin, key: string, te
   return { ...copy, raw: { ...copy.raw, path: image, width: size.width, height: size.height } };
 }
 
+/** The attachment that draws `image` for one key of a skin, shaped like the one it replaces; null when no skin has that key. */
+export function skinImageAttachment(doc: SkeletonDoc, target: Skin, slotId: Id, key: string, image: string, size: ImageSize): Attachment | null {
+  const template = templateOf(doc, target, slotId, key);
+  return template ? withImage(doc, target, template.skin, key, template.attachment, image, size) : null;
+}
+
 /** Gives the skin its own attachment for every match; `sizes` holds the pixel size of each matched file. */
 export function applySkinFolder(doc: SkeletonDoc, skinId: Id, matches: readonly SkinFolderMatch[],
   sizes: ReadonlyMap<string, ImageSize>): SkeletonDoc {

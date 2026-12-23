@@ -2,6 +2,7 @@
  * The `.bonework` project file: one JSON file next to an images folder. The JSON holds the skeleton (`doc`), the export
  * settings and the editor's own state; the images stay PNG files in `imagesDir`, named `<image name>.png`.
  */
+import { completeDrawOrders } from '../core/add-slot';
 import type { SkeletonDoc } from '../core/model';
 import { DEFAULT_EXPORT_SETTINGS, type ExportSettings } from './export';
 import type { FileAccess } from './file-access';
@@ -112,7 +113,9 @@ export interface OpenedProject { project: ProjectFile; imagesDir: string; imageN
 /** Reads the project and lists its images; `imagesDir` in the result is the folder resolved against the project file. */
 export async function openProject(fs: FileAccess, projectPath: string): Promise<OpenedProject> {
   const file = joinPath(projectPath);
-  const project = parseProject(await fs.readText(file));
+  const parsed = parseProject(await fs.readText(file));
+  // Up to 0.28.40 a new slot was left out of the draw order keys, and such a project could not be exported.
+  const project = { ...parsed, doc: completeDrawOrders(parsed.doc) };
   const imagesDir = resolvePath(dirnamePath(file), project.imagesDir);
   return { project, imagesDir, imageNames: await listImageNames(fs, imagesDir) };
 }

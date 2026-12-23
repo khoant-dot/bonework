@@ -1,5 +1,109 @@
 # Bonework — Cross-Agent Handoff State
 
+## 0.28.42 — 2026-12-24 (+07), released
+
+0.28.41 was a local EXE only; 0.28.42 is the same work after a second look at the presets (see "Second look").
+Released as one commit on top of 0.28.40 (`3c02f73`), tag `v0.28.42`, with the portable EXE on the GitHub release;
+the tag starts the macOS build, which adds the DMG and ZIP. The task was: check Bonework again, rerun the tests, check the constraints with care (the user has not tested
+them), and add a particle feature. Spine itself has no particles, up to 4.3; the tools that offer them (SpineFX
+Particles, SpineParticle) bake particles into plain bones, slots, attachments and keys, which also works for
+Spine 3.8, so Bonework does the same.
+
+### Particle emitters (new)
+
+- `src/core/particles.ts`. An emitter belongs to one animation and one bone. Its settings are kept in the project
+  (`extras.particles`), and it is baked into one holder bone, then one bone, one slot and one image attachment
+  (key `particle`) for each particle, and translate, rotate, scale, color and attachment keys in its animation.
+  The slots show nothing in the setup pose, so other animations are not touched. An export holds the baked result
+  only; so does a `.spine` project, which cannot keep the settings.
+- `addParticleEmitter`, `changeParticleEmitter` (an empty patch bakes again), `removeParticleEmitter`,
+  `particlesNeedBake` (the animation got longer, or the bone of a trail moves another way), `copyParticleEmitters`
+  (a copied animation gets emitters and bones of its own), `dropParticlesWithoutAnimation`, `defaultLoopFrames`,
+  `particleBoneIds`, `particlePartIds`, `PARTICLE_PRESETS` (sparkle, fire, smoke, rain, snow, burst).
+- Rules of the bake: the same seed gives the same keys; every particle draws its random numbers in a fixed order,
+  so one setting never reshuffles the others. A loop of `loopFrames` is repeated as often as it fits into the rest
+  of the animation (its other keys, and what the other emitters in it fill by their settings, so the order of
+  baking does not matter; the emitters of one animation are baked together). A particle that outlives the end of
+  the loop goes on at its start, and the last frame of the loop repeats the first, so the loop has no seam.
+  A falling particle gets a translate key wherever a straight piece would leave its curve by 0.25 px; a spinning one
+  gets rotate keys less than half a turn apart, because a runtime turns the shorter way. With "Follow bone" off the
+  holder hangs on the root and every particle starts where the bone is at its birth (a trail).
+- `src/io/particle-sprites.ts`: four built-in images (`particle-dot`, `-spark`, `-smoke`, `-streak`), drawn in code
+  and added to the images of the project when first used.
+- UI: folder "Particles" in the right column (`Sidebar.tsx`), `src/ui/ParticlePanel.tsx`, help topic `particles`.
+  The bones of particles are not drawn and not picked in the viewport (`quietBones` in `overlay.ts`), the holder
+  starts folded in the tree, and the dopesheet hides the rows of particles behind "Show particle keys"; stepping
+  from key to key with the arrow keys passes them by.
+- Tests: `tests/core/particles.test.ts`, `tests/io/particle-sprites.test.ts`, `e2e/particles.spec.ts`.
+  `work/check/scratch/fuzz-particles.cjs <seed> <sessions>` bakes random emitters on random rigs, changes them, and
+  compares the picture with the official 3.8 runtime and with the re-read export: 1,500 rigs, 21,000 pictures,
+  no problems. A sample exactly on the last key differs only by the 32-bit key times of the runtime.
+- Second look (0.28.42), after the user asked to try again: pictures of every preset at six frames, taken on the
+  packaged app, were looked at. Fire, rain, burst, a fire that follows a moving bone and a trail were right. Smoke
+  and snow were weak, because a particle of a loop cannot outlive the loop (its bone would have to be in two
+  places) and their lives of 2 to 3 seconds were cut to one second: both presets are tuned for a loop of one
+  second now, a test keeps every looping preset inside it, and the panel says when a life is cut
+  (`lifeLimitFrames`). Twelve sparkles could sit on one side of the bone: places of birth now follow an even
+  pattern (steps of the plastic number, shifted by the seed) instead of plain random numbers, so a few particles
+  fill the area as well as many and a particle keeps its place when more are added.
+- Known limits: no particle keys by hand (a bake replaces them); an emitter whose bone was deleted stays as plain
+  bones; many particles mean many bones and keys (a burst with gravity has a key on every frame).
+
+### Checked and fixed
+
+Constraints (done; every fix has a test that was seen failing first):
+- The preview of IK, transform and path constraints follows the official Spine 3.8 runtime. Compared on random rigs,
+  54,000 random edits, about 7,200 poses with skin-only bones and constraints, and a round trip through
+  Spine Pro 3.8.75. What is left differs only in what Spine itself leaves out of its exports: softness keys of IK,
+  and the bend and compress keys of IK with one bone. The Soft field says so.
+- `src/core/constraint-checks.ts`: moving a bone, slot or attachment can no longer put an IK target or a path under
+  its own constraint (`withoutNewLoop`); warnings for old files (`loopedConstraints`, `constraintsMissingBones`).
+- A local transform constraint that moves the root bone is refused and is an export error (the runtimes stop).
+- Keys for a transform or path constraint that is gone are refused.
+- Bones below a skin-only bone that is off are hidden, as in Spine, with a warning when a bone is on where its
+  parent is off.
+- An open path gets one length for each knot (Spine replaced a shorter list with zeros, which broke a fixed
+  position in games); the `.spine` writer pads the list of older files.
+- IK with two bones needs bones that inherit everything (Spine Pro sets them back otherwise); warning for old files.
+- The constraint panel takes several bones, picks them by click, and paths are drawn and can be edited.
+
+Found on 2026-12-23 by a new random test of slots, skins, meshes and keys against the runtime, and fixed:
+- A slot added while an animation had draw order keys left those keys without the slot, and the document could no
+  longer be exported. `src/core/add-slot.ts` (`withNewSlot`, `completeDrawOrders`); `openProject` repairs projects
+  that were saved with the fault.
+- Replacing the image of a skin (`overrideSkinRegion`) put the new image at the origin of the bone and turned a mesh
+  into a plain image while its deform keys stayed, which a runtime cannot load. It now uses `skinImageAttachment`
+  of `src/core/skin-folder.ts`: an image keeps its place, a mesh stays a mesh, the mesh of another skin is linked.
+- A linked mesh could be moved to another slot, away from its parent mesh. Refused now.
+- Two-color keys stayed when tint black was switched off, where the Java and JavaScript runtimes stop: they become
+  color keys. The first two-color key of a slot takes the color keys of the slot along, and where both kinds exist
+  the preview shows what a game shows, the two-color keys alone.
+- `src/core/attachment-checks.ts`: export errors for deform keys of something that is no mesh, a linked mesh without
+  its parent, two-color keys without tint black; warnings for a mesh weighted to a bone that is off in a skin and
+  for color keys below two-color keys.
+- Tests: `tests/core/add-slot.test.ts` (4), `tests/core/attachment-checks.test.ts` (12), one more in
+  `tests/io/project.test.ts`, two expectations of `tests/io/validate.test.ts` follow the new checks,
+  `e2e/right-panel-tour.spec.ts` and `e2e/path-topology.spec.ts` follow the path changes.
+
+Verified on 2026-12-23 and 24 on the sources of 0.28.42: typecheck clean; unit suite 870 passed, 6 skipped (112 files
+passed, 4 skipped); the whole e2e suite in two halves: 133 passed, 6 skipped, 1 failed. The failure was
+`graph-scrub.spec.ts:76` (a drag on the frame ruler stayed on frame 12), in code this work did not touch; it had
+passed in the run on 0.28.41, and alone it passed 3 times of 3, so it looks like mouse timing with two apps side by
+side on a machine short of memory. Not proven. `fuzz-particles.cjs`: 2,500 rigs, 35,000 pictures, no problems.
+EXE: `dist/Bonework-0.28.42-portable.exe`. `scripts/smoke-export-package.mjs` and `scripts/smoke-portable.ps1`
+passed on it with the real file, and `e2e/particles.spec.ts` passed against the packaged app
+(`BONEWORK_TEST_EXECUTABLE`). Older EXE files were deleted. An EXE build can be stopped by the machine when
+memory is short (it happened once); remove `dist/win-unpacked.tmp*` and build again.
+The presets were looked at as rows of six still pictures, not as a running animation.
+The check scripts are kept in `work/check/scratch/` (not in git): `fuzz-particles.cjs`, `fuzz-art.cjs`
+(84,000 random edits of slots, skins, meshes and keys, about 24,000 pictures against the runtime, no problems),
+`oracle.cjs`, `fuzz.cjs`, `fuzz-skins.cjs` and `native.cjs` (constraints). They read the official 3.8
+`spine-core.js` from the `spine38` folder beside them; that file must not go into the public repo.
+The real file the smoke scripts use gives 0 errors and 0 warnings with all new checks.
+
+Open: constraints cannot be renamed yet (optional). The presets have not been judged as a running animation.
+
+
 ## 0.28.40 — 2026-12-22 (+07), released
 
 Tag `v0.28.40`, GitHub release with `Bonework-0.28.40-portable.exe` (131,843,413 bytes, SHA256

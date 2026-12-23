@@ -6,7 +6,7 @@ import { launchApp, newConstraint, writeHeroFixture } from './fixtures';
 
 const topics = [
   ['skins', 'Skins'], ['constraints', 'Constraints'], ['ik', 'IK'], ['transform', 'Transform'],
-  ['path', 'Path'], ['events', 'Events'], ['attachments', 'Attachments'], ['mesh', 'Mesh'],
+  ['path', 'Path'], ['events', 'Events'], ['particles', 'Particles'], ['attachments', 'Attachments'], ['mesh', 'Mesh'],
   ['weights', 'Weights'], ['dopesheet', 'Dopesheet'], ['graph', 'Graph'], ['export', 'Export'], ['bones', 'Bones'],
 ] as const;
 const fixture = () => writeHeroFixture(mkdtempSync(join(tmpdir(), 'bonework-help-')));
@@ -83,7 +83,7 @@ test('project folders select one property editor and keep skins, constraints and
   } finally { await app.close(); }
 });
 
-test('all thirteen contextual guides navigate steps and contain editor shortcuts with focus return', async () => {
+test('all fourteen contextual guides navigate steps and contain editor shortcuts with focus return', async () => {
   const { app, page } = await launchApp([fixture()]);
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -106,7 +106,7 @@ test('all thirteen contextual guides navigate steps and contain editor shortcuts
       await page.getByRole('combobox', { name: 'Guide topic', exact: true }).selectOption(topic);
       guide = page.getByRole('dialog', { name: `${title} guide`, exact: true });
       await expect(guide).toBeVisible();
-      await expect(guide.getByRole('combobox', { name: 'Guide topic', exact: true }).locator('option')).toHaveCount(13);
+      await expect(guide.getByRole('combobox', { name: 'Guide topic', exact: true }).locator('option')).toHaveCount(topics.length);
       for (let step = 1; step <= 4; step++) {
         await expect(guide.getByRole('status')).toHaveText(`Bước ${step} / 4`);
         await expect(guide.locator('.help-step h3')).not.toBeEmpty();

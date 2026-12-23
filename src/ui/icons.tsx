@@ -90,6 +90,7 @@ const UI_ICONS = {
   grip: <>{[6,14].map(x => [4,10,16].map(y => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.25" fill="currentColor" stroke="none" />))}</>,
   drawOrder: <><path d="M3 4h10v3H3Zm0 6h7m-7 4h5" /><path d="M15 7v10m-3-3 3 3 3-3" /></>,
   constraint: <><circle cx="4" cy="14.5" r="2.1" /><circle cx="10" cy="7" r="2.2" /><circle cx="16.5" cy="12" r="1.7" /><path d="m5.3 12.9 3.4-4.2m3.1-.5 3.3 2.6M4.5 18h12" /></>,
+  particles: <><path d="M10 2.5v4M8 4.5h4" /><circle cx="5" cy="10" r="1.6" /><circle cx="14.5" cy="11" r="2.2" /><circle cx="8.5" cy="16" r="1.2" fill="currentColor" stroke="none" /><circle cx="16.5" cy="16.5" r=".9" fill="currentColor" stroke="none" /></>,
   event: <><path d="M4 17V3" /><path d="M4 4h12l-3.2 3.5L16 11H4Z" fill="currentColor" fillOpacity=".18" /></>,
   disclosure: <path d="m7.25 4.5 5.5 5.5-5.5 5.5" strokeWidth="1.9" />,
   newFile: <><path d="M5 2.5h6.5L15 6v11.5H5Z" /><path d="M11.5 2.5V6H15M10 9v5M7.5 11.5h5" /></>,

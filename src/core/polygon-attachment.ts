@@ -1,3 +1,4 @@
+import { withNewSlot } from './add-slot';
 import { poseDeformAt } from './deform';
 import { poseAt } from './animation';
 import { findAttachment } from './lookup';
@@ -223,8 +224,8 @@ export function addPolygonSlot(doc: SkeletonDoc, boneId: Id, type: 'clipping' | 
   const slot = createSlot(name, boneId, { attachmentName: name });
   const attachment = { type: 'preserved' as const, spineType: type,
     raw: { type, vertexCount: 4, vertices: [-40, -40, 40, -40, 40, 40, -40, 40] } };
-  return { ...doc, slots: [...doc.slots, slot], skins: doc.skins.map((s, index) => index === 0
-    ? { ...s, entries: [...s.entries, { slotId: slot.id, key: name, attachment }] } : s) };
+  return withNewSlot({ ...doc, skins: doc.skins.map((s, index) => index === 0
+    ? { ...s, entries: [...s.entries, { slotId: slot.id, key: name, attachment }] } : s) }, slot);
 }
 
 export function editPolygon(doc: SkeletonDoc, skinId: Id, slotId: Id, key: string,

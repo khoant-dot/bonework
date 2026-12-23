@@ -1,12 +1,13 @@
 import { lerpColor, type RGBA } from './color';
 import { curvePercent } from './curve';
 import { getIndex, type DocIndex } from './lookup';
-import { applyIkConstraint, ikConstraints } from './ik';
-import { applyTransformConstraint, transformConstraints } from './transform-constraint';
-import { applyPathConstraint, pathConstraints } from './path-constraint';
+import { applyConstraints } from './constraints';
+import { ikStateAt } from './ik';
+import { transformMixAt } from './transform-constraint';
+import { pathValuesAt } from './path-constraint';
 import { wrapDeg } from './math';
 import { isSlotActive } from './skin-activation';
-import { sampleTwoColor } from './two-color';
+import { hasTwoColorKeys, sampleTwoColor } from './two-color';
 import type { Animation, Bone, BoneTimelines, ColorKey, Curve, DrawOrderKey, RotateKey, SkeletonDoc, Skin, SlotTimelines, Vec2Key } from './model';
 import { createSetupPose, updateWorldTransforms, type LocalTransform, type Pose, type SlotState } from './pose';
 
@@ -81,7 +82,7 @@ function applyBone(setup: Bone, local: LocalTransform, tl: BoneTimelines, time: 
 }
 
 function applySlot(state: SlotState, tl: SlotTimelines, time: number): void {
-  if (tl.color) {
+  if (tl.color && !hasTwoColorKeys(tl)) {
     const color = sampleColor(tl.color, time);
     if (color !== null) state.color = color;
   }
@@ -179,11 +180,7 @@ export function poseAt(doc: SkeletonDoc, anim: Animation | null, time: number, s
   const pose = createSetupPose(doc, activeSkin);
   if (anim !== null) { applyAnimation(doc, pose, anim, time); pose.deformContext = { animation: anim, time }; }
   updateWorldTransforms(doc, pose);
-  const constraints = [
-    ...ikConstraints(doc).map(info => ({ order: info.order, apply: () => applyIkConstraint(doc, pose, anim, time, info, activeSkin) })),
-    ...transformConstraints(doc).map(info => ({ order: info.order, apply: () => applyTransformConstraint(doc, pose, anim, time, info, activeSkin) })),
-    ...pathConstraints(doc).map(info => ({ order: info.order, apply: () => { if (activeSkin) applyPathConstraint(doc, pose, anim, time, info, activeSkin); } })),
-  ];
-  constraints.sort((a, b) => a.order - b.order).forEach(c => c.apply());
+  applyConstraints(doc, pose, activeSkin, { ik: info => ikStateAt(info, anim, time),
+    transform: info => transformMixAt(info, anim, time), path: info => pathValuesAt(info, anim, time) });
   return pose;
 }

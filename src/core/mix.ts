@@ -10,17 +10,16 @@ import {
 } from './animation';
 import { lerpColor, type RGBA } from './color';
 import { hasConstraintKeyAt } from './constraint-values';
-import { applyIkConstraint, ikConstraints, ikStateAt, type IkInfo, type IkPoseValues } from './ik';
+import { applyConstraints } from './constraints';
+import { ikStateAt, type IkInfo, type IkPoseValues } from './ik';
 import { getIndex } from './lookup';
 import { wrapDeg } from './math';
 import type { Animation, Bone, BoneTimelines, RotateKey, SkeletonDoc, Skin, Slot, SlotTimelines } from './model';
-import { applyPathConstraint, pathConstraints, pathValuesAt, type PathConstraintInfo } from './path-constraint';
+import { pathValuesAt, type PathConstraintInfo } from './path-constraint';
 import { createSetupPose, updateWorldTransforms, type LocalTransform, type Pose, type SlotState } from './pose';
 import { isSlotActive } from './skin-activation';
-import { sampleTwoColor } from './two-color';
+import { hasTwoColorKeys, sampleTwoColor } from './two-color';
 import {
-  applyTransformConstraint,
-  transformConstraints,
   transformMixAt,
   type TransformConstraintInfo,
   type TransformMix,
@@ -177,8 +176,8 @@ function crossfadeSlot(
 ): void {
   const fromTwo = sampleTwoColor(fromTl, fromTime);
   const toTwo = sampleTwoColor(toTl, toTime);
-  const fromColor: RGBA | null = fromTwo?.light ?? (fromTl?.color ? sampleColor(fromTl.color, fromTime) : null);
-  const toColor: RGBA | null = toTwo?.light ?? (toTl?.color ? sampleColor(toTl.color, toTime) : null);
+  const fromColor: RGBA | null = fromTwo?.light ?? (fromTl?.color && !hasTwoColorKeys(fromTl) ? sampleColor(fromTl.color, fromTime) : null);
+  const toColor: RGBA | null = toTwo?.light ?? (toTl?.color && !hasTwoColorKeys(toTl) ? sampleColor(toTl.color, toTime) : null);
   if (fromColor !== null || toColor !== null) {
     state.color = lerpColor(fromColor ?? setup.color, toColor ?? setup.color, alpha);
   }
@@ -256,7 +255,7 @@ function addBone(setup: Bone, local: LocalTransform, toTl: BoneTimelines, toTime
 }
 
 function layerSlot(state: SlotState, toTl: SlotTimelines, toTime: number, alpha: number): void {
-  if (toTl.color) {
+  if (toTl.color && !hasTwoColorKeys(toTl)) {
     const color = sampleColor(toTl.color, toTime);
     if (color !== null) state.color = lerpColor(state.color, color, alpha);
   }
@@ -442,24 +441,8 @@ export function layeredPoseAt(
   pose.deformContext = { mode: 'stack', base, layers: activeLayers };
 
   updateWorldTransforms(doc, pose);
-  const lastLayer = activeLayers[activeLayers.length - 1];
-  const constraints = [
-    ...ikConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => applyIkConstraint(doc, pose, lastLayer.animation, lastLayer.time, info, activeSkin, stackedIkState(info, base, activeLayers)),
-    })),
-    ...transformConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => applyTransformConstraint(doc, pose, lastLayer.animation, lastLayer.time, info, activeSkin, stackedTransformState(info, base, activeLayers)),
-    })),
-    ...pathConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => {
-        if (activeSkin) applyPathConstraint(doc, pose, lastLayer.animation, lastLayer.time, info, activeSkin, stackedPathState(info, base, activeLayers));
-      },
-    })),
-  ];
-  constraints.sort((a, b) => a.order - b.order).forEach(c => c.apply());
+  applyConstraints(doc, pose, activeSkin, { ik: info => stackedIkState(info, base, activeLayers),
+    transform: info => stackedTransformState(info, base, activeLayers), path: info => stackedPathState(info, base, activeLayers) });
   return pose;
 }
 
@@ -511,22 +494,7 @@ export function mixedPoseAt(doc: SkeletonDoc, req: AnimationMixRequest, skin: Sk
   };
 
   updateWorldTransforms(doc, pose);
-  const constraints = [
-    ...ikConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => applyIkConstraint(doc, pose, req.to, req.toTime, info, activeSkin, mixedIkState(info, req, alpha)),
-    })),
-    ...transformConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => applyTransformConstraint(doc, pose, req.to, req.toTime, info, activeSkin, mixedTransformState(info, req, alpha)),
-    })),
-    ...pathConstraints(doc).map(info => ({
-      order: info.order,
-      apply: () => {
-        if (activeSkin) applyPathConstraint(doc, pose, req.to, req.toTime, info, activeSkin, mixedPathState(info, req, alpha));
-      },
-    })),
-  ];
-  constraints.sort((a, b) => a.order - b.order).forEach(c => c.apply());
+  applyConstraints(doc, pose, activeSkin, { ik: info => mixedIkState(info, req, alpha),
+    transform: info => mixedTransformState(info, req, alpha), path: info => mixedPathState(info, req, alpha) });
   return pose;
 }

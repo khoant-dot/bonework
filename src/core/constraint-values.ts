@@ -1,5 +1,6 @@
 import { curvePercent } from './curve';
 import { parseCurveJson } from '../io/spine-json/curves';
+import type { Id } from './ids';
 import type { Animation, SkeletonDoc, Skin } from './model';
 
 export type Raw = Record<string, unknown>;
@@ -20,6 +21,12 @@ export function withoutSkinConstraint(doc: SkeletonDoc, section: 'ik' | 'transfo
     return Array.isArray(listed) ? { ...skin, preserved: { ...skin.preserved,
       [section]: listed.filter(value => value !== name) } } : skin;
   });
+}
+
+/** Names of the bones in the order of the skeleton, parents first: the order in which a constraint walks along a chain. */
+export function constraintBoneNames(doc: SkeletonDoc, boneIds: readonly Id[]): string[] {
+  if (!boneIds.length || boneIds.some(id => !doc.bones.some(bone => bone.id === id))) throw new Error('A constraint needs at least one bone.');
+  return doc.bones.filter(bone => boneIds.includes(bone.id)).map(bone => bone.name);
 }
 
 export function constraintTimeline(anim: Animation | null, section: string, name: string, channel?: string): Raw[] {

@@ -3,6 +3,7 @@
  * Geometry is computed in CSS pixels by pure functions; drawOverlay only paints.
  */
 import type { SkeletonDoc } from '../core/model';
+import type { PosedPath } from '../core/path-constraint';
 import { transformPoint, type BoneWorld, type Pose } from '../core/pose';
 import { screenToWorld, worldToScreen, type Camera, type Viewport } from './camera';
 import { heatColor } from './weight-colors';
@@ -28,12 +29,13 @@ export function boneOutline(w: BoneWorld, length: number, c: Camera, v: Viewport
 }
 
 /** Pick the nearest visible bone in screen pixels; later bones win equal-distance ties. */
-export function boneAt(doc: SkeletonDoc, pose: Pose, c: Camera, v: Viewport, sx: number, sy: number, radius = 10): number | null {
+export function boneAt(doc: SkeletonDoc, pose: Pose, c: Camera, v: Viewport, sx: number, sy: number, radius = 10,
+  quiet?: ReadonlySet<number>): number | null {
   let best: number | null = null;
   let bestDistance = radius;
   doc.bones.forEach((bone, i) => {
     const w = pose.world[i];
-    if (!w || !pose.activeBones[i]) return;
+    if (!w || !pose.activeBones[i] || quiet?.has(i)) return;
     const [ox, oy] = worldToScreen(c, v, w.worldX, w.worldY);
     const [tx, ty] = transformPoint(w, bone.length, 0);
     const [ex, ey] = worldToScreen(c, v, tx, ty);
@@ -43,6 +45,46 @@ export function boneAt(doc: SkeletonDoc, pose: Pose, c: Camera, v: Viewport, sx:
     if (d <= bestDistance) { best = i; bestDistance = d; }
   });
   return best;
+}
+
+/** A cubic path as short straight pieces on screen, close enough to draw and to click. */
+function screenCurve(points: readonly (readonly [number, number])[], c: Camera, v: Viewport, steps = 24): Point[] {
+  const screen = points.map(([x, y]) => worldToScreen(c, v, x, y)), line: Point[] = screen.slice(0, 1);
+  for (let i = 0; i + 3 < screen.length; i += 3) for (let step = 1; step <= steps; step++) {
+    const t = step / steps, u = 1 - t;
+    line.push([0, 1].map(axis => u ** 3 * screen[i][axis] + 3 * u * u * t * screen[i + 1][axis]
+      + 3 * u * t * t * screen[i + 2][axis] + t ** 3 * screen[i + 3][axis]) as Point);
+  }
+  return line;
+}
+
+/** The slot of the path whose curve is closest to a screen point, within `radius` pixels. */
+export function pathAt(paths: readonly PosedPath[], c: Camera, v: Viewport, sx: number, sy: number, radius = 6): string | null {
+  let best: string | null = null, bestDistance = radius;
+  for (const path of paths) {
+    const line = screenCurve(path.points, c, v);
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, square = dx * dx + dy * dy;
+      const t = square > 0 ? Math.min(1, Math.max(0, ((sx - ax) * dx + (sy - ay) * dy) / square)) : 0;
+      const d = Math.hypot(sx - ax - t * dx, sy - ay - t * dy);
+      if (d <= bestDistance) { best = path.slotId; bestDistance = d; }
+    }
+  }
+  return best;
+}
+
+/** Draw the curves of the paths over bones and images, each with a dark edge to stand out and a dot where it begins. */
+export function drawPathLines(ctx: CanvasRenderingContext2D, paths: readonly PosedPath[], c: Camera, v: Viewport, selectedSlotId: string | null): void {
+  ctx.save();
+  for (const path of paths) {
+    const line = screenCurve(path.points, c, v), selected = path.slotId === selectedSlotId;
+    ctx.beginPath(); ctx.moveTo(...line[0]);
+    for (const point of line.slice(1)) ctx.lineTo(...point);
+    ctx.strokeStyle = '#1b2425cc'; ctx.lineWidth = selected ? 5.5 : 4.5; ctx.stroke();
+    ctx.strokeStyle = ctx.fillStyle = selected ? '#a8f1f2' : '#54c9cb'; ctx.lineWidth = selected ? 2.5 : 2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(...line[0], 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }
 
 /** Grid line positions on screen, with the world step: 1, 2 or 5 × 10^k, at least `targetSpacingPx` apart. */
@@ -71,6 +113,8 @@ export interface OverlayOptions {
   selectedBones?: readonly number[];
   ghosts?: readonly GhostBoneLayer[];
   ghostBoneIds?: ReadonlySet<string>;
+  /** Bones that are drawn only while they are selected, and that a click does not pick: the bones of particles. */
+  quietBones?: ReadonlySet<number>;
 }
 
 /** Paints the overlay. `ctx` is expected to be scaled so that one unit is one CSS pixel. */
@@ -138,6 +182,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, doc: SkeletonDoc, pos
     if (!w || !pose.activeBones[i]) return;
     const tint = boneDisplayColor(bone,i);
     const selected = o.selectedBone === i || (selectedSet !== null && selectedSet.has(i));
+    if (!selected && o.quietBones?.has(i)) return;
     const outline = boneOutline(w, bone.length, c, v);
     if (outline) {
       const [origin, , tip] = outline;

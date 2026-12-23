@@ -2,7 +2,12 @@ import type { Id } from '../core/ids';
 import { getIndex } from '../core/lookup';
 import { imageNameOf, type SkeletonDoc } from '../core/model';
 import { collectPreservedRefs } from './preserved-refs';
+import { colorKeysUnderTwoColor, deformKeysWithoutMesh, linkedMeshesWithoutParent, meshesMissingBones, twoColorKeysWithoutDark } from '../core/attachment-checks';
+import { constraintsMissingBones, loopedConstraints } from '../core/constraint-checks';
 import { constraintList } from '../core/constraint-order';
+import { ikConstraints, twoBoneIkMisfit } from '../core/ik';
+import { bonesWithoutParent } from '../core/skin-activation';
+import { transformConstraints } from '../core/transform-constraint';
 
 /** The images an export can draw from. `names` lists them all, so that unused ones can be reported. */
 export interface ImageCatalog { has(name: string): boolean; names?: readonly string[] }
@@ -95,6 +100,43 @@ export function validateForExport(doc: SkeletonDoc, images: ImageCatalog, _optio
         || (order.length === doc.slots.length && new Set(order).size === order.length && order.every(id => ix.slotIndex.has(id)));
       if (!valid) errors.push(`Animation '${anim.name}' has an invalid draw order key at ${time}s.`);
     }
+  }
+
+  for (const { animation, skin, slot, key } of deformKeysWithoutMesh(doc)) {
+    errors.push(`Animation "${animation}" has deform keys for "${key}" in slot "${slot}", skin "${skin}", which is no mesh there. Delete those keys in the dopesheet.`);
+  }
+  for (const { skin, slot, key, parent } of linkedMeshesWithoutParent(doc)) {
+    errors.push(`The linked mesh "${key}" in slot "${slot}", skin "${skin}" has no parent mesh "${parent}" in that slot. Delete it, or link it again.`);
+  }
+  for (const { animation, slot } of twoColorKeysWithoutDark(doc)) {
+    errors.push(`Slot "${slot}" has two-color keys in the animation "${animation}", but its tint black is off. Switch tint black on, or delete those keys.`);
+  }
+
+  // The runtimes ask for the parent of every bone of a local constraint while they load the skeleton, and the root has none.
+  for (const { name, local, boneIds } of transformConstraints(doc)) {
+    if (local && boneIds.some(id => doc.bones[ix.boneIndex.get(id)!].parentId === null)) {
+      errors.push(`Transform constraint '${name}' is local and moves the root bone, which stops the Spine runtimes. Switch Local off or take the root bone out.`);
+    }
+  }
+
+  for (const { bone, parent } of bonesWithoutParent(doc)) {
+    warnings.push(`Bone "${bone}" is on in skins where its parent "${parent}" is off. It is hidden there, in games too. Put "${bone}" in the same skins as "${parent}".`);
+  }
+  for (const { name, boneIds } of ikConstraints(doc)) {
+    const misfit = twoBoneIkMisfit(doc, boneIds);
+    if (misfit) warnings.push(`The IK constraint "${name}" has two bones, but "${misfit.name}" does not inherit everything. Spine sets it back to Normal when it opens the project, which changes the pose.`);
+  }
+  for (const { kind, name, bone } of constraintsMissingBones(doc)) {
+    warnings.push(`The ${kind === 'ik' ? 'IK' : 'path'} constraint "${name}" runs in skins where the bone "${bone}", which it needs, is off. A game may then place other bones differently. Put the constraint in the same skins as "${bone}".`);
+  }
+  for (const { skin, slot, key, bone } of meshesMissingBones(doc)) {
+    warnings.push(`The mesh "${key}" in slot "${slot}" is weighted to the bone "${bone}", which is off in the skin "${skin}". A game draws the mesh wrongly there. Put "${bone}" in that skin, or take it out of the mesh.`);
+  }
+  for (const { animation, slot } of colorKeysUnderTwoColor(doc)) {
+    warnings.push(`Slot "${slot}" has color keys and two-color keys in the animation "${animation}". A game shows the two-color keys only; delete the color keys.`);
+  }
+  for (const { kind, name } of loopedConstraints(doc)) {
+    warnings.push(`The ${kind === 'ik' ? 'target of the IK' : 'path of the path'} constraint "${name}" is under a bone that the constraint moves. A game may show it differently.`);
   }
 
   const refs = collectPreservedRefs(doc);

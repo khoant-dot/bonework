@@ -8,6 +8,7 @@ import { composeSkinPreview, normalizeSkinPins, skinAttachmentSource } from '../
 import { duplicateBoneSubtree, removeBoneSubtree } from '../core/hierarchy-management';
 import { duplicateSlot, moveAttachmentToSlot, removeAttachment, removeSlot, renameAttachment, renameSlot, reparentSlot } from '../core/slot-management';
 import { addBoneFromDrag, changeBone, reparentBone } from '../core/edit-bones';
+import { keyBones, moveBoneTo } from '../core/key-bones';
 import { rotateBoneFromDrag, rotateBonesFromDrag, type PivotMode } from '../core/rotate-bone';
 import { scaleBoneFromDrag, type ScaleAxis } from '../core/scale-bone';
 import { addImageSlot, addRegionToSlot, addSkin, changeRegion, changeSlotSetup, moveInOrder, moveSlotInSetupOrder, moveSlotToSetupIndex, overrideSkinRegion, rotateAttachmentSetup, scaleAttachmentSetup, translateAttachmentSetup } from '../core/edit-attachments';
@@ -22,7 +23,7 @@ import type { IkPoseValues } from '../core/ik';
 import { removeDeformKey, setDeformKey, setUnweightedDeformVertexKey } from '../core/deform';
 import { deformAttachment, deformTimelineMesh } from '../core/deform-attachment';
 import { addPathInfluence, bindPathToBone, changePathInfluence, changePathTopology, movePathVertex, paintPathWeights, pathInfluences, removePathInfluence,
-  type PathPaintOptions } from '../core/edit-path';
+  addPathThroughBones, type PathPaintOptions } from '../core/edit-path';
 import { addEvent, changeEvent, removeEvent, removeEventKey, setEventKey, type EventValues } from '../core/events';
 import { addLinkedMesh } from '../core/linked-mesh';
 import { addPolygonInfluence, addPolygonSlot, bindPolygonToBone, changePolygonInfluence, changePolygonTopology,
@@ -30,9 +31,8 @@ import { addPolygonInfluence, addPolygonSlot, bindPolygonToBone, changePolygonIn
 import { setWeightedDeformWorldVertexKey } from '../core/weighted-deform';
 import { addTransformConstraint, changeTransformConstraint, removeTransformConstraint, removeTransformMixKey,
   setTransformMixKey, type TransformMix } from '../core/transform-constraint';
-import { addPathConstraint, addPathSlot, changePathConstraint, removePathConstraint, removePathConstraintKey,
-  setPathConstraintKey, type PathKeyChannel } from '../core/path-constraint';
-import type { Raw } from '../core/constraint-values';
+import { addPathConstraint, changePathConstraint, removePathConstraint, removePathConstraintKey,
+  setPathConstraintKey, type PathKeyChannel, type PathPoseValues } from '../core/path-constraint';
 import { addAnimation, moveBonePoseKey, moveDrawOrderKey, moveSlotAttachmentKey, moveSlotColorKey,
   removeBonePoseKey, removeDrawOrderKey, removeSlotAttachmentKey, removeSlotColorKey,
   setBoneKeyCurve, setBonePoseKey, setDrawOrderKey, setSlotAttachmentKey, setSlotColorKey,
@@ -48,11 +48,15 @@ import {
   clearRecentProjects, createStarterDoc, loadRecentProjects, recordRecentProject, removeRecentProject,
   WelcomeScreen, type RecentProject, type StarterTemplate,
 } from './WelcomeScreen';
-import { inverseTransformPoint, transformPoint, type LocalTransform } from '../core/pose';
+import { inverseTransformPoint, keyableLocal, transformPoint, type LocalTransform } from '../core/pose';
 import { createProject, saveProject } from '../io/project';
 import { DEFAULT_EXPORT_SETTINGS, exportSkeleton } from '../io/export';
 import type { RgbaImage } from '../io/image';
 import { decodePng, encodePng } from '../io/png';
+import { particleSprite, PARTICLE_SPRITES, spriteOfImage } from '../io/particle-sprites';
+import { addParticleEmitter, changeParticleEmitter, copyParticleEmitters, defaultLoopFrames, dropParticlesWithoutAnimation, PARTICLE_PRESETS, particlePartIds,
+  removeParticleEmitter, type ParticleImage } from '../core/particles';
+import type { ParticlePatch } from './ParticlePanel';
 import { basenamePath, dirnamePath, joinPath } from '../io/path';
 import { rendererFs } from './bridge-fs';
 import { droppedDocumentPath } from './drop';
@@ -241,7 +245,7 @@ export function App() {
     if (!renderDoc || !renderAnimation) return null;
     try { return poseAt(renderDoc, renderAnimation, playback.time, renderSkin); } catch { return null; }
   }, [renderDoc, renderAnimation, playback.time, renderSkin]);
-  const animatedLocal = doc && selectedBoneId && pose ? pose.locals[doc.bones.findIndex(b => b.id === selectedBoneId)] ?? null : null;
+  const animatedLocal = doc && selectedBoneId && pose ? keyableLocal(pose, doc.bones.findIndex(b => b.id === selectedBoneId)) ?? null : null;
   const activeAttachmentKey = doc && selectedSlotId && animation && pose
     ? pose.slots[doc.slots.findIndex(s => s.id === selectedSlotId)]?.attachmentKey ?? null : null;
   const selectedOwner = doc && previewSkin && selectedSlotId && activeAttachmentKey
@@ -539,20 +543,13 @@ export function App() {
     try {
       const source = draftDoc ?? doc;
       const sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
-      const index = doc.bones.findIndex(b => b.id === boneId);
-      if (index < 0) return;
-      const bone = doc.bones[index];
-      const currentPose = poseAt(source, sourceAnimation, playback.time, skinForDoc(source));
-      const parentIndex = bone.parentId ? doc.bones.findIndex(b => b.id === bone.parentId) : -1;
-      const [x, y] = parentIndex >= 0 ? inverseTransformPoint(currentPose.world[parentIndex], wx, wy) : [wx, wy];
+      const next = moveBoneTo(source, skinForDoc(source), boneId, sourceAnimation, playback.time, wx, wy);
       if (animation) {
         const time = Math.round(playback.time * doc.fps) / doc.fps;
-        const next = setBonePoseKey(source, animation.id, boneId, 'translate', time, { ...currentPose.locals[index], x, y });
         if (preview) { setGestureDoc(next); setPlayback(p => ({ ...p, playing: false })); }
         else if (autoKey) { setGestureDoc(null); commitDoc(next); setPlayback(p => ({ ...p, time, playing: false })); }
         else { setGestureDoc(null); setDraftDoc(next); setPlayback(p => ({ ...p, playing: false })); }
-      } else { const next = changeBone(doc, boneId, { x, y });
-        if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); } }
+      } else if (preview) setGestureDoc(next); else { setGestureDoc(null); commitDoc(next); }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
@@ -587,7 +584,7 @@ export function App() {
       const source = draftDoc ?? doc, sourceAnimation = draftDoc?.animations.find(a => a.id === animId) ?? animation;
       const index = doc.bones.findIndex(b => b.id === boneId);
       if (index < 0) return;
-      const local = poseAt(source, sourceAnimation, playback.time, skinForDoc(source)).locals[index];
+      const local = keyableLocal(poseAt(source, sourceAnimation, playback.time, skinForDoc(source)), index);
       const delta = (Math.atan2(end[1] - origin[1], end[0] - origin[0])
         - Math.atan2(start[1] - origin[1], start[0] - origin[0])) * 180 / Math.PI;
       if (animation) {
@@ -679,13 +676,13 @@ export function App() {
   };
   const duplicateAnimationById = (id: Id, name: string) => {
     if (!doc) return;
-    const next = duplicateAnimation(doc, id, name);
+    const next = copyParticleEmitters(duplicateAnimation(doc, id, name), id, skin);
     commitDoc(next);
     selectAnimation(next.animations.at(-1)!.id);
   };
   const deleteAnimationById = (id: Id) => {
     if (!doc) return;
-    commitDoc(removeAnimation(doc, id));
+    commitDoc(dropParticlesWithoutAnimation(removeAnimation(doc, id)));
     if (animId === id) selectAnimation(null);
   };
   const createSkinVariant = () => {
@@ -776,32 +773,18 @@ export function App() {
   const keyBone = (channel: BoneChannel, patch: Partial<LocalTransform> = {}) => {
     if (!doc || !animation || !selectedBoneId || !animatedLocal) return;
     try {
-      const source = draftDoc ?? doc;
-      const time = Math.round(playback.time * doc.fps) / doc.fps;
-      const hasPatch = Object.keys(patch).length > 0;
-      if (!hasPatch && selectedBoneIds.length > 1) {
-        const sourceAnim = source.animations.find(a => a.id === animation.id) ?? animation;
-        const currentPose = poseAt(source, sourceAnim, playback.time, skinForDoc(source));
-        let next = source;
-        for (const id of selectedBoneIds) {
-          const idx = next.bones.findIndex(b => b.id === id);
-          if (idx >= 0 && currentPose.activeBones[idx]) {
-            next = setBonePoseKey(next, animation.id, id, channel, time, currentPose.locals[idx]);
-          }
-        }
-        commitDoc(next);
-      } else {
-        commitDoc(setBonePoseKey(source, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
-      }
-      setPlayback(p => ({ ...p, time, playing: false }));
+      const source = draftDoc ?? doc, sourceAnimation = source.animations.find(a => a.id === animation.id) ?? animation;
+      const boneIds = Object.keys(patch).length === 0 && selectedBoneIds.length > 1 ? selectedBoneIds : [selectedBoneId];
+      commitDoc(keyBones(source, skinForDoc(source), sourceAnimation, boneIds, channel, playback.time, patch));
+      setPlayback(p => ({ ...p, time: Math.round(playback.time * doc.fps) / doc.fps, playing: false }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
   const previewBone = (channel: BoneChannel, patch: Partial<LocalTransform>) => {
     if (!doc || !animation || !selectedBoneId || !animatedLocal) return;
     try {
-      const source = draftDoc ?? doc, time = Math.round(playback.time * doc.fps) / doc.fps;
-      setDraftDoc(setBonePoseKey(source, animation.id, selectedBoneId, channel, time, { ...animatedLocal, ...patch }));
+      const source = draftDoc ?? doc, sourceAnimation = source.animations.find(a => a.id === animation.id) ?? animation;
+      setDraftDoc(keyBones(source, skinForDoc(source), sourceAnimation, [selectedBoneId], channel, playback.time, patch));
       setPlayback(p => ({ ...p, playing: false }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
@@ -932,7 +915,7 @@ export function App() {
     const pick = bonePickRef.current;
     if (!pick) return false;
     if (pick.exclude?.includes(id)) return true;
-    setBonePick(null);
+    if (!pick.repeat) setBonePick(null);
     pick.onPick(id);
     return true;
   };
@@ -1137,6 +1120,39 @@ export function App() {
     try { commitDoc(removeDeformKey(doc, animation.id, skinId, selectedSlotId, key, time)); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  /** An image for particles by name. A built-in one is drawn and joins the images of the project when it is first used. */
+  const particleImage = (name: string, images: Map<string, RgbaImage>): ParticleImage => {
+    let image = images.get(name);
+    if (!image) {
+      const sprite = spriteOfImage(name);
+      if (!sprite) throw new Error(`The image "${name}" is not in this project.`);
+      image = particleSprite(sprite);
+      images.set(name, image);
+    }
+    return { name, width: image.width, height: image.height };
+  };
+  const addParticles = () => {
+    if (!doc || !loaded) return;
+    try {
+      if (!animation) throw new Error('Open an animation first: particles are keys of an animation.');
+      const preset = PARTICLE_PRESETS.sparkle, images = new Map(loaded.images);
+      const boneId = selectedBoneId && doc.bones.some(b => b.id === selectedBoneId) ? selectedBoneId : doc.bones[0].id;
+      const settings = { ...preset.settings, loopFrames: defaultLoopFrames(Math.round(animationDuration(animation) * doc.fps)) };
+      commitDoc(addParticleEmitter(doc, animation.id, boneId, particleImage(PARTICLE_SPRITES[preset.sprite].image, images), settings, skin).doc, images);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const changeParticles = (id: Id, patch: ParticlePatch) => {
+    if (!doc || !loaded) return;
+    try {
+      const images = new Map(loaded.images);
+      const image = patch.image === undefined ? undefined : particleImage(patch.image, images);
+      commitDoc(changeParticleEmitter(doc, id, { settings: patch.settings, boneId: patch.boneId, image }, skin), image ? images : loaded.images);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const removeParticles = (id: Id) => {
+    if (!doc) return;
+    try { commitDoc(removeParticleEmitter(doc, id, skin)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
   const addEventDef = () => {
     if (!doc) return;
     try { commitDoc(addEvent(doc).doc); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -1230,8 +1246,8 @@ export function App() {
       setSelectedMeshVertex(count);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const addTransform = (targetId: Id) => {
-    if (doc && selectedBoneId) editWeight(() => addTransformConstraint(doc, [selectedBoneId], targetId));
+  const addTransform = (boneIds: Id[], targetId: Id) => {
+    if (doc) editWeight(() => addTransformConstraint(doc, boneIds, targetId));
   };
   const changeTransform = (name: string, patch: Parameters<typeof changeTransformConstraint>[2]) => {
     if (doc && !animation) editWeight(() => changeTransformConstraint(doc, name, patch));
@@ -1249,10 +1265,9 @@ export function App() {
     if (doc && animation) editWeight(() => removeTransformMixKey(doc, animation.id, name, time));
   };
   const createPathSlot = (closed: boolean) => {
-    if (!doc || !selectedBoneId) return;
-    const selected = doc.bones.find(b => b.id === selectedBoneId);
-    editWeight(() => addPathSlot(doc, selected?.parentId ?? selectedBoneId, closed));
+    if (doc && selectedBoneId) editWeight(() => addPathThroughBones(doc, selectedBoneIds.length > 1 ? selectedBoneIds : [selectedBoneId], closed, skin ?? undefined));
   };
+  const editPathPoints = (slotId: Id) => { selectSlot(slotId); setTool('select'); setMeshEdit(true); };
   const createPolygon = (type: 'clipping' | 'boundingbox') => {
     if (!doc || !selectedBoneId || animation) return;
     try { const next = addPolygonSlot(doc, selectedBoneId, type); commitDoc(next);
@@ -1262,8 +1277,8 @@ export function App() {
   const changePolygonEnd = (skinId: Id, key: string, end: string) => {
     if (doc && selectedSlotId && !animation) editWeight(() => editPolygon(doc, skinId, selectedSlotId, key, { end }));
   };
-  const addPath = (targetSlotId: Id) => {
-    if (doc && selectedBoneId) editWeight(() => addPathConstraint(doc, [selectedBoneId], targetSlotId));
+  const addPath = (boneIds: Id[], targetSlotId: Id) => {
+    if (doc) editWeight(() => addPathConstraint(doc, boneIds, targetSlotId));
   };
   const changePath = (name: string, patch: Parameters<typeof changePathConstraint>[2]) => {
     if (doc && !animation) editWeight(() => changePathConstraint(doc, name, patch));
@@ -1271,7 +1286,7 @@ export function App() {
   const removePath = (name: string) => {
     if (doc) commitDoc(removePathConstraint(doc, name));
   };
-  const keyPath = (name: string, channel: PathKeyChannel, values: Raw) => {
+  const keyPath = (name: string, channel: PathKeyChannel, values: PathPoseValues) => {
     if (!doc || !animation) return;
     const time = Math.round(playback.time * doc.fps) / doc.fps;
     editWeight(() => setPathConstraintKey(doc, animation.id, name, channel, time, values));
@@ -1580,7 +1595,9 @@ export function App() {
         const moved = timelineSelection.length ? moveSelectedTimelineKeys(timelineSelection, direction) : null;
         if (moved) selectDopesheetKeys(moved);
       } else {
-        const times = dopesheetTracks(doc, animation).flatMap(track => track.keys.map(item => item.time));
+        // The keys of particles sit on nearly every frame: stepping from key to key passes them by.
+        const parts = particlePartIds(doc);
+        const times = dopesheetTracks(doc, animation).filter(track => !track.group || !parts.has(track.group.id)).flatMap(track => track.keys.map(item => item.time));
         const time = neighbourKeyTime(times, playback.time, direction);
         if (time !== null) setPlayback(p => ({ ...p, time, playing: false }));
       }
@@ -1734,7 +1751,7 @@ export function App() {
                 doc={tracePreview?.doc ?? renderDoc!} images={loaded!.images} skin={viewportSkin!} animation={renderAnimation} time={playback.time} pose={!tracePreview ? pose : null}
                 showBones={showBones} showGrid={showGrid} showImages={showImages} ghosting={ghosting} axes={axes} fitToken={fitToken}
                 selectedBoneId={selectedBoneId} selectedBoneIds={selectedBoneIds} tool={tool} onSelectBone={selectBone} onToggleBone={toggleBoneSelection} onCreateBone={createBone}
-                pick={bonePick ? { prompt: bonePick.prompt, exclude: bonePick.exclude, empty: !!bonePick.onEmpty } : null} onPickBone={pickBone} onPickEmpty={pickEmpty}
+                pick={bonePick ? { prompt: bonePick.prompt, exclude: bonePick.exclude, empty: !!bonePick.onEmpty, repeat: bonePick.repeat } : null} onPickBone={pickBone} onPickEmpty={pickEmpty}
                 onDragBone={dragBone} onPreviewBone={(id, x, y) => dragBone(id, x, y, true)} onCancelBonePreview={() => setGestureDoc(null)}
                 onRotateBone={rotateBone}
                 onScaleBone={scaleBone}
@@ -1843,6 +1860,7 @@ export function App() {
           onConvertMesh={convertMesh} onMoveMeshVertex={editMeshVertex} onMovePathVertex={editPathVertex} onInsertMeshVertex={insertVertex} onDeleteMeshVertex={deleteVertex}
           onAddIk={addIk} onChangeIk={changeIk} onRemoveIk={removeIk} onKeyIk={keyIk} onDeleteIkKey={deleteIkKey}
           onKeyDeform={keyDeform} onEditDeformVertex={editDeformVertex} onDeleteDeformKey={deleteDeformKey}
+          onAddParticles={addParticles} onChangeParticles={changeParticles} onRemoveParticles={removeParticles}
           onAddEvent={addEventDef} onChangeEvent={changeEventDef} onRemoveEvent={removeEventDef}
           onKeyEvent={keyEvent} onDeleteEventKey={deleteEventKey}
           onCreateLinkedMesh={createLinkedMesh}
@@ -1853,7 +1871,7 @@ export function App() {
           onAddTransform={addTransform} onChangeTransform={changeTransform} onRemoveTransform={removeTransform}
           onKeyTransform={keyTransform} onDeleteTransformKey={deleteTransformKey}
           onAddPolygon={createPolygon} onChangePolygonEnd={changePolygonEnd}
-          onAddPathSlot={createPathSlot} onAddPath={addPath} onChangePath={changePath} onRemovePath={removePath}
+          onAddPathSlot={createPathSlot} onEditPath={editPathPoints} onAddPath={addPath} onChangePath={changePath} onRemovePath={removePath}
           onKeyPath={keyPath} onDeletePathKey={deletePathKey}
           selectedCurveKey={selectedCurveKey} onChangeCurve={changeCurve}
           selectedColorCurveKey={selectedColorCurveKey} onChangeColorCurve={changeColorCurve}

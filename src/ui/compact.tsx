@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
 /** A number field with a short visible label; `name` is its accessible name (and tooltip). Commits on blur / Enter. */
-export function NumField({ label, name, value, onCommit, min, max, step = 'any', disabled }: {
-  label: ReactNode; name: string; value: number; onCommit(value: number): void;
+export function NumField({ label, name, title = name, value, onCommit, min, max, step = 'any', disabled }: {
+  label: ReactNode; name: string; title?: string; value: number; onCommit(value: number): void;
   min?: number; max?: number; step?: string; disabled?: boolean;
 }) {
-  return <label className="num-field" title={name}><span>{label}</span>
+  return <label className="num-field" title={title}><span>{label}</span>
     <input aria-label={name} type="number" min={min} max={max} step={step} disabled={disabled} key={`${name}-${value}`} defaultValue={value}
       onBlur={e => { if (e.target.value !== String(value)) onCommit(Number(e.target.value)); }}
       onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;

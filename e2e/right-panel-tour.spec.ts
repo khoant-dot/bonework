@@ -100,7 +100,7 @@ test('right panel tour: constraints, events, draw order, animations and polygons
     }
     await shot('transform');
 
-    // ---- Path constraint: the rider moves onto a new path.
+    // ---- Path constraint: a new path runs through the rider, which then moves along it.
     await bone('rider');
     await newConstraint(page, 'Path');
     await button('+ Path slot').click();
@@ -110,8 +110,13 @@ test('right panel tour: constraints, events, draw order, animations and polygons
     await save();
     await expect.poll(() => (saved().extras.path as unknown[] | undefined)?.length ?? 0).toBe(1);
     {
-      const d = saved(), r = poseAt(d, null, 0, d.skins[0]).world[index(d, 'rider')];
-      expect(Math.hypot(r.worldX - 0, r.worldY + 60)).toBeGreaterThan(1);
+      const rider = () => { const d = saved(); return poseAt(d, null, 0, d.skins[0]).world[index(d, 'rider')]; };
+      expect(Math.hypot(rider().worldX, rider().worldY + 60)).toBeLessThan(0.5);
+      const position = page.getByRole('spinbutton', { name: 'position', exact: true });
+      await position.fill('0.5'); await position.press('Enter');
+      await save();
+      await expect.poll(() => rider().worldX).toBeCloseTo(30, 0);
+      expect(rider().worldY).toBeCloseTo(-60, 3);
     }
     await shot('path');
 

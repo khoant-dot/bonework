@@ -1,7 +1,9 @@
 import type { Id } from './ids';
 import { createBone, type Bone, type SkeletonDoc } from './model';
 import { createSetupPose, inverseTransformPoint, localForWorld, updateWorldTransforms } from './pose';
+import { withoutNewLoop } from './constraint-checks';
 import { record } from './constraint-values';
+import { ikConstraints } from './ik';
 import { decodeMeshVertices, encodeMeshVertices } from '../io/spine-json/mesh';
 
 /** Reparent a single subtree in setup mode. Animation keys remain in their local coordinate space. */
@@ -56,7 +58,7 @@ export function reparentBone(doc: SkeletonDoc, id: Id, parentId: Id): SkeletonDo
     });
     if (remapped.some((skin, i) => skin !== doc.skins[i])) skins = remapped;
   }
-  return { ...doc, bones, skins };
+  return withoutNewLoop(doc, { ...doc, bones, skins });
 }
 
 function nextName(doc: SkeletonDoc): string {
@@ -98,6 +100,8 @@ export function changeBone(doc: SkeletonDoc, id: Id, patch: Partial<Pick<Bone, '
     if (key === 'transformMode') {
       if (!['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'].includes(String(value)))
         throw new Error('Invalid transform inheritance mode.');
+      const chain = value === 'normal' ? undefined : ikConstraints(doc).find(ik => ik.boneIds.length === 2 && ik.boneIds.includes(id));
+      if (chain) throw new Error(`"${doc.bones[index].name}" is in the IK constraint "${chain.name}", and IK with two bones needs bones that inherit everything.`);
       continue;
     }
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${key} must be a finite number.`);

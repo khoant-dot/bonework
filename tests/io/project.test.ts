@@ -186,3 +186,13 @@ test('a byte order mark in front of the project JSON is ignored', () => {
   const p = createProject(heroDoc());
   expect(parseProject(String.fromCharCode(0xfeff) + serializeProject(p))).toEqual(p);
 });
+
+test('a project saved with draw order keys that miss a slot opens with the slot on top at every key', async () => {
+  const doc = heroDoc(), ids = doc.slots.map(slot => slot.id);
+  expect(ids.length).toBeGreaterThan(1);
+  doc.animations[0] = { ...doc.animations[0], drawOrder: [{ time: 0, order: [ids[1]] }, { time: 0.5, order: [ids[0]] }, { time: 1, order: null }] };
+  const fs = new MemoryFs();
+  await saveProject(fs, '/proj/old.bonework', createProject(doc));
+  const orders = (await openProject(fs, '/proj/old.bonework')).project.doc.animations[0].drawOrder!.map(key => key.order);
+  expect(orders).toEqual([[ids[1], ids[0], ...ids.slice(2)], null, null]);
+});

@@ -1292,6 +1292,8 @@ function writeOneSkeleton(
       out.varInt(0x0c, true); out.writeRefObject(endSlot, writeSlot);
     } else if (oa.classId === 0x45) {
       const lengths = Array.isArray(raw.lengths) ? raw.lengths.filter((n): n is number => typeof n === 'number') : [];
+      // Spine keeps one length per knot and replaces a list of another size with zeros.
+      while (lengths.length > 0 && lengths.length < oa.vertexCount / 3) lengths.push(lengths[lengths.length - 1]);
       out.varInt(0x0c, true); out.bool(raw.closed === true);
       out.varInt(0x0d, true); out.bool(raw.constantSpeed !== false);
       out.varInt(0x0f, true);

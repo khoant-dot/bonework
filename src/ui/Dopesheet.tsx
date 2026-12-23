@@ -3,6 +3,7 @@ import type { Id } from '../core/ids';
 import { HelpButton } from './HelpWindow';
 import type { Animation, SkeletonDoc } from '../core/model';
 import { dopesheetTracks, type DopesheetTrack } from '../core/dopesheet-tracks';
+import { particlePartIds } from '../core/particles';
 import { sameTimelineKey, timelineIdentity, type GraphKeySelection, type GraphPasteMode, type TimelineRetime } from '../core/graph-clipboard';
 import { GraphIcon } from './icons';
 import { RangeHandles, RetimeMenu, type FrameRange } from './DopesheetRetime';
@@ -60,7 +61,18 @@ export function Dopesheet(p: Props) {
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-  const tracks = useMemo(() => dopesheetTracks(doc, animation), [doc, animation]);
+  // Particles bring two or three rows each. They are made by their emitter, so they stay out of the way until asked for.
+  const [showParticles, setShowParticles] = useState(false);
+  const allTracks = useMemo(() => dopesheetTracks(doc, animation), [doc, animation]);
+  const tracks = useMemo(() => {
+    if (showParticles) return allTracks;
+    const parts = particlePartIds(doc);
+    return parts.size ? allTracks.filter(track => !track.group || !parts.has(track.group.id)) : allTracks;
+  }, [allTracks, doc, showParticles]);
+  const particleRows = useMemo(() => {
+    const parts = particlePartIds(doc);
+    return parts.size ? allTracks.filter(track => track.group && parts.has(track.group.id)).length : 0;
+  }, [allTracks, doc]);
   const { allKeys, rowsByGroup, ungroupedTracks, maxKeyTime } = useMemo(() => {
     const keys: GraphKeySelection[] = [];
     const byGroup = new Map<string, DopesheetTrack[]>();
@@ -372,6 +384,9 @@ export function Dopesheet(p: Props) {
   }}>
     <div className="dopesheet-heading"><strong>Dopesheet</strong><HelpButton topic="dopesheet" /><span className="dopesheet-animation" title={`${animation.name} · ${fps} fps`}>{animation.name} · {fps} fps</span>
       <span className="dopesheet-selection-count" role="status" title="Click a key or drag empty space to select. Ctrl/Shift adds keys. Drag selected keys to retime the group.">{selectedForPreview?.size ?? selection.length} keys selected</span>
+      {particleRows > 0 && <button type="button" className="dopesheet-particles" aria-label="Show particle keys" aria-pressed={showParticles}
+        title={showParticles ? 'Hide the rows of particles' : `${particleRows} rows of particles are hidden. They are made by their emitter`}
+        onClick={() => setShowParticles(value => !value)}>{showParticles ? 'Hide' : 'Show'} {particleRows} particle rows</button>}
       <div className="dopesheet-actions" role="toolbar" aria-label="Dopesheet key actions">
         <span className="dopesheet-zoom" role="group" aria-label="Dopesheet zoom">
           <button aria-label="Zoom dopesheet out" title="Zoom out (Ctrl + wheel, or the wheel over the frame ruler)" disabled={ppf <= MIN_PX_PER_FRAME}

@@ -610,6 +610,8 @@ button:disabled { opacity: 0.5; }
 .path-key-row .key-list { flex-basis: 100%; }
 .mode-grid > *, .field-grid > * { min-width: 0; }
 .bone-properties .mode-grid select { width: 0; }
+.bone-properties .path-values select { width: 100%; }
+.path-values .num-field span { min-width: 46px; }
 
 /* Choosing a bone by a click, for a constraint */
 .viewport.picking { cursor: crosshair; }
@@ -639,6 +641,8 @@ button:disabled { opacity: 0.5; }
 .bone-chip { max-width: 100%; padding: 2px 8px; border: 1px solid #5c7797; border-radius: 10px; background: #29394d; color: #e2ebf5; font-size: 11.5px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bone-chip:hover { background: #35506e; border-color: #86a8cf; }
+.bone-chip-remove { padding: 0 3px; border: 0; background: none; color: #9aa6b4; font-size: 13px; line-height: 1; }
+.bone-chip-remove:hover { color: #ff9d9d; }
 .constraint-new { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
 .constraint-new > .panel-help { margin: 0 0 3px; }
 .pick-step { display: flex; align-items: center; gap: 6px; min-height: 26px; }
@@ -669,3 +673,17 @@ button:disabled { opacity: 0.5; }
   border-radius: 50%; background: #8fe2a5; }
 .attachment-eye.keyed-hidden { color: #e5676b; }
 .attachment-eye.keyed-hidden::after { background: #e5484d; }
+
+/* Particle emitter panel */
+.particle-panel .num-field span { min-width: 46px; }
+.particle-panel .create-row .list-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.particle-panel .particle-owner { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.particle-panel .particle-note { margin: 4px 0; }
+.particle-panel .particle-note .text-icon-btn { padding: 1px 6px; margin-top: 2px; }
+.particle-panel .particle-colors { flex-wrap: wrap; }
+.particle-panel .particle-colors .num-field { flex: 0 0 62px; }
+.particle-panel .particle-colors .num-field span { min-width: 10px; }
+.particle-panel .particle-to { min-width: 0; }
+.particle-panel .prop-row > .bone-chip { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.particle-panel .particle-stale { padding: 5px 7px; border: 1px solid #7a6a3a; border-radius: 4px; background: #3a3423; color: #ead9a4; }
+.particle-panel .particle-here { justify-content: center; padding: 2px 6px; }

@@ -37,7 +37,9 @@ for (const closed of [false, true]) test(`${closed ? 'closed' : 'open'} path spl
     expect(after[1]).toBeCloseTo(before[1], 7);
   }
   const lengths = attachment.raw.lengths as number[];
-  expect(lengths).toHaveLength(closed ? 3 : 2);
+  // One length per knot, or Spine throws them away. An open path repeats its whole length at the end.
+  expect(lengths).toHaveLength(3);
+  if (!closed) expect(lengths.pop()).toBe(lengths.at(-1));
   expect(lengths.every((value, i) => Number.isFinite(value) && value > (lengths[i - 1] ?? 0))).toBe(true);
   const restored = changePathTopology(added, skin, slot, 'path', selected + 3, 'delete');
   const points = editablePath(restored.skins[0].entries[0].attachment)!.xy;

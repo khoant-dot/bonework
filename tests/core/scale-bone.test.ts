@@ -24,11 +24,9 @@ test('single-axis scaling follows the rotated bone axis and supports reflection'
   expect(result.bones[0].scaleY).toBe(1);
 });
 
-test('zero starting radius, zero-scale bones, and constrained bones produce clear errors', () => {
+test('zero starting radius and zero-scale bones produce clear errors', () => {
   const doc = createDoc(), id = doc.bones[0].id;
   expect(() => scaleBoneFromDrag(doc, doc.skins[0], id, null, 0, [0, 0], [1, 0])).toThrow('away');
   doc.bones[0].scaleX = 0; doc.bones[0].scaleY = 0;
   expect(() => scaleBoneFromDrag(doc, doc.skins[0], id, null, 0, [1, 0], [2, 0])).toThrow('zero');
-  doc.extras.ik = [{ bones: ['root'] }];
-  expect(() => scaleBoneFromDrag(doc, doc.skins[0], id, null, 0, [1, 0], [2, 0])).toThrow('constrained');
 });

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { editablePath, movePathVertex, pathEditorData } from '../../src/core/edit-path';
+import { addPathThroughBones, editablePath, movePathVertex, pathEditorData } from '../../src/core/edit-path';
 import { addPathSlot } from '../../src/core/path-constraint';
 import { createBone, createDoc } from '../../src/core/model';
 import { setupBounds } from '../../src/core/bounds';
@@ -25,6 +25,16 @@ test('editing an open path preserves the source and exports recalculated setup l
   expect(editablePath(reopened.skins[0].entries[0].attachment)?.xy[5]).toBe(20);
   expect(setupBounds(reopened).height).toBeGreaterThan(0);
   expect(() => movePathVertex(doc, doc.skins[0].id, doc.slots[0].id, 'path', 0, 0, 0)).toThrow('Invalid path point');
+});
+
+test('a new path has one length per knot too', () => {
+  const base = createDoc(), bone = createBone('bone', base.bones[0].id, { length: 90 });
+  base.bones.push(bone);
+  for (const closed of [false, true]) for (const doc of [addPathSlot(base, bone.id, closed), addPathThroughBones(base, [bone.id], closed)]) {
+    const { attachment } = doc.skins[0].entries[0];
+    if (attachment.type !== 'preserved') throw new Error('Expected path');
+    expect(attachment.raw.lengths).toHaveLength(Number(attachment.raw.vertexCount) / 3);
+  }
 });
 
 test('closed paths accept their seam handles and reject invalid weights', () => {

@@ -7,6 +7,8 @@ import type { Animation, SkeletonDoc, Skin } from '../core/model';
 import type { RgbaImage } from '../io/image';
 import { meshWorldVertices } from '../core/vertices';
 import { pathEditorData, pathInfluences, type PathPaintOptions } from '../core/edit-path';
+import { posedPaths } from '../core/path-constraint';
+import { particleBoneIds } from '../core/particles';
 import { editablePolygon, polygonEditorData } from '../core/polygon-attachment';
 import { resolveDeformTarget } from '../core/deform-attachment';
 import { ownSkinEntry } from '../core/lookup';
@@ -22,7 +24,7 @@ import { buildDrawList, type DrawCommand } from '../render/draw-list';
 import { attachmentAt } from '../render/attachment-picking';
 import type { MeshMode, MeshView } from './MeshToolbar';
 import { GlRenderer } from '../render/gl-renderer';
-import { boneAt, drawMeshOverlay, drawOverlay, drawPathOverlay, drawPolygonOverlay, type GhostBoneLayer } from '../render/overlay';
+import { boneAt, drawMeshOverlay, drawOverlay, drawPathLines, drawPathOverlay, drawPolygonOverlay, pathAt, type GhostBoneLayer } from '../render/overlay';
 import type { Id } from '../core/ids';
 import type { FrameStats } from '../shared/api';
 import { watchPixelRatio, wheelZoomFactor } from './input';
@@ -55,7 +57,7 @@ interface Props {
   tool: 'select' | 'create' | 'rotate' | 'scale' | 'scaleX' | 'scaleY' | 'shear';
   onSelectBone(id: Id | null): void;
   /** A bone is being chosen for something else: a click picks it, and nothing is selected or dragged. */
-  pick?: { prompt: string; exclude?: readonly Id[]; empty: boolean } | null;
+  pick?: { prompt: string; exclude?: readonly Id[]; empty: boolean; repeat?: boolean } | null;
   onPickBone?(id: Id): void;
   onPickEmpty?(world: readonly [number, number]): void;
   onSelectSlot(id: Id): void;
@@ -157,6 +159,12 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
     try { return { pose: poseAt(doc, animation, time, skin), error: null as string | null }; }
     catch (e) { return { pose: null, error: e instanceof Error ? e.message : String(e) }; }
   }, [precomputedPose, doc, animation, time, skin]);
+  // The bones of particles would bury the effect they carry: they are not drawn and not picked by a click.
+  const quietBones = useMemo(() => {
+    const ids = particleBoneIds(doc), quiet = new Set<number>();
+    if (ids.size) doc.bones.forEach((bone, index) => { if (ids.has(bone.id)) quiet.add(index); });
+    return quiet;
+  }, [doc.bones, doc.extras.particles, doc.animations]);
   const selectedBoneIndexSet = useMemo(() => {
     const ids = new Set(selectedBoneIds);
     const indices: number[] = [];
@@ -374,9 +382,11 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
           ctx.strokeRect(minX, minY, maxX - minX, maxY - minY); ctx.restore();
         }
       }
-      drawOverlay(ctx, doc, pose, camera, size, { showBones: showBones && (!meshEdit || !!animation), showGrid, selectedBone: doc.bones.findIndex(b => b.id === selectedBoneId),
-        selectedBones: selectedBoneIndexSet,
+      drawOverlay(ctx, doc, pose, camera, size, { showBones: showBones && (!meshEdit || !!animation || (!!pathInfo && !pathInfo.polygon)), showGrid, selectedBone: doc.bones.findIndex(b => b.id === selectedBoneId),
+        selectedBones: selectedBoneIndexSet, quietBones,
         ghosts: ghostBones, ghostBoneIds });
+      // A path that is open for editing is drawn below, with its points.
+      if (showBones && !meshEdit) drawPathLines(ctx, posedPaths(doc, pose, skin).filter(path => !pathInfo || path.slotId !== selectedSlotId), camera, size, selectedSlotId);
       if (meshInfo && slot) {
         const bone = pose.world[doc.bones.findIndex(b => b.id === slot.boneId)];
         if (bone) {
@@ -478,12 +488,15 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
   const pickAt = (clientX: number, clientY: number) => {
     const r = hostRef.current!.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
     try {
-      const pose = poseAt(doc, animation, time, skin), index = boneAt(doc, pose, camera, size, x, y);
+      const pose = poseAt(doc, animation, time, skin), index = boneAt(doc, pose, camera, size, x, y, undefined, quietBones);
       if (index === null) return { x, y, hit: null };
       const [ox, oy] = worldToScreen(camera, size, pose.world[index].worldX, pose.world[index].worldY);
       return { x, y, hit: { id: doc.bones[index].id, name: doc.bones[index].name, ox, oy } };
     } catch { return { x, y, hit: null }; }
   };
+  /** The slot under a point: a path line first, because it is thin, then the frontmost image. */
+  const slotAt = (pose: Pose, x: number, y: number): Id | null => (showBones ? pathAt(posedPaths(doc, pose, skin), camera, size, x, y) : null)
+    ?? (showImages ? attachmentAt(doc, pose, skin, images, ...screenToWorld(camera, size, x, y)) : null);
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
       e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
@@ -508,13 +521,13 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
         try {
           const pose = poseAt(doc, animation, time, skin);
           const worldPt = screenToWorld(camera, size, x, y);
-          const hitBoneIdx = showBones ? boneAt(doc, pose, camera, size, x, y) : null;
+          const hitBoneIdx = showBones ? boneAt(doc, pose, camera, size, x, y, undefined, quietBones) : null;
           if (e.ctrlKey || e.metaKey || e.shiftKey) {
             e.preventDefault();
             if (hitBoneIdx !== null) onToggleBone(doc.bones[hitBoneIdx].id);
             return;
           }
-          const hitSlotId = showImages ? attachmentAt(doc, pose, skin, images, ...worldPt) : null;
+          const hitSlotId = slotAt(pose, x, y);
           const pendingClick = { boneId: hitBoneIdx !== null ? doc.bones[hitBoneIdx].id : null, slotId: hitSlotId };
           const unitAxis = (ax: number, ay: number, fb: [number, number]): [number, number] => {
             const len = Math.hypot(ax, ay);
@@ -651,8 +664,8 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
         try {
           const pose = poseAt(doc, animation, time, skin);
           const worldPt = screenToWorld(camera, size, x, y);
-          const hit = showImages ? attachmentAt(doc, pose, skin, images, ...worldPt) : null;
-          const index = showBones ? boneAt(doc, pose, camera, size, x, y) : null;
+          const hit = slotAt(pose, x, y);
+          const index = showBones ? boneAt(doc, pose, camera, size, x, y, undefined, quietBones) : null;
           if (e.ctrlKey || e.metaKey || e.shiftKey) {
             if (index !== null) onToggleBone(doc.bones[index].id);
             return;
@@ -941,7 +954,7 @@ export function Viewport({ doc, images, skin, animation, time, pose: precomputed
         setMeshPreview(null); setBonePreview(null); setPaintCursor(null); }} onContextMenu={e => e.preventDefault()}>
       <canvas ref={glRef} className="layer" />
       <canvas ref={overlayRef} className="layer" />
-      {pick && <div className="pick-banner" role="status"><span className="pick-banner-dot" /><span>{pick.prompt}</span><span className="pick-banner-esc"><kbd>Esc</kbd> to cancel</span></div>}
+      {pick && <div className="pick-banner" role="status"><span className="pick-banner-dot" /><span>{pick.prompt}</span><span className="pick-banner-esc"><kbd>Esc</kbd> to {pick.repeat ? 'finish' : 'cancel'}</span></div>}
       {pick && pickHover && <>
         <span className={`pick-ring${pick.exclude?.includes(pickHover.id) ? ' blocked' : ''}`} style={{ left: pickHover.ox, top: pickHover.oy }} />
         <span className={`pick-label${pick.exclude?.includes(pickHover.id) ? ' blocked' : ''}`} style={{ left: pickHover.x + 16, top: pickHover.y + 14 }}>

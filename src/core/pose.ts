@@ -11,7 +11,12 @@ export interface BoneWorld { a: number; b: number; c: number; d: number; worldX:
 export interface SlotState { color: RGBA; darkColor: RGBA | null; attachmentKey: string | null }
 /** Every array matches the doc's array index for the same thing; `drawOrder` lists slot indices back to front. */
 export interface Pose { locals: LocalTransform[]; world: BoneWorld[]; slots: SlotState[]; drawOrder: number[]; activeBones: boolean[];
+  /** The local values without the constraints, when there are any: `locals` are then the values as constrained. */
+  ownLocals?: readonly LocalTransform[];
   deformContext?: DeformContext }
+
+/** The values of a bone that a key or the setup stores. The constraints are applied on top of them. */
+export const keyableLocal = (pose: Pose, index: number): LocalTransform => (pose.ownLocals ?? pose.locals)[index];
 
 /** A copy of the doc's setup values. World transforms are all 0 until `updateWorldTransforms` runs. */
 export function createSetupPose(doc: SkeletonDoc, skin: Skin | null = doc.skins[0] ?? null): Pose {
@@ -30,7 +35,7 @@ export function createSetupPose(doc: SkeletonDoc, skin: Skin | null = doc.skins[
  * Fills `pose.world` from `pose.locals`, in place (spec section 4.1). Bones are visited in array order, which
  * lists a parent before its children.
  */
-function computeWorld(l: LocalTransform, w: BoneWorld, p: BoneWorld | undefined, mode: TransformMode): void {
+export function computeWorld(l: LocalTransform, w: BoneWorld, p: BoneWorld | undefined, mode: TransformMode): void {
   let angleX = l.rotation + l.shearX, angleY = l.rotation + 90 + l.shearY;
   let basisA = 1, basisB = 0, basisC = 0, basisD = 1;
   if (p) {
@@ -118,33 +123,6 @@ export function updateWorldBranch(doc: SkeletonDoc, pose: Pose, rootIndex: numbe
     affected.add(i);
     computeWorld(pose.locals[i], pose.world[i], parent < 0 ? undefined : pose.world[parent], doc.bones[i].transformMode);
   }
-}
-
-/** Keep editable local values aligned after a constraint directly changes a world matrix. */
-export function syncLocalFromWorld(doc: SkeletonDoc, pose: Pose, index: number): void {
-  const bone = doc.bones[index], world = pose.world[index], local = pose.locals[index];
-  const parentIndex = bone.parentId ? doc.bones.findIndex(b => b.id === bone.parentId) : -1;
-  let a = world.a, b = world.b, c = world.c, d = world.d;
-  if (parentIndex >= 0) {
-    const parent = pose.world[parentIndex], det = parent.a * parent.d - parent.b * parent.c;
-    if (Math.abs(det) < 1e-10) return;
-    const wx = world.worldX - parent.worldX, wy = world.worldY - parent.worldY;
-    local.x = (parent.d * wx - parent.b * wy) / det;
-    local.y = (-parent.c * wx + parent.a * wy) / det;
-    const oldA = a, oldB = b, oldC = c, oldD = d;
-    a = (parent.d * oldA - parent.b * oldC) / det;
-    b = (parent.d * oldB - parent.b * oldD) / det;
-    c = (-parent.c * oldA + parent.a * oldC) / det;
-    d = (-parent.c * oldB + parent.a * oldD) / det;
-  } else { local.x = world.worldX; local.y = world.worldY; }
-  const sx = Math.hypot(a, c), sy = Math.hypot(b, d);
-  if (sx < 1e-10 || sy < 1e-10) return;
-  const signX = local.scaleX < 0 ? -1 : 1, signY = local.scaleY < 0 ? -1 : 1;
-  const axisX = Math.atan2(c * signX, a * signX) * 180 / Math.PI;
-  const axisY = Math.atan2(d * signY, b * signY) * 180 / Math.PI;
-  local.rotation = axisX - local.shearX;
-  local.scaleX = sx * signX; local.scaleY = sy * signY;
-  local.shearY = ((axisY - local.rotation - 90 + 180) % 360 + 360) % 360 - 180;
 }
 
 /** The world position of the point (x, y) given in the bone's own space. */

@@ -10,7 +10,8 @@ test('an open cubic path drives a bone and animates position', () => {
   const follower = createBone('follower', base.bones[0].id, { x: 100, length: 10 });
   base.bones.push(follower);
   const withPath = addPathSlot(base, base.bones[0].id);
-  const added = addPathConstraint(withPath, [follower.id], withPath.slots[0].id);
+  // A fixed position counts in units along the path.
+  const added = changePathConstraint(addPathConstraint(withPath, [follower.id], withPath.slots[0].id), 'pathConstraint', { positionMode: 'fixed' });
   expect(pathConstraints(added)).toHaveLength(1);
   expect(poseAt(added, null, 0).world[1].worldX).toBeCloseTo(0);
   const positioned = changePathConstraint(added, 'pathConstraint', { position: 30 });

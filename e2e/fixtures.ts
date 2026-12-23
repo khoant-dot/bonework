@@ -8,10 +8,15 @@ import { heroDoc, heroImages } from '../tests/helpers/hero';
 
 const MAIN = join(import.meta.dirname, '..', 'out', 'main', 'index.js');
 
-/** Starts the built app (run `npm run build` first) and waits for its first window. */
+/**
+ * Starts the built app (run `npm run build` first) and waits for its first window. With BONEWORK_TEST_PROFILE set the
+ * app keeps its settings in that folder, so that two test runs can go side by side.
+ */
 export async function launchApp(args: string[] = []): Promise<{ app: ElectronApplication; page: Page }> {
   const executablePath = process.env.BONEWORK_TEST_EXECUTABLE;
-  const app = await _electron.launch(executablePath ? { executablePath, args } : { args: [MAIN, ...args] });
+  const profile = process.env.BONEWORK_TEST_PROFILE ? [`--user-data-dir=${process.env.BONEWORK_TEST_PROFILE}`] : [];
+  const app = await _electron.launch(executablePath ? { executablePath, args: [...profile, ...args] }
+    : { args: [...profile, MAIN, ...args] });
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page };

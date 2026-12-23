@@ -17,10 +17,11 @@ test('animation drag creates a frame-aligned rotation key and leaves setup intac
   expect(result.animations[0].bones[doc.bones[0].id].rotate?.[0]).toMatchObject({ time: 15 / 30, angle: 90 });
 });
 
-test('rotate drag rejects constrained bones, unsupported inheritance, and singular parents', () => {
+test('rotate drag rejects bones held by a constraint, unsupported inheritance, and singular parents', () => {
   const doc = createDoc(), child = createBone('child', doc.bones[0].id); doc.bones.push(child);
-  doc.extras.ik = [{ bones: ['child'] }];
-  expect(() => rotateBoneFromDrag(doc, doc.skins[0], child.id, null, 0, [1, 0], [0, 1])).toThrow('constrained');
+  doc.bones.push(createBone('target', doc.bones[0].id, { x: 20, y: 20 }));
+  doc.extras.ik = [{ name: 'ik', bones: ['child'], target: 'target' }];
+  expect(() => rotateBoneFromDrag(doc, doc.skins[0], child.id, null, 0, [1, 0], [0, 1])).toThrow('held by the IK constraint "ik"');
   doc.extras.ik = []; child.transformMode = 'noScale';
   expect(() => rotateBoneFromDrag(doc, doc.skins[0], child.id, null, 0, [1, 0], [0, 1])).toThrow('inheritance');
   child.transformMode = 'normal'; doc.bones[0].scaleX = 0;

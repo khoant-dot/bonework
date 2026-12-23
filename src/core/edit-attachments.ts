@@ -1,3 +1,6 @@
+import { withNewSlot } from './add-slot';
+import { skinImageAttachment } from './skin-folder';
+import { withoutTwoColorKeys } from './two-color';
 import type { Id } from './ids';
 import type { RGBA } from './color';
 import { cosDeg, sinDeg, wrapDeg } from './math';
@@ -26,7 +29,9 @@ export function overrideSkinRegion(doc: SkeletonDoc, skinId: Id, slotId: Id, key
   const skins = doc.skins.slice();
   const entries = skins[skinIndex].entries.slice();
   const at = entries.findIndex(entry => entry.slotId === slotId && entry.key === key);
-  const item = { slotId, key, attachment: createRegion(imageName, { width, height }) };
+  // Like the image it replaces: a region keeps its place, a mesh stays a mesh, the mesh of another skin is linked.
+  const item = { slotId, key, attachment: skinImageAttachment(doc, skins[skinIndex], slotId, key, imageName, { width, height })
+    ?? createRegion(imageName, { width, height }) };
   if (at >= 0) entries[at] = item;
   else entries.push(item);
   skins[skinIndex] = { ...skins[skinIndex], entries };
@@ -42,7 +47,7 @@ export function addImageSlot(doc: SkeletonDoc, boneId: Id, name: string, width: 
   const skins = doc.skins.map((skin, i) => i === 0 ? {
     ...skin, entries: [...skin.entries, { slotId: slot.id, key: name, attachment: createRegion(name, { width, height }) }],
   } : skin);
-  return { ...doc, slots: [...doc.slots, slot], skins };
+  return withNewSlot({ ...doc, skins }, slot);
 }
 
 /** Add another named image to an existing slot in the chosen skin. */
@@ -94,8 +99,11 @@ export function changeSlotSetup(doc: SkeletonDoc, slotId: Id, patch: { attachmen
   }
   const slots = doc.slots.slice();
   const darkPatch = patch.darkColor === undefined ? {} : { darkColor: patch.darkColor ? { r: patch.darkColor.r, g: patch.darkColor.g, b: patch.darkColor.b, a: 1 } : null };
+  // Without a dark color a runtime cannot apply two-color keys: they go on as plain color keys.
+  const animations = patch.darkColor === null && slots[index].darkColor !== null
+    ? doc.animations.map(animation => withoutTwoColorKeys(animation, slotId)) : doc.animations;
   slots[index] = { ...slots[index], ...patch, ...(patch.color ? { color: { ...patch.color } } : {}), ...darkPatch };
-  return { ...doc, slots };
+  return { ...doc, slots, animations };
 }
 
 /** Setup order is back to front, matching the renderer and Spine JSON slot order. */

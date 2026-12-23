@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { createPortal } from 'react-dom';
 import './help-window.css';
 
-export type HelpTopic = 'skins' | 'constraints' | 'ik' | 'transform' | 'path' | 'events' | 'attachments'
+export type HelpTopic = 'skins' | 'constraints' | 'ik' | 'transform' | 'path' | 'events' | 'particles' | 'attachments'
   | 'mesh' | 'weights' | 'dopesheet' | 'graph' | 'export' | 'bones';
 interface Guide { title: string; overview: string; steps: { title: string; body: string }[]; tip: string }
 const GUIDES: Record<HelpTopic, Guide> = {
@@ -18,9 +18,9 @@ const GUIDES: Record<HelpTopic, Guide> = {
   constraints: {
     title: 'Constraints', overview: 'Constraint tạo quan hệ điều khiển giữa các bone hoặc giữa bone và đường dẫn. Các mục được tính theo thứ tự trong danh sách.',
     steps: [
-      { title: 'Chọn loại quan hệ', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints rồi nhấn + IK, + Transform hoặc + Path.' },
+      { title: 'Chọn loại quan hệ', body: 'Trong Setup, chọn bone cần điều khiển; Ctrl+click để chọn nhiều bone cho Transform hoặc Path. Mở Constraints rồi nhấn + IK, + Transform hoặc + Path.' },
       { title: 'Chọn đích', body: 'Viewport hiện dòng nhắc: click thẳng lên bone đích (hoặc click tên bone trong Tree) là constraint được tạo. Esc để huỷ. Vẫn có thể chọn theo tên ở ô "or by name". Với Path, đích là slot chứa đường dẫn.' },
-      { title: 'Chỉnh từng constraint', body: 'Chọn tên constraint trong cây để xem thuộc tính. Click tên bone ở hàng Bones để thấy bone đó; nút hình tâm ngắm ở hàng Target cho đổi đích bằng một click trong viewport. Mix bằng 0 là không tác động; bằng 1 là tác động đầy đủ.' },
+      { title: 'Chỉnh từng constraint', body: 'Chọn tên constraint trong cây để xem thuộc tính. Ở hàng Bones, click tên để thấy bone đó, nút + để thêm bone và dấu × để bỏ bone. Nút hình tâm ngắm ở hàng Target đổi đích bằng một click trong viewport. Mix bằng 0 là không tác động; bằng 1 là tác động đầy đủ.' },
       { title: 'Sắp thứ tự và tạo key', body: 'Dùng các nút lên/xuống trong Setup để đổi thứ tự tính. Sang Animate, chọn frame và nhấn nút hình thoi để ghi giá trị thành key.' },
     ], tip: 'Nếu kết quả khó hiểu, kiểm tra bone theo sau, Target, Mix và thứ tự constraint trước.',
   },
@@ -36,7 +36,7 @@ const GUIDES: Record<HelpTopic, Guide> = {
   transform: {
     title: 'Transform', overview: 'Transform constraint cho một bone đi theo vị trí, góc xoay, tỉ lệ hoặc độ nghiêng của bone đích.',
     steps: [
-      { title: 'Chọn bone đi theo', body: 'Trong Setup, chọn bone cần điều khiển. Mở Constraints rồi nhấn + Transform.' },
+      { title: 'Chọn bone đi theo', body: 'Trong Setup, chọn bone cần điều khiển; Ctrl+click để chọn nhiều bone cùng theo một đích. Mở Constraints rồi nhấn + Transform.' },
       { title: 'Gán bone đích', body: 'Click bone đích trong viewport hoặc trong Tree; constraint được tạo và mở thuộc tính ngay. Cũng có thể chọn theo tên ở Transform target rồi nhấn nút thêm.' },
       { title: 'Chọn mức ảnh hưởng', body: 'Rot, Move, Scale và Shear có Mix riêng từ 0 đến 1. Chỉ tăng những thành phần muốn đi theo.' },
       { title: 'Tinh chỉnh và tạo key', body: 'Trong Setup, dùng Offset, Local và Relative để chỉnh cách theo đích. Trong Animate, nhấn Key transform để ghi các giá trị Mix.' },
@@ -45,8 +45,8 @@ const GUIDES: Record<HelpTopic, Guide> = {
   path: {
     title: 'Path', overview: 'Path constraint điều khiển bone dọc theo một đường dẫn. Đường dẫn là attachment trong một slot; constraint là quan hệ đi theo nó.',
     steps: [
-      { title: 'Tạo hoặc chọn đường', body: 'Trong Setup, chọn một bone rồi dùng New path slot hoặc New closed path slot. Chọn attachment đường dẫn để chỉnh các điểm trên canvas.' },
-      { title: 'Gắn bone vào đường', body: 'Chọn bone cần di chuyển. Trong Constraints nhấn + Path. Chọn đường ở Path target rồi nhấn + Path constraint, hoặc vẽ đường mới bằng hai nút ở hàng "or draw one".' },
+      { title: 'Tạo hoặc chọn đường', body: 'Trong Setup, chọn các bone cần chạy trên đường (Ctrl+click để chọn nhiều), nhấn + Path rồi dùng + Path slot hoặc + Closed path slot: đường mới được vẽ đi qua chính các bone đó nên chúng không bị nhảy chỗ.' },
+      { title: 'Gắn bone vào đường', body: 'Chọn đường ở Path target rồi nhấn + Path constraint. Đường luôn hiện trong viewport khi bật hiển thị bone; nút hình đường cong ở hàng Path mở các điểm của đường để kéo chỉnh.' },
       { title: 'Chỉnh cách đi theo', body: 'Pos đặt vị trí trên đường; Space đặt khoảng cách. Các chế độ Position, Spacing và Rotate quyết định cách các giá trị được hiểu.' },
       { title: 'Cho bone chạy dọc đường', body: 'Sang Animate, đổi Pos ở các frame khác nhau. Dùng Key position, Key spacing hoặc Key mix để ghi kênh tương ứng.' },
     ], tip: 'Đổi đường cong ở attachment; đổi mức đi theo hoặc vị trí chạy ở constraint.',
@@ -59,6 +59,15 @@ const GUIDES: Record<HelpTopic, Guide> = {
       { title: 'Đặt dấu mốc', body: 'Sang Animate, chọn frame cần đánh dấu rồi nhấn Key event. Có thể chỉnh dữ liệu cho key ở frame đó.' },
       { title: 'Kiểm tra thời điểm', body: 'Dopesheet có hàng event riêng. Chọn hoặc di chuyển key trên hàng này để chỉnh thời điểm phát sự kiện.' },
     ], tip: 'Event không tự làm nhân vật chuyển động. Chuyển động vẫn được tạo bằng key bone, attachment hoặc constraint.',
+  },
+  particles: {
+    title: 'Particles', overview: 'Emitter phát ra các hạt như tia lửa, khói, mưa. Spine 3.8 không có particle, nên Bonework nướng mỗi hạt thành một xương, một slot và các key thường. File xuất ra chạy trong game như mọi animation khác.',
+    steps: [
+      { title: 'Tạo emitter', body: 'Mở animation cần hiệu ứng, chọn xương phát hạt rồi bấm + ở mục Particles. Hạt chỉ hiện trong animation đó; Setup và các animation khác không đổi.' },
+      { title: 'Chọn kiểu', body: 'Apply a preset đổi nhanh sang Sparkle, Fire, Smoke, Rain, Snow hoặc Burst. Image là hình của mỗi hạt: dùng hình dựng sẵn hoặc PNG đã thêm vào project.' },
+      { title: 'Chỉnh chuyển động', body: 'Count, Life, Speed, Angle, Spread và Gravity quyết định hạt bay thế nào. Loop phát liên tục và khép vòng không giật; tắt Loop để nổ một lần từ frame Start.' },
+      { title: 'Chỉnh hình', body: 'Scale, Spin, Color, Fade và Blend đổi dáng hạt theo vòng đời. Tắt Follow bone để hạt ở lại chỗ sinh ra, tạo vệt kéo theo xương đang chạy.' },
+    ], tip: 'Mỗi lần chỉnh, key của hạt được nướng lại, nên đừng sửa tay key của xương hạt. Emitter chỉ lưu trong project .bonework; file .spine và file xuất chỉ giữ kết quả đã nướng. 20–40 hạt thường là đủ.',
   },
   attachments: {
     title: 'Attachments', overview: 'Bone điều khiển chuyển động, slot giữ thứ tự vẽ và màu, còn attachment là hình hoặc dữ liệu gắn vào slot.',

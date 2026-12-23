@@ -18,6 +18,8 @@ interface Props {
   keyedBySlot?: ReadonlyMap<Id, string | null> | null;
   /** Incrementing token to start inline rename on the current selection (e.g. F2 or Rename button). */
   renameToken?: number;
+  /** Bone ids, joined by commas, that start folded: the bones that hold particles. Opening one by hand keeps it open. */
+  foldOnce?: string;
   onSelect(id: Id): void; onToggle(id: Id): void; onReparent(id: Id, parentId: Id): void;
   onReparentSlot?(slotId: Id, boneId: Id): void;
   onMoveAttachment?(fromSlotId: Id, key: string, toSlotId: Id): void;
@@ -39,9 +41,16 @@ type RenameTarget =
 
 export const BoneTree = memo(function BoneTree({ bones, activeBones, selectedIds, setup, slotsByBone, selectedSlotId, selectedAttachmentKey,
   shownBySlot = null, keyedBySlot = null,
-  renameToken = 0, onSelect, onToggle, onReparent, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachment,
+  renameToken = 0, foldOnce = '', onSelect, onToggle, onReparent, onReparentSlot, onMoveAttachment, onSelectSlot, onSelectAttachment, onToggleAttachment,
   onRenameBone, onRenameSlot, onRenameAttachment }: Props) {
   const [collapsed, setCollapsed] = useState<Id[]>([]);
+  const folded = useRef(new Set<Id>());
+  useEffect(() => {
+    const fresh = foldOnce.split(',').filter(id => id && !folded.current.has(id));
+    if (!fresh.length) return;
+    fresh.forEach(id => folded.current.add(id));
+    setCollapsed(list => [...list, ...fresh.filter(id => !list.includes(id))]);
+  }, [foldOnce]);
   const [openSlots, setOpenSlots] = useState<Id[]>([]);
   const [filter, setFilter] = useState<{ bones: boolean; slots: boolean; attachments: boolean }>({
     bones: false, slots: false, attachments: false,

@@ -2,19 +2,11 @@ import { poseAt } from './animation';
 import { changeBone } from './edit-bones';
 import { setBonePoseKey } from './edit-animation';
 import type { Id } from './ids';
+import { assertBoneFree } from './constraint-hold';
 import type { Animation, Bone, SkeletonDoc, Skin } from './model';
-import { inverseTransformPoint } from './pose';
+import { inverseTransformPoint, keyableLocal } from './pose';
 
 export type PivotMode = 'individual' | 'active';
-
-function isConstrainedBone(doc: SkeletonDoc, bone: Bone): boolean {
-  return ['ik', 'path', 'transform'].some(kind => {
-    const list = doc.extras[kind as 'ik' | 'path' | 'transform'] ?? [];
-    return list.some(value => value && typeof value === 'object' && !Array.isArray(value)
-      && Array.isArray((value as Record<string, unknown>).bones)
-      && ((value as Record<string, unknown>).bones as unknown[]).includes(bone.name));
-  });
-}
 
 function dragAngleDelta(
   doc: SkeletonDoc,
@@ -45,13 +37,13 @@ export function rotateBoneFromDrag(doc: SkeletonDoc, skin: Skin, boneId: Id, ani
   if (!bone) throw new Error('Choose an existing bone.');
   if (!['normal', 'onlyTranslation'].includes(bone.transformMode))
     throw new Error('Rotate drag currently supports normal and translation-only inheritance.');
-  if (isConstrainedBone(doc, bone)) throw new Error('Edit constraint values or use numeric rotation for a constrained bone.');
   const pose = poseAt(doc, animation, time, skin);
   const wrapped = dragAngleDelta(doc, pose, index, start, end);
-  const rotation = pose.locals[index].rotation + wrapped;
+  assertBoneFree(doc, skin, boneId, animation, time, 'rotation');
+  const own = keyableLocal(pose, index), rotation = own.rotation + wrapped;
   if (!animation) return changeBone(doc, boneId, { rotation });
   const frameTime = Math.round(time * doc.fps) / doc.fps;
-  return setBonePoseKey(doc, animation.id, boneId, 'rotate', frameTime, { ...pose.locals[index], rotation });
+  return setBonePoseKey(doc, animation.id, boneId, 'rotate', frameTime, { ...own, rotation });
 }
 
 /**
@@ -80,6 +72,9 @@ export function rotateBonesFromDrag(
   const pose = poseAt(doc, animation, time, skin);
   const wrapped = dragAngleDelta(doc, pose, refIndex, start, end);
 
+  const isFree = (id: Id): boolean => {
+    try { assertBoneFree(doc, skin, id, animation, time, 'rotation'); return true; } catch { return false; }
+  };
   const selectedSet = new Set(uniqueIds);
   const boneById = new Map(doc.bones.map(b => [b.id, b]));
   const hasSelectedAncestor = (bone: Bone): boolean => {
@@ -96,9 +91,8 @@ export function rotateBonesFromDrag(
     if (idx < 0 || !pose.activeBones[idx]) return false;
     const bone = doc.bones[idx];
     if (!['normal', 'onlyTranslation'].includes(bone.transformMode)) return false;
-    if (isConstrainedBone(doc, bone)) return false;
     if (pivotMode === 'active' && hasSelectedAncestor(bone)) return false;
-    return true;
+    return isFree(id);
   });
 
   if (targets.length === 0) {
@@ -109,11 +103,11 @@ export function rotateBonesFromDrag(
   const frameTime = Math.round(time * doc.fps) / doc.fps;
   for (const id of targets) {
     const idx = doc.bones.findIndex(b => b.id === id);
-    const rotation = pose.locals[idx].rotation + wrapped;
+    const own = keyableLocal(pose, idx), rotation = own.rotation + wrapped;
     if (!animation) {
       next = changeBone(next, id, { rotation });
     } else {
-      next = setBonePoseKey(next, animation.id, id, 'rotate', frameTime, { ...pose.locals[idx], rotation });
+      next = setBonePoseKey(next, animation.id, id, 'rotate', frameTime, { ...own, rotation });
     }
   }
   return next;

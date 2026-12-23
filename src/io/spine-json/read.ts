@@ -145,7 +145,6 @@ function readBones(raw: unknown[], warnings: string[]): { list: Bone[]; byName: 
     const mode = optString(o, 'transform', path) ?? bone.transformMode;
     if (!isTransformMode(mode)) fail(`Invalid transform mode '${mode}' at ${path}.transform`);
     bone.transformMode = mode;
-    if (mode !== 'normal') warnings.push(`Bone '${name}' uses transform mode '${mode}'; constraint interactions may not preview exactly.`);
     bone.skinRequired = optBoolean(o, 'skin', path);
     bone.color = optColor(o, 'color', path) ?? bone.color;
     list.push(bone);

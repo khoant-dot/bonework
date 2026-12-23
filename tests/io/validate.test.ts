@@ -25,6 +25,13 @@ test('structural errors', () => {
   for (const e of ['Skeleton must have exactly one root bone.', "Duplicate bone name 'arm'.", 'Slot with an empty name.', "Duplicate skin name 'default'."])
     expect(errors).toContain(e);
 });
+test('a local transform constraint on the root bone stops the export, because it stops the game', () => {
+  const d = ok(), constraint = { name: 'follow', bones: ['root'], target: 'arm' };
+  d.extras.transform = [constraint];
+  expect(validateForExport(d, all).errors).toEqual([]);
+  d.extras.transform = [{ ...constraint, local: true }];
+  expect(validateForExport(d, all).errors).toEqual([expect.stringContaining("Transform constraint 'follow'")]);
+});
 test('missing image, dead references, bad draw order, preserved refs', () => {
   const d = ok(); const a = createAnimation('run');
   a.bones['ghost'] = { rotate: [{ time: 0, angle: 1, curve: LINEAR }] };
@@ -60,6 +67,7 @@ test('scaleDoc scales lengths, not angles or scale keys', () => {
 test('supported constraint and skin data no longer produces an incomplete scale warning', () => {
   const d = ok(); const warn = (doc: typeof d, scale?: number) => validateForExport(doc, all, scale === undefined ? undefined : { scale }).warnings;
   expect(warn(d, 0.5)).toEqual([]);
+  d.slots[0].boneId = d.bones[0].id;
   d.extras.path = [{ name: 'p', bones: ['arm'], target: 's' }];
   expect(warn(d, 0.5)).toEqual([]);
   expect(warn(d, 1)).toEqual([]); expect(warn(d)).toEqual([]);
@@ -73,13 +81,17 @@ test('kept data that names a missing slot is an error; slot names inside deform 
   const refs = collectPreservedRefs(d);
   expect([...refs.slots].sort()).toEqual(['ghost', 'gone', 's']); expect([...refs.bones]).toEqual(['arm']);
   const { errors } = validateForExport(d, all);
-  expect([...errors].sort()).toEqual(["Kept constraint/skin data references missing slot 'ghost'.", "Kept constraint/skin data references missing slot 'gone'."].sort());
+  // "face" of slot "s" is a plain image, which a runtime cannot deform.
+  expect([...errors].sort()).toEqual(["Kept constraint/skin data references missing slot 'ghost'.", "Kept constraint/skin data references missing slot 'gone'.",
+    'Animation "wobble" has deform keys for "face" in slot "s", skin "default", which is no mesh there. Delete those keys in the dopesheet.'].sort());
 });
 test('attachments that draw no image need none; a linkedmesh needs its own', () => {
   const d = ok(); const slotId = d.slots[0].id;
   d.skins[0].entries.push({ slotId, key: 'box', attachment: { type: 'preserved', spineType: 'boundingbox', raw: { type: 'boundingbox' } } });
   d.skins[0].entries.push({ slotId, key: 'twin', attachment: { type: 'preserved', spineType: 'linkedmesh', raw: { type: 'linkedmesh', parent: 'face' } } });
-  expect(validateForExport(d, { has: n => n === 'face' }).errors).toEqual(["Missing image 'twin' (attachment 'twin' in slot 's', skin 'default')."]);
+  // "face" is a plain image here, so the link has no mesh to follow either.
+  expect(validateForExport(d, { has: n => n === 'face' }).errors).toEqual(["Missing image 'twin' (attachment 'twin' in slot 's', skin 'default').",
+    'The linked mesh "twin" in slot "s", skin "default" has no parent mesh "face" in that slot. Delete it, or link it again.']);
 });
 test('a draw order that lists every slot once is valid', () => {
   const d = ok(); d.slots.push({ ...d.slots[0], id: 's2', name: 's2' });
@@ -179,4 +191,12 @@ test('duplicate and empty animation names are errors', () => {
   expect(errors.some(e => e.startsWith('Duplicate animation name \'\''))).toBe(false);
   const fine = ok(); fine.animations.push(createAnimation('run'), createAnimation('idle'));
   expect(validateForExport(fine, all).errors).toEqual([]);
+});
+test('a bone that outlives its parent in some skin is named, because games hide it there', () => {
+  const d = buildDoc({ bones: [['root', null], ['arm', 'root', { skinRequired: true }], ['hand', 'arm', {}], ['finger', 'hand', {}]], slots: [], regions: [] });
+  const red = createSkin('red'); red.preserved.bones = ['arm']; d.skins.push(red);
+  expect(validateForExport(d, all).warnings).toEqual([expect.stringMatching(/"hand".*"arm"/)]);
+  // With the parent in every skin there is nothing to say.
+  d.skins[0].preserved.bones = ['arm'];
+  expect(validateForExport(d, all).warnings).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import { DEFAULT_BONE_COLOR, WHITE, type RGBA } from './color';
 import { newId, type Id } from './ids';
+import type { ParticleEmitter } from './particles';
 
 // Re-exported so tests and other modules only need to import from the model.
 export { WHITE } from './color';
@@ -65,6 +66,8 @@ export interface Binding extends AttachmentRef { boneIds: Id[]; idle: Id[] }
 export interface PreservedData {
   ik?: unknown[]; transform?: unknown[]; path?: unknown[]; events?: Record<string, unknown>;
   notExported?: NotExported; bindings?: Binding[];
+  /** Particle emitters and what they were baked into. Only a project keeps them; an export holds the baked bones and keys. */
+  particles?: ParticleEmitter[];
 }
 export interface SkeletonDoc {
   bones: Bone[]; slots: Slot[]; skins: Skin[]; animations: Animation[]; fps: number; extras: PreservedData;

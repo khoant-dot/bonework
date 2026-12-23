@@ -23,6 +23,8 @@ import { CurvePanel } from './CurvePanel';
 import { IkPanel } from './IkPanel';
 import type { BonePicker } from './BonePick';
 import { EventPanel } from './EventPanel';
+import { ParticlePanel, type ParticlePatch } from './ParticlePanel';
+import { particleEmitters } from '../core/particles';
 import { suggestAnimationCopyName } from '../core/animation-management';
 import { SkinMembershipPanel } from './SkinMembershipPanel';
 import { SkinActions } from './SkinActions';
@@ -36,8 +38,7 @@ import { slotNodes } from '../core/slot-tree';
 import { dropIndex } from '../core/edit-attachments';
 import { ownSkinEntry } from '../core/lookup';
 import { ConstraintPanel } from './ConstraintPanel';
-import type { PathKeyChannel } from '../core/path-constraint';
-import type { Raw } from '../core/constraint-values';
+import type { PathKeyChannel, PathPoseValues } from '../core/path-constraint';
 import type { changePathConstraint } from '../core/path-constraint';
 import type { changeTransformConstraint, TransformMix } from '../core/transform-constraint';
 import type { changeIkConstraint } from '../core/edit-ik';
@@ -148,23 +149,26 @@ interface Props {
   onRemoveIk(name: string): void;
   onKeyIk(name: string, values: IkPoseValues): void;
   onDeleteIkKey(name: string, time: number): void;
+  onAddParticles(): void;
+  onChangeParticles(id: Id, patch: ParticlePatch): void;
+  onRemoveParticles(id: Id): void;
   onAddEvent(): void;
   onChangeEvent(name: string, patch: Partial<EventValues>): void;
   onRemoveEvent(name: string): void;
   onKeyEvent(name: string, patch?: Partial<EventValues>): void;
   onDeleteEventKey(name: string, time: number): void;
-  onAddTransform(targetId: Id): void;
+  onAddTransform(boneIds: Id[], targetId: Id): void;
   onChangeTransform(name: string, patch: Parameters<typeof changeTransformConstraint>[2]): void;
   onRemoveTransform(name: string): void;
   onKeyTransform(name: string, mix: Record<TransformMix, number>): void;
   onDeleteTransformKey(name: string, time: number): void;
-  onAddPathSlot(closed: boolean): void;
+  onAddPathSlot(closed: boolean): void; onEditPath(slotId: Id): void;
   onAddPolygon(type: 'clipping' | 'boundingbox'): void;
   onChangePolygonEnd(skinId: Id, key: string, end: string): void;
-  onAddPath(targetSlotId: Id): void;
+  onAddPath(boneIds: Id[], targetSlotId: Id): void;
   onChangePath(name: string, patch: Parameters<typeof changePathConstraint>[2]): void;
   onRemovePath(name: string): void;
-  onKeyPath(name: string, channel: PathKeyChannel, values: Raw): void;
+  onKeyPath(name: string, channel: PathKeyChannel, values: PathPoseValues): void;
   onDeletePathKey(name: string, channel: PathKeyChannel, time: number): void;
   onDuplicateBone(id: Id): void;
   onDeleteBone(id: Id): void;
@@ -191,7 +195,7 @@ const setupRows: { label: string; icon: UiIconName; fields: ('x' | 'y' | 'length
 ];
 /** Transform values as shown: at most 4 decimals, so a pose sampled between frames does not print 16 digits. */
 const shown = (value: number) => String(Math.round(value * 10000) / 10000);
-type PropertySection = 'slots' | 'skins' | 'constraints' | 'events';
+type PropertySection = 'slots' | 'skins' | 'constraints' | 'events' | 'particles';
 const NEW_CONSTRAINTS: { kind: ConstraintKind; label: string; title: string }[] = [
   { kind: 'ik', label: 'IK', title: 'New IK constraint: a bone or a two-bone chain reaches for a target bone' },
   { kind: 'transform', label: 'Transform', title: 'New transform constraint: a bone copies the transform of a target bone' },
@@ -221,18 +225,20 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
   onConvertMesh, onMoveMeshVertex, onMovePathVertex, onInsertMeshVertex, onDeleteMeshVertex,
   onAddIk, onChangeIk, onRemoveIk, onKeyIk, onDeleteIkKey,
   onKeyDeform, onEditDeformVertex, onDeleteDeformKey,
+  onAddParticles, onChangeParticles, onRemoveParticles,
   onAddEvent, onChangeEvent, onRemoveEvent, onKeyEvent, onDeleteEventKey, onCreateLinkedMesh,
   onBindMesh, onAddInfluence, onChangeInfluence, onRemoveInfluence, onMeshWeights, onCreateSkin, onSetSkinImage, onCopySkinAttachment, onRemoveSkinAttachment,
   onAddTransform, onChangeTransform, onRemoveTransform, onKeyTransform, onDeleteTransformKey,
-  onAddPolygon, onChangePolygonEnd, onAddPathSlot, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
+  onAddPolygon, onChangePolygonEnd, onAddPathSlot, onEditPath, onAddPath, onChangePath, onRemovePath, onKeyPath, onDeletePathKey,
   onDuplicateBone, onDeleteBone, onRenameBone, onRenameSlotById, onDuplicateSlot, onDeleteSlot, onRenameAttachmentById, onDeleteAttachment,
   renameToken, onRequestRename,
   selectedAttachmentKey, onSelectAttachment, onToggleAttachmentVisible }: Props) {
   const [section, setSection] = useState<PropertySection>('slots');
-  const [expanded, setExpanded] = useState({ slots: true, skins: false, constraints: false, events: false });
+  const [expanded, setExpanded] = useState({ slots: true, skins: false, constraints: false, events: false, particles: false });
   const [constraint, setConstraint] = useState<{ kind: ConstraintKind; name: string } | null>(null);
   const [creating, setCreating] = useState<ConstraintKind | null>(null);
   const [eventName, setEventName] = useState<string | null>(null);
+  const [emitterId, setEmitterId] = useState<Id | null>(null);
   const [renamingAnim, setRenamingAnim] = useState<{ id: Id; original: string } | null>(null);
   const [animDraft, setAnimDraft] = useState('');
   const [animError, setAnimError] = useState('');
@@ -329,6 +335,10 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
   </span>;
   const pendingConstraint = useRef<{ kind: ConstraintKind; names: Set<string> } | null>(null);
   const pendingEvent = useRef<Set<string> | null>(null);
+  const pendingEmitter = useRef<Set<Id> | null>(null);
+  const emitters = useMemo(() => particleEmitters(doc), [doc]);
+  const activeEmitter = emitters.find(item => item.id === emitterId) ?? null;
+  const particleHolders = emitters.map(item => item.holderId ?? '').join(',');
   const constraints = useMemo(() => constraintList(doc), [doc]);
   const events = useMemo(() => eventDefinitions(doc), [doc]);
   const chooseSection = (next: PropertySection) => {
@@ -347,6 +357,10 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
       if (added) { setEventName(added.name); pendingEvent.current = null; chooseSection('events'); }
     }
     if (eventName && !events.some(item => item.name === eventName)) setEventName(null);
+    if (pendingEmitter.current) {
+      const added = emitters.find(item => !pendingEmitter.current!.has(item.id));
+      if (added) { setEmitterId(added.id); pendingEmitter.current = null; chooseSection('particles'); }
+    }
   }, [doc.extras]);
   const addConstraint = (kind: ConstraintKind, add: () => void) => {
     pendingConstraint.current = { kind, names: new Set(constraints.filter(item => item.kind === kind).map(item => item.name)) };
@@ -362,8 +376,12 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
     }
     return selectedBoneId ? [selectedBoneId] : [];
   }, [doc.bones, selectedBoneIds, selectedBoneId]);
+  // A new transform or path constraint takes all selected bones, parents first.
+  const chosenBones = useMemo((): Id[] => selectedBoneIds.length > 1 ? doc.bones.filter(item => selectedBoneIds.includes(item.id)).map(item => item.id)
+    : selectedBoneId ? [selectedBoneId] : [], [doc.bones, selectedBoneIds, selectedBoneId]);
   const constraintKind = creating ?? activeConstraint?.kind;
   const propertyTitle = section === 'skins' ? `Skin · ${skin.name}` : section === 'events' ? `Event · ${eventName ?? 'Select an event'}`
+    : section === 'particles' ? `Particles · ${activeEmitter?.name ?? 'Select an emitter'}`
     : section === 'constraints' ? creating ? `New ${creating === 'ik' ? 'IK' : creating} constraint` : activeConstraint?.name ?? 'Constraints'
     : 'Slot & attachment';
   const bone = doc.bones.find(b => b.id === selectedBoneId);
@@ -541,7 +559,7 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
       <BoneTree bones={doc.bones} activeBones={activeBones} selectedIds={selectedBoneIds} setup={selected === null}
         slotsByBone={slotsByBone} selectedSlotId={selectedSlotId} selectedAttachmentKey={selectedAttachmentKey}
         shownBySlot={shownBySlot} keyedBySlot={keyedBySlot}
-        renameToken={renameToken}
+        renameToken={renameToken} foldOnce={particleHolders}
         onSelect={stableTreeHandlers.onSelect} onToggle={stableTreeHandlers.onToggle} onReparent={stableTreeHandlers.onReparent}
         onReparentSlot={stableTreeHandlers.onReparentSlot} onMoveAttachment={stableTreeHandlers.onMoveAttachment}
         onSelectSlot={stableTreeHandlers.onSelectSlot} onSelectAttachment={stableTreeHandlers.onSelectAttachment} onToggleAttachment={stableTreeHandlers.onToggleAttachment}
@@ -703,6 +721,18 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
           </div>)}
           {!events.length && <p className="panel-help">New event → chọn frame → Key event.</p>}
         </ProjectFolder>
+        <ProjectFolder label="Particles" icon="particles" topic="particles" count={emitters.length} active={section === 'particles'} expanded={expanded.particles}
+          onSelect={() => chooseSection('particles')} onToggle={() => setExpanded(value => ({ ...value, particles: !value.particles }))}
+          actions={<IconButton icon="plus" label="+ Particles" title={animation ? 'New particle emitter on the selected bone' : 'Open an animation first: particles are keys of an animation'}
+            onClick={() => { chooseSection('particles'); pendingEmitter.current = new Set(emitters.map(item => item.id)); onAddParticles(); }} />}>
+          {emitters.map(item => <div key={item.id} className="event-tree-row">
+            <button className="project-node" aria-label={`Edit particles ${item.name}`} aria-pressed={emitterId === item.id}
+              onClick={() => { chooseSection('particles'); setEmitterId(item.id); }}><UiIcon name="particles" /><span>{item.name}</span>
+              <small>{doc.animations.find(anim => anim.id === item.animationId)?.name}</small></button>
+            <TreeDeleteButton kind="particle emitter" name={item.name} onDelete={() => onRemoveParticles(item.id)} />
+          </div>)}
+          {!emitters.length && <p className="panel-help">Mở animation → chọn xương → bấm + để phát hạt.</p>}
+        </ProjectFolder>
       </div>
       {/* With only a bone selected there is nothing to show about a slot, so the panel is not drawn at all. */}
       {showProperties && <><div className="panel-splitter-h" role="separator" aria-label="Resize Project tree height"
@@ -713,7 +743,7 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
           startHDrag(e, current, false, h => setProjectTreeHeight(Math.max(90, Math.min(540, Math.round(h)))));
         }} />
       <section className="project-properties" aria-label="Selected item properties">
-      {section !== 'slots' && <div className="property-heading"><h2>{propertyTitle}</h2><HelpButton topic={section === 'skins' ? 'skins' : section === 'events' ? 'events' : section === 'constraints' ? constraintKind ?? 'constraints' : 'attachments'} /></div>}
+      {section !== 'slots' && <div className="property-heading"><h2>{propertyTitle}</h2><HelpButton topic={section === 'skins' ? 'skins' : section === 'events' ? 'events' : section === 'particles' ? 'particles' : section === 'constraints' ? constraintKind ?? 'constraints' : 'attachments'} /></div>}
       {section === 'skins' && <>
         <SkinArtwork key={skin.id} skin={skin} images={images} onSelect={onSelectAttachment} />
         <SkinActions showList={false} doc={doc} skin={skin} onSelect={onSelectSkin} onCreate={onCreateSkin} onRename={onRenameSkin} onDuplicate={onDuplicateSkin} onDelete={onDeleteSkin} />
@@ -755,11 +785,11 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
         onAdd={(bones, target) => addConstraint('ik', () => onAddIk(bones, target))} onAddAt={(bones, world) => addConstraint('ik', () => onAddIkAt(bones, world))}
         onChange={onChangeIk} onRemove={onRemoveIk} onKey={onKeyIk}
         onDeleteKey={onDeleteIkKey} onSeek={onSeekKey} />}
-      {(constraintKind === 'transform' || constraintKind === 'path') && <ConstraintPanel key={creating ? `new-${creating}-${selectedBoneId}` : `${constraintKind}-${activeConstraint?.name}`} kind={constraintKind} selectedName={activeConstraint?.name ?? null} create={!!creating} doc={doc} animation={animation ?? null} time={time} selectedBoneId={selectedBoneId}
+      {(constraintKind === 'transform' || constraintKind === 'path') && <ConstraintPanel key={creating ? `new-${creating}` : `${constraintKind}-${activeConstraint?.name}`} kind={constraintKind} selectedName={activeConstraint?.name ?? null} create={!!creating} doc={doc} animation={animation ?? null} time={time} boneIds={chosenBones}
         picker={bonePicker} onSelectBone={onSelectBone}
-        onAddTransform={target => addConstraint('transform', () => onAddTransform(target))} onChangeTransform={onChangeTransform} onRemoveTransform={onRemoveTransform}
+        onAddTransform={(bones, target) => addConstraint('transform', () => onAddTransform(bones, target))} onChangeTransform={onChangeTransform} onRemoveTransform={onRemoveTransform}
         onKeyTransform={onKeyTransform} onDeleteTransformKey={onDeleteTransformKey}
-        onAddPathSlot={onAddPathSlot} onAddPath={target => addConstraint('path', () => onAddPath(target))} onChangePath={onChangePath}
+        onAddPathSlot={onAddPathSlot} onEditPath={onEditPath} onAddPath={(bones, target) => addConstraint('path', () => onAddPath(bones, target))} onChangePath={onChangePath}
         onRemovePath={onRemovePath} onKeyPath={onKeyPath} onDeletePathKey={onDeletePathKey} onSeek={onSeekKey} />}
       </>}
       {section === 'events' && <>
@@ -767,6 +797,9 @@ export function Sidebar({ bonePicker, onAddIkAt, onMoveConstraint, axes, onChang
         onChange={onChangeEvent} onRemove={onRemoveEvent} onKey={onKeyEvent}
         onDeleteKey={onDeleteEventKey} onSeek={onSeekKey} />
       </>}
+      {section === 'particles' && <ParticlePanel key={activeEmitter?.id ?? 'none'} doc={doc} emitter={activeEmitter} animation={animation ?? null} time={time} skin={skin}
+        imageNames={[...images.keys()].sort()} picker={bonePicker} onChange={onChangeParticles} onRemove={onRemoveParticles}
+        onSelectAnimation={onSelect} onSelectBone={onSelectBone} />}
       </section></>}
     </aside>
     </>

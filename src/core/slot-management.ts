@@ -1,3 +1,4 @@
+import { withoutNewLoop } from './constraint-checks';
 import { newId, type Id } from './ids';
 import { record, type Raw } from './constraint-values';
 import { reparentRegionTransform, reparentUnweightedMesh } from './edit-attachments';
@@ -296,6 +297,7 @@ export function reparentSlot(doc: SkeletonDoc, slotId: Id, boneId: Id, preserveW
   const newIndex = doc.bones.findIndex(b => b.id === boneId);
   if (newIndex < 0) throw new Error('Target bone no longer exists.');
   const slots = doc.slots.map(item => item.id === slotId ? { ...item, boneId } : item);
+  withoutNewLoop(doc, { ...doc, slots });
   if (!preserveWorld || oldIndex < 0) return { ...doc, slots };
   const pose = createSetupPose(doc, doc.skins[0] ?? null);
   updateWorldTransforms(doc, pose);
@@ -345,9 +347,12 @@ export function moveAttachmentToSlot(doc: SkeletonDoc, fromSlotId: Id, key: stri
     }
   }
   for (const skin of doc.skins) for (const entry of skin.entries) {
-    if (entry.slotId !== fromSlotId || entry.key === key) continue;
+    if (entry.slotId !== fromSlotId) continue;
     const att = entry.attachment;
-    if (att.type === 'preserved' && att.spineType === 'linkedmesh' && att.raw.parent === key) {
+    if (att.type !== 'preserved' || att.spineType !== 'linkedmesh') continue;
+    if (entry.key === key && att.raw.parent !== key)
+      throw new Error(`The linked mesh "${key}" has to stay in the slot of its parent mesh "${String(att.raw.parent)}".`);
+    if (entry.key !== key && att.raw.parent === key) {
       throw new Error(`Linked mesh "${entry.key}" in slot "${fromSlot.name}" uses "${key}" as its parent.`);
     }
   }
@@ -375,5 +380,5 @@ export function moveAttachmentToSlot(doc: SkeletonDoc, fromSlotId: Id, key: stri
     if (item.id === toSlotId && wasVisible && item.attachmentName === null) return { ...item, attachmentName: key };
     return item;
   });
-  return { ...doc, slots, skins };
+  return withoutNewLoop(doc, { ...doc, slots, skins });
 }

@@ -25,7 +25,7 @@ test('reads a 3.8 skeleton', () => {
   expect(findAttachment(doc, def, doc.slots[1].id, 'box')).toMatchObject({ type: 'preserved', spineType: 'boundingbox' });
   expect(red.preserved).toEqual({ bones: ['constructor'] });
   expect(doc.extras.ik).toHaveLength(1); expect(doc.extras.events).toEqual({ hit: { int: 1 } });
-  for (const w of ['noScale', 'IK constraints', 'Events', "'box' (boundingbox)", "Skin 'red'", 'deform timelines', 'event timelines'])
+  for (const w of ['IK constraints', 'Events', "'box' (boundingbox)", "Skin 'red'", 'deform timelines', 'event timelines'])
     expect(warnings.some(x => x.includes(w)), w).toBe(true);
 });
 test('reads 3.8 keys with defaults and curves', () => {
@@ -92,7 +92,6 @@ test('the 3.8 fixture produces exactly the documented warnings', () => {
     "Animation 'idle': event timelines are preserved and can be edited.",
     "Animation 'idle': twoColor timelines on slot 'arm' are kept on export but cannot be edited in this version.",
     "Attachment 'box' (boundingbox) in slot 'arm' is preserved; unweighted polygon points can be edited in setup.",
-    "Bone 'arm' uses transform mode 'noScale'; constraint interactions may not preview exactly.",
     'Events are preserved and can be edited in the Events panel.',
     'IK constraints are preserved; supported one/two bone IK can be previewed and edited.',
     "Skin 'red' bones/constraints are preserved; skin-dependent constraints preview where supported.",
